@@ -428,7 +428,7 @@ func TestDefaults(t *testing.T) {
 	if c.Embed.Model != "qwen3-embedding:0.6b" || c.Embed.Dim != 1024 {
 		t.Fatalf("embed %+v", c.Embed)
 	}
-	if c.Rerank.Provider != "llamacpp" || c.Rerank.URL != "http://localhost:8012" || c.SyncInterval.String() != "15m0s" {
+	if c.Rerank.Provider != "llamacpp" || c.Rerank.URL != "http://localhost:8012" || c.SyncInterval.String() != "15m0s" || c.MinScore != 0.05 {
 		t.Fatalf("rerank %+v interval %s", c.Rerank, c.SyncInterval)
 	}
 }
@@ -526,6 +526,7 @@ type Config struct {
 	Embed        Provider `json:"embed"`
 	Rerank       Provider `json:"rerank"`
 	SyncInterval Duration `json:"sync_interval"`
+	MinScore     float64  `json:"min_score"`
 	Path         string   `json:"-"`
 }
 
@@ -550,6 +551,7 @@ func Default() Config {
 		Embed:        Provider{Provider: "ollama", Model: "qwen3-embedding:0.6b", URL: "http://localhost:11434", Dim: 1024},
 		Rerank:       Provider{Provider: "llamacpp", Model: "qwen3-reranker-0.6b", URL: "http://localhost:8012"},
 		SyncInterval: Duration{15 * time.Minute},
+		MinScore:     0.05,
 	}
 }
 
@@ -1034,10 +1036,15 @@ func cmdUp(ctx context.Context, args []string, out *Output) error {
 	if err != nil {
 		return ExitError{2, err}
 	}
-	report := map[string]any{"postgres": "ready", "migrations_applied": applied, "ollama": "ok"}
+	report := map[string]any{"postgres": "ready", "migrations_applied": applied, "embed": "ok", "rerank": "ok"}
 	c := &http.Client{Timeout: 2 * time.Second}
 	if _, err := c.Get(cfg.Embed.URL + "/api/tags"); err != nil {
-		report["ollama"] = "unreachable at " + cfg.Embed.URL + " (brew services start ollama)"
+		report["embed"] = "unreachable at " + cfg.Embed.URL + " (brew services start ollama)"
+	}
+	if cfg.Rerank.Provider != "stub" {
+		if _, err := c.Get(cfg.Rerank.URL + "/health"); err != nil {
+			report["rerank"] = "unreachable at " + cfg.Rerank.URL + " (see docs/spikes/2026-09-rerank-runtime.md)"
+		}
 	}
 	return out.Print(report)
 }
@@ -1356,13 +1363,13 @@ func TestLongUnitSplitsWithOverlap(t *testing.T) {
 		t.Fatalf("got %d chunks", len(cs))
 	}
 	for i, c := range cs {
-		if len(c.Text) > MaxChild+Overlap {
+		if len(c.Text) > MaxChild+Overlap+2 { // tail + "\n\n" separator + a full segment
 			t.Fatalf("chunk %d is %d chars", i, len(c.Text))
 		}
 		if c.Provenance.Field != "notes:Log" {
 			t.Fatal("provenance must carry to every piece")
 		}
-		if i > 0 && !strings.HasPrefix(c.Text, strings.TrimSpace(cs[i-1].Text[len(cs[i-1].Text)-Overlap:])[:50]) {
+		if i > 0 && !strings.HasPrefix(c.Text, cs[i-1].Text[len(cs[i-1].Text)-Overlap:][:50]) {
 			t.Fatalf("chunk %d does not start with the previous tail", i)
 		}
 	}
@@ -1461,10 +1468,12 @@ func splitSize(text string) []string {
 	for _, para := range strings.Split(text, "\n\n") {
 		for _, seg := range splitHard(para) {
 			if cur.Len()+len(seg)+2 > MaxChild && cur.Len() > 0 {
-				tail := lastN(cur.String(), Overlap)
+				// Carry the tail of the TRIMMED piece so the next piece starts with
+				// exactly the text the previous one ended with (the test asserts this).
+				tail := lastN(strings.TrimSpace(cur.String()), Overlap)
 				flush()
 				cur.WriteString(tail)
-				cur.WriteString(" ")
+				cur.WriteString("\n\n")
 			}
 			cur.WriteString(seg)
 			cur.WriteString("\n\n")
@@ -2015,7 +2024,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -2088,11 +2096,17 @@ func headCommit(dir string) string {
 }
 
 func (d Docs) Fetch(_ context.Context, root config.Root, rel string) (model.Document, error) {
-	b, err := os.ReadFile(filepath.Join(root.Path, filepath.FromSlash(rel)))
+	full := filepath.Join(root.Path, filepath.FromSlash(rel))
+	st, err := os.Stat(full)
+	if err != nil {
+		return model.Document{}, err
+	}
+	b, err := os.ReadFile(full)
 	if err != nil {
 		return model.Document{}, err
 	}
 	body := string(b)
+	mtime := st.ModTime().UTC()
 	title := path.Base(rel)
 	var units []model.Unit
 	cur := model.Unit{Provenance: model.Provenance{}}
@@ -2120,18 +2134,12 @@ func (d Docs) Fetch(_ context.Context, root config.Root, rel string) (model.Docu
 		units = []model.Unit{{Text: body, Provenance: model.Provenance{Heading: title}}}
 	}
 	sum := sha256.Sum256(b)
-	st, _ := os.Stat(filepath.Join(root.Path, rel))
-	var upd *time.Time
-	if st != nil {
-		m := st.ModTime().UTC()
-		upd = &m
-	}
 	return model.Document{
 		Kind: model.KindDoc, Rig: root.Name, SourceID: rel, Title: title, Body: body,
-		Metadata:        model.Metadata{Paths: []string{rel}, UpdatedAt: fmt.Sprint(upd.Format(time.RFC3339))},
+		Metadata:        model.Metadata{Paths: []string{rel}, UpdatedAt: mtime.Format(time.RFC3339)},
 		Provenance:      model.Provenance{Repo: root.Name, Path: rel, Commit: headCommit(root.Path)},
 		ContentHash:     hex.EncodeToString(sum[:]),
-		SourceUpdatedAt: upd,
+		SourceUpdatedAt: &mtime,
 		Units:           units,
 	}, nil
 }
@@ -2954,8 +2962,10 @@ git add -A && git commit -m "feat: per-model partial HNSW index and hm reindex"
   // rank
   func Fuse(k int, lists ...[]store.Scored) []store.Scored  // RRF by ChunkID, then best-per-DocID, sorted desc
   // query
-  type Deps struct { Store *store.Store; Embedder provider.Embedder; Reranker provider.Reranker }
+  type Deps struct { Store *store.Store; Embedder provider.Embedder; Reranker provider.Reranker; MinScore float64 }
   const Candidates = 30; const RRFK = 60
+  // Vector top-K has no distance cut; MinScore (config min_score, default 0.05) applied AFTER rerank is what makes
+  // an unrelated query return [] — with the stub reranker, zero lexical overlap scores 0.0 and is dropped.
   func Query(ctx, d Deps, text string, f model.Filter, limit int) ([]model.Hit, error)
   ```
   Dependency neighbours come from `documents.metadata->'deps'`, which Task 6's `Render` fills.
@@ -3182,11 +3192,15 @@ func scan(rows interface {
 }
 
 func (s *Store) VectorTopK(ctx context.Context, mdl string, vec []float32, f model.Filter, k int) ([]Scored, error) {
-	cond, args := where(f, 4)
+	// The model is inlined as a validated literal (quoteLiteral, index.go) rather than
+	// bound: pgx prepares statements, and a generic plan cannot prove the partial
+	// index predicate `where model = '<literal>'` against a parameter — it would fall
+	// back to a sequential scan over chunk_embeddings.
+	cond, args := where(f, 3)
 	q := fmt.Sprintf(`select c.id, d.id, 1 - (e.embedding::vector(%d) <=> $1) as score
 		from chunk_embeddings e join chunks c on c.id = e.chunk_id join documents d on d.id = c.document_id
-		where e.model = $2 and %s order by e.embedding::vector(%d) <=> $1 limit $3`, len(vec), cond, len(vec))
-	rows, err := s.pool.Query(ctx, q, append([]any{pgvector.NewVector(vec), mdl, k}, args...)...)
+		where e.model = %s and %s order by e.embedding::vector(%d) <=> $1 limit $2`, len(vec), quoteLiteral(mdl), cond, len(vec))
+	rows, err := s.pool.Query(ctx, q, append([]any{pgvector.NewVector(vec), k}, args...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -3259,7 +3273,7 @@ Add to `model.Hit` (unexported fields are set through a method so `store` can fi
 func TestQueryReturnsRerankedParentsWithProvenance(t *testing.T) {
 	s := testdb.New(t)
 	testdb.Seed(t, s)
-	d := Deps{Store: s, Embedder: stub.Embedder{Dimension: 16, ModelName: "stub"}, Reranker: stub.Reranker{}}
+	d := Deps{Store: s, Embedder: stub.Embedder{Dimension: 16, ModelName: "stub"}, Reranker: stub.Reranker{}, MinScore: 0.05}
 	hits, err := Query(context.Background(), d, "dolt server hang", model.Filter{}, 6)
 	if err != nil || len(hits) == 0 {
 		t.Fatalf("%v %v", hits, err)
@@ -3302,6 +3316,7 @@ type Deps struct {
 	Store    *store.Store
 	Embedder provider.Embedder
 	Reranker provider.Reranker
+	MinScore float64 // hits reranked below this are dropped; 0 keeps everything
 }
 
 func Query(ctx context.Context, d Deps, text string, f model.Filter, limit int) ([]model.Hit, error) {
@@ -3344,9 +3359,14 @@ func Query(ctx context.Context, d Deps, text string, f model.Filter, limit int) 
 	if err != nil {
 		return nil, err
 	}
+	kept := hits[:0]
 	for i := range hits {
 		hits[i].Score = scores[i]
+		if scores[i] >= d.MinScore {
+			kept = append(kept, hits[i])
+		}
 	}
+	hits = kept
 	sort.SliceStable(hits, func(i, j int) bool { return hits[i].Score > hits[j].Score })
 	if len(hits) > limit {
 		hits = hits[:limit]
@@ -3360,7 +3380,7 @@ func Query(ctx context.Context, d Deps, text string, f model.Filter, limit int) 
 
 - [ ] **Step 6: `hm query` command**
 
-`internal/cli/cmd_query.go`: flags `--rig/--kind/--status/--label/--path/--type` (repeatable via a `multi` `flag.Value`), `--priority int`, `--since/--until` (RFC3339 or `YYYY-MM-DD`), `--limit 6`, `--include-deleted`; positional text = remaining args joined by space (exit 2 when empty). Human output: one block per hit — `#<rank> <score:.2f> <kind> <rig>/<id> — <title>` then provenance line (`field`/`path#heading`) then the first 300 chars of body. JSON: the `[]model.Hit`.
+`internal/cli/cmd_query.go`: flags `--rig/--kind/--status/--label/--path/--type` (repeatable via a `multi` `flag.Value`), `--priority int`, `--since/--until` (RFC3339 or `YYYY-MM-DD`), `--limit 6`, `--min-score` (default `cfg.MinScore`), `--include-deleted`; `query.Deps.MinScore` comes from config; positional text = remaining args joined by space (exit 2 when empty). Human output: one block per hit — `#<rank> <score:.2f> <kind> <rig>/<id> — <title>` then provenance line (`field`/`path#heading`) then the first 300 chars of body. JSON: the `[]model.Hit`.
 
 `internal/cli/cli_query_test.go`: with `HM_CONFIG` pointing at the testcontainers DSN + stub providers, seed via `testdb.Seed`, run `Run([]string{"query","--json","dolt","hang"}, …)`, assert exit 0 and `"id": "gt-1"` first; run `Run([]string{"query"}, …)` → exit 2.
 
@@ -3395,7 +3415,7 @@ func TestRelatedTagsDepAndSemantic(t *testing.T) {
 		Metadata: model.Metadata{Status: "open", Deps: []string{"gt-2"}, UpdatedAt: "2026-09-10T00:00:00Z"}, Provenance: model.Provenance{Rig: "gt", ID: "gt-3"}},
 		[]model.Chunk{{Ordinal: 0, Text: "dolt cleanup orphan databases"}})
 	testdb.EmbedAll(t, s)
-	d := Deps{Store: s, Embedder: stub.Embedder{Dimension: 16, ModelName: "stub"}, Reranker: stub.Reranker{}}
+	d := Deps{Store: s, Embedder: stub.Embedder{Dimension: 16, ModelName: "stub"}, Reranker: stub.Reranker{}, MinScore: 0.05}
 	hits, err := Related(ctx, d, "gt-3", 6)
 	if err != nil {
 		t.Fatal(err)
@@ -3407,6 +3427,8 @@ func TestRelatedTagsDepAndSemantic(t *testing.T) {
 		}
 		via[h.ID] = h.Via
 	}
+	// gt-2 shares no words with gt-3's text: the stub reranker scores it 0.0, MinScore drops it
+	// from the semantic hits, and it comes back appended via the dep graph.
 	if via["gt-1"] != "semantic" || via["gt-2"] != "dep" {
 		t.Fatalf("%v", via)
 	}
@@ -3532,10 +3554,11 @@ git add -A && git commit -m "feat: hm related with dep-graph tagging"
       CurrentModel string `json:"current_model"`
       StaleModelChunks int `json:"stale_model_chunks"`  // chunks lacking a current-model embedding
       IndexPresent bool `json:"index_present"`
-      Ollama string `json:"ollama"`               // "ok" | "unreachable at <url>" | "skipped" (non-http providers)
+      Embed string `json:"embed"`                 // "ok" | "unreachable at <url>" | "skipped" (stub)
+      Rerank string `json:"rerank"`               // same; probes <rerank.url>/health for llamacpp, /api/tags for ollama
   }
   func Collect(ctx, s *store.Store, cfg config.Config, now time.Time) (Report, error)
-  func (r Report) Healthy() bool   // DB ok and no Sources[i].Stale
+  func (r Report) Healthy() bool   // DB ok, Embed and Rerank not "unreachable…", and no Sources[i].Stale
   ```
   Stale = `now - LastSync > 2 * cfg.SyncInterval`. A source/rig with no cursor yet is reported with zero `LastSync` and `Stale=false` (never synced ≠ stale). Exit: `Healthy()` → 0 else 1; DB unreachable → prints a report with `DB` set and exits 1 (not 2 — the plugin distinguishes).
 
@@ -3568,10 +3591,10 @@ func TestStatusReportsStaleness(t *testing.T) {
 }
 ```
 
-- [ ] **Step 2: Implement** `SourceStats` (SQL: `select c.source, c.rig, c.ran_at, count(d.id) filter (where d.deleted_at is null), count(d.id) filter (where d.deleted_at is not null) from sync_cursors c left join documents d on d.rig=c.rig and d.kind = case c.source when 'docs' then 'doc' else 'bead' end group by 1,2,3`), `Collect` assembling the report (Ollama probe: `GET <embed url>/api/tags` with 2 s timeout only when `cfg.Embed.Provider == "ollama"`, else `"skipped"`), `cmdStatus` printing one line per section in human mode:
+- [ ] **Step 2: Implement** `SourceStats` (SQL: `select c.source, c.rig, c.ran_at, count(d.id) filter (where d.deleted_at is null), count(d.id) filter (where d.deleted_at is not null) from sync_cursors c left join documents d on d.rig=c.rig and d.kind = case c.source when 'docs' then 'doc' else 'bead' end group by 1,2,3`), `Collect` assembling the report (runtime probes with a 2 s timeout: embed `GET <embed.url>/api/tags` when provider is `ollama`; rerank `GET <rerank.url>/health` when `llamacpp`, `/api/tags` when `ollama`; `"skipped"` for `stub` — the status test uses stub for both so no network is touched), `cmdStatus` printing one line per section in human mode:
 
 ```
-db ok (schema 1)   chunks 3   embedded stub=3   stale-model 0   index yes   ollama ok
+db ok (schema 1)   chunks 3   embedded stub=3   stale-model 0   index yes   embed ok   rerank ok
 beads/gt   docs=3 tombstones=0   last sync 2026-09-11T10:00:00Z (2m ago)
 ```
 
@@ -3598,7 +3621,7 @@ git add -A && git commit -m "feat: hm status with staleness, stale-model chunks 
 func TestEvalRecallAt6(t *testing.T) {
 	s := testdb.New(t)
 	testdb.Seed(t, s)
-	d := query.Deps{Store: s, Embedder: stub.Embedder{Dimension: 16, ModelName: "stub"}, Reranker: stub.Reranker{}}
+	d := query.Deps{Store: s, Embedder: stub.Embedder{Dimension: 16, ModelName: "stub"}, Reranker: stub.Reranker{}, MinScore: 0.05}
 	p := filepath.Join(t.TempDir(), "g.jsonl")
 	os.WriteFile(p, []byte("# comment\n{\"query\":\"dolt hang\",\"expected\":[\"gt-1\"]}\n\n{\"query\":\"witness\",\"expected\":[\"gt-2\",\"gt-999\"]}\n"), 0o644)
 	cases, err := Load(p)
@@ -3625,7 +3648,8 @@ git add -A && git commit -m "feat: hm eval with recall@k over a golden JSONL"
 ### Task 14: Ollama and llama.cpp providers + rerank spike
 
 **Files:**
-- Create: `internal/provider/ollama/ollama.go`, `internal/provider/ollama/ollama_test.go`, `internal/provider/llamacpp/llamacpp.go`, `internal/provider/llamacpp/llamacpp_test.go`, `internal/provider/register.go`, `docs/spikes/2026-09-rerank-runtime.md`
+- Create: `internal/provider/ollama/ollama.go`, `internal/provider/ollama/ollama_test.go`, `internal/provider/llamacpp/llamacpp.go`, `internal/provider/llamacpp/llamacpp_test.go`, `internal/provider/register.go`
+- Read (exists, do not rewrite): `docs/spikes/2026-09-rerank-runtime.md`
 
 **Interfaces:**
 - Consumes: `provider.RegisterEmbedder/RegisterReranker`, `config.Provider`.
@@ -3710,9 +3734,9 @@ func init() {
 }
 ```
 
-- [ ] **Step 3: The spike (manual, recorded)**
+- [ ] **Step 3: Confirm against the recorded spike (no new spike)**
 
-Partial result already in hand (2026-09-11, Ollama 0.33.3): `/api/generate` returns `logprobs`, but the only reranker GGUF Ollama can pull (`dengcao/Qwen3-Reranker-0.6B:Q8_0`) gives a flat distribution under the official template — unusable. So: `brew install llama.cpp`; start `llama-server --reranking -hf <a Qwen3-Reranker-0.6B GGUF repo> --port 8012` (pick a GGUF that loads with `--reranking`; record which); verify `curl localhost:8012/v1/rerank -d '{"query":"dolt hang","documents":["dolt server hung on push","banana bread"]}'` orders them correctly. Then `hm sync && hm query "dolt hang"` against the real town. Write `docs/spikes/2026-09-rerank-runtime.md`: the GGUF used, the launch command, five (query, doc) pairs with scores, latency per pair, and confirm `config.Default().Rerank` stays `llamacpp`. Add the launch command to README and a `brew services`-style note (llama.cpp ships no service; document a `launchd` plist or a `make rerank-serve` target that runs it in the foreground).
+`docs/spikes/2026-09-rerank-runtime.md` already exists on `main` (commit 46de16f) and records the decision: `llama-server --reranking` with `ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF` (file at `~/.cache/hm/models/Qwen3-Reranker-0.6B-ggml-Q8_0.gguf`, brew llama.cpp 0.4.0 installed). Do not rewrite it. Start the server with the command in that doc, then run `hm sync && hm query "dolt hang"` against the real town and confirm the top hit is a dolt bead with score > 0.5. Add `make rerank-serve` (runs the llama-server command in the foreground) and the README launch note; keep `config.Default().Rerank` as `llamacpp`.
 
 - [ ] **Step 4: Test, lint, commit**
 
@@ -3856,7 +3880,7 @@ jobs:
 
 - [ ] **Step 3: Golden file** — 20 lines authored against the real town after a full `hm sync`: for each, pick a real bead id from `bd list` in gastown/beads/om/~/.claude and write a natural-language query a person would type to find it (e.g. `{"query":"witness stall signals lie use session capture","expected":["gt-jy5"]}`). Mix rigs; include four with a `filters` block; include two with two expected ids. Run `hm eval` and record the mean recall@6 in the README under "Baseline". The number is informational; no threshold.
 
-- [ ] **Step 4: README** — Install (`brew install ollama`, `brew services start ollama`, `ollama pull qwen3-embedding:0.6b qwen3-reranker:0.6b`, `make install`, `hm up`), Config (the JSON example from the spec), Commands (one line each with exit codes), Gastown (`contrib/gastown/deploy.sh --town ~/gt`), Baseline recall, links to spec + ADR + CONTEXT.md.
+- [ ] **Step 4: README** — Install (`brew install ollama`, `brew services start ollama`, `ollama pull qwen3-embedding:0.6b`, `brew install llama.cpp` + the `llama-server --reranking` command from `docs/spikes/2026-09-rerank-runtime.md`, `make install`, `hm up`), Config (the JSON example from the spec), Commands (one line each with exit codes), Gastown (`contrib/gastown/deploy.sh --town ~/gt`), Baseline recall, links to spec + ADR + CONTEXT.md.
 
 - [ ] **Step 5: Commit**
 

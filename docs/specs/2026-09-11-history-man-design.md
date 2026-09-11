@@ -117,7 +117,9 @@ schema_migrations(version int primary key, applied_at timestamptz not null);
 `hm reindex` creates, for the configured model, a partial HNSW index
 `ON chunk_embeddings USING hnsw ((embedding::vector(<dim>)) vector_cosine_ops) WHERE model = '<model>'`,
 and (re)embeds every chunk lacking a row for that model. Queries search only rows whose
-`model` equals the configured model; rows for other models are "stale-model chunks",
+`model` equals the configured model — the model name is inlined as a validated literal
+in the query text, not bound as a parameter, so the planner can prove the partial-index
+predicate under pgx's prepared statements; rows for other models are "stale-model chunks",
 counted by `hm status`, never purged automatically.
 
 Migrations are embedded sequential SQL files applied by `hm up` against
@@ -183,7 +185,10 @@ only the `bd` CLI's JSON.
    (`websearch_to_tsquery('english', text)`, `ts_rank_cd`, filtered).
 4. Reciprocal rank fusion, k = 60; dedupe to one entry per document keeping the best child.
 5. Rerank the fused parents (capped text) against the query with the configured reranker.
-6. Return the top `--limit` as
+6. Drop hits whose rerank score is below `min_score` (default 0.05; config key
+   `min_score`). Vector top-K has no distance cut, so without this an unrelated query
+   still returns the nearest 30 chunks; the reranker is the judge of relevance and 0.0
+   is its answer for "unrelated" (spike result). Return the top `--limit` as
    `[{rank, score, kind, rig, id, title, body, truncated, provenance, child_provenance}]`.
 
 `hm related <bead-id>`: the query text is the bead's title + description; the bead
@@ -213,21 +218,23 @@ Providers, selected by config name; nothing above the interface knows which is l
   (see the spike result below).
 - `stub` — deterministic: hash-bucketed vectors, lexical-overlap rerank scores. Tests only.
 
-Ollama runs natively on the host (Metal GPU), not in compose; `hm up` checks it is
-reachable and warns if not. `brew install ollama`, `brew services start ollama`,
-`ollama pull qwen3-embedding:0.6b qwen3-reranker:0.6b`.
+Both runtimes run natively on the host (Metal GPU), never in compose. Embedding:
+`brew install ollama`, `brew services start ollama`, `ollama pull qwen3-embedding:0.6b`.
+Reranking: `brew install llama.cpp` and `llama-server --reranking` on the ggml-org GGUF
+(exact commands in the hm repo's `docs/spikes/2026-09-rerank-runtime.md`). `hm up` and
+`hm status` probe **both** URLs — `<embed.url>/api/tags` and `<rerank.url>/health` — and
+report each as `ok` or `unreachable at <url>`; a query path whose reranker is down is
+not healthy.
 
-**Rerank spike (M1) — partial result 2026-09-11 (Sloan's Mac, Ollama 0.33.3):**
-Ollama's library has no `qwen3-reranker` tag; `qwen3-embedding:0.6b` pulls and returns
-1024-dim vectors (~2.5 s cold, then fast). Ollama 0.33.3 does return `logprobs` /
-`top_logprobs` from `/api/generate`, but the only reranker GGUF available through Ollama
-(`dengcao/Qwen3-Reranker-0.6B:Q8_0`) yields a flat distribution (every token −11.93) with
-the official Qwen3 template — no yes/no signal. So the Ollama rerank path is not viable
-with today's models. The M1 rerank bead ships `llamacpp` (`brew install llama.cpp`,
-`llama-server --reranking` with a Qwen3-Reranker GGUF, Metal) as the **default** rerank
-provider and keeps `ollama` rerank as an implemented-but-unselected option; the config
-default `rerank.provider` is `llamacpp`, `rerank.url` `http://localhost:8012`. The
-interface does not change.
+**Rerank spike (M1) — RESOLVED 2026-09-11 (Sloan's Mac):** Ollama's library has no
+`qwen3-reranker` tag and the only pullable GGUF yields a flat distribution under
+`/api/generate` even with `logprobs`; a plain-LM GGUF under `llama-server --reranking`
+scores 0.0 everywhere. **`llama-server --reranking` with `ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF`**
+(converted with the yes/no classifier head) passes 5/5 strict cases at 40-70 ms per
+3-document batch on Metal. Default `rerank.provider` is `llamacpp` at
+`http://localhost:8012`; `ollama` rerank stays implemented-but-unselected. Full record:
+`docs/spikes/2026-09-rerank-runtime.md` in the hm repo. `qwen3-embedding:0.6b` via
+Ollama verified 1024-dim. The interface does not change.
 
 ### Config
 
@@ -240,6 +247,7 @@ interface does not change.
   "extra_repos": ["~/.claude"],
   "exclude_rigs": [],
   "doc_globs": ["docs/**/*.md", "CONTEXT.md"],
+  "min_score": 0.05,
   "embed":  {"provider": "ollama", "model": "qwen3-embedding:0.6b", "url": "http://localhost:11434"},
   "rerank": {"provider": "llamacpp", "model": "qwen3-reranker-0.6b", "url": "http://localhost:8012"},
   "sync_interval": "15m"
@@ -256,9 +264,9 @@ at the repo root for use by hand. hm's lifecycle is independent of `gt up`.
 
 `hm status [--json]`: database reachable; migration level; per (source, rig): last sync,
 documents, tombstones, staleness (now − ran_at against `sync_interval`); chunk counts by
-model with the stale-model count; whether the current model's index exists; Ollama
-reachable. Exit 1 if the database is unreachable or any source is more than two
-intervals stale; else 0.
+model with the stale-model count; whether the current model's index exists; embed and
+rerank runtimes reachable. Exit 1 if the database is unreachable, either runtime is
+unreachable, or any source is more than two intervals stale; else 0.
 
 ### CLI contract
 

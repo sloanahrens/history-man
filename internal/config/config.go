@@ -1,0 +1,139 @@
+// Package config loads ~/.config/hm/config.json with defaults for every
+// field, so a missing file is a valid configuration.
+package config
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+)
+
+type Provider struct {
+	Provider string `json:"provider"`
+	Model    string `json:"model"`
+	URL      string `json:"url"`
+	Dim      int    `json:"dim,omitempty"` // embed only
+}
+
+type Config struct {
+	DatabaseURL  string   `json:"database_url"`
+	TownRoot     string   `json:"town_root"`
+	ExtraRepos   []string `json:"extra_repos"`
+	ExcludeRigs  []string `json:"exclude_rigs"`
+	DocGlobs     []string `json:"doc_globs"`
+	Embed        Provider `json:"embed"`
+	Rerank       Provider `json:"rerank"`
+	SyncInterval Duration `json:"sync_interval"`
+	MinScore     float64  `json:"min_score"`
+	Path         string   `json:"-"`
+}
+
+type Duration struct{ time.Duration }
+
+func (d *Duration) UnmarshalJSON(b []byte) error {
+	var s string
+	if err := json.Unmarshal(b, &s); err != nil {
+		return err
+	}
+	v, err := time.ParseDuration(s)
+	d.Duration = v
+	return err
+}
+
+func Default() Config {
+	return Config{
+		DatabaseURL:  "postgres://hm:hm@localhost:5433/hm",
+		TownRoot:     expand("~/gt"),
+		ExtraRepos:   []string{expand("~/.claude")},
+		DocGlobs:     []string{"docs/**/*.md", "CONTEXT.md"},
+		Embed:        Provider{Provider: "ollama", Model: "qwen3-embedding:0.6b", URL: "http://localhost:11434", Dim: 1024},
+		Rerank:       Provider{Provider: "llamacpp", Model: "qwen3-reranker-0.6b", URL: "http://localhost:8012"},
+		SyncInterval: Duration{15 * time.Minute},
+		MinScore:     0.05,
+	}
+}
+
+func expand(p string) string {
+	if strings.HasPrefix(p, "~/") {
+		home, _ := os.UserHomeDir()
+		return filepath.Join(home, p[2:])
+	}
+	return p
+}
+
+func DefaultPath() string {
+	if p := os.Getenv("HM_CONFIG"); p != "" {
+		return p
+	}
+	return expand("~/.config/hm/config.json")
+}
+
+func Load(path string) (Config, error) {
+	if path == "" {
+		path = DefaultPath()
+	}
+	c := Default()
+	c.Path = path
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return c, nil
+	}
+	if err != nil {
+		return c, err
+	}
+	// Decode over the defaults so unset sections keep their values.
+	if err := json.Unmarshal(b, &c); err != nil {
+		return c, err
+	}
+	c.TownRoot = expand(c.TownRoot)
+	for i, r := range c.ExtraRepos {
+		c.ExtraRepos[i] = expand(r)
+	}
+	return c, nil
+}
+
+type Root struct {
+	Name  string
+	Path  string
+	IsRig bool
+}
+
+type rigsFile struct {
+	Rigs map[string]json.RawMessage `json:"rigs"`
+}
+
+func (c Config) Roots() ([]Root, error) {
+	var out []Root
+	b, err := os.ReadFile(filepath.Join(c.TownRoot, "rigs.json"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	if err == nil {
+		var rf rigsFile
+		if err := json.Unmarshal(b, &rf); err != nil {
+			return nil, err
+		}
+		excluded := map[string]bool{}
+		for _, r := range c.ExcludeRigs {
+			excluded[r] = true
+		}
+		names := make([]string, 0, len(rf.Rigs))
+		for n := range rf.Rigs {
+			if !excluded[n] {
+				names = append(names, n)
+			}
+		}
+		sort.Strings(names)
+		for _, n := range names {
+			out = append(out, Root{Name: n, Path: filepath.Join(c.TownRoot, n, "mayor", "rig"), IsRig: true})
+		}
+	}
+	for _, p := range c.ExtraRepos {
+		out = append(out, Root{Name: filepath.Base(p), Path: p})
+	}
+	return out, nil
+}

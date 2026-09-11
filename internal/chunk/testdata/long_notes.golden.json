@@ -1,0 +1,37 @@
+[
+  {
+    "Ordinal": 0,
+    "Text": "## Incident summary\n\nOn 2026-09-08 the ingest worker for the beads source began reporting elevated\nerror rates. The on-call engineer paged in at 02:14 UTC and started triage\nwithin four minutes. Initial symptoms pointed at a connection pool exhaustion\nissue in the Dolt client, but the root cause turned out to be a stale cursor\nleft over from a prior deploy that never advanced past a tombstoned record.\n\nThe fix was a one-line change to skip tombstoned documents during cursor\nadvancement rather than retrying them indefinitely. A regression test was\nadded to cover this path so it cannot recur silently.\n\n## Timeline\n\n- 02:10 UTC: alert fires for ingest worker error rate above threshold\n- 02:14 UTC: on-call engineer acknowledges the page\n- 02:22 UTC: root cause identified as a stuck cursor on a tombstoned bead\n- 02:31 UTC: hotfix deployed to the ingest worker\n- 02:40 UTC: error rate returns to baseline, incident closed\n\n## Root cause detail",
+    "Provenance": {
+      "field": "notes"
+    }
+  },
+  {
+    "Ordinal": 1,
+    "Text": "2 UTC: root cause identified as a stuck cursor on a tombstoned bead\n- 02:31 UTC: hotfix deployed to the ingest worker\n- 02:40 UTC: error rate returns to baseline, incident closed\n\n## Root cause detail\n\nThe sync engine advances a per-source cursor after each successful fetch and render cycle. When a bead is deleted upstream, the source's List call still returns its id with an updated_at timestamp, but Fetch then fails because the underlying record no longer exists in Dolt. The original implementation treated this as a transient fetch error and retried with exponential backoff, which meant the cursor never advanced past the tombstoned id and every subsequent sync cycle re-attempted the same doomed fetch, burning through the retry budget for the entire batch and starving healthy documents of ingest capacity. Because the retry loop logged at debug level rather than warn, the condition was invisible in the default log view and only surfaced once someone happened to grep at trace verbosity during an unrelated investigation, which delayed detection far longer than it should have and meant the team learned about the underlying tombstone-handling gap only after it had been silently degrading throughput for the better part of two release cycles, a lesson that is now captured in the postmortem action items below so the same class of failure does not recur unnoticed the next time a source's deletion semantics interact poorly with the sync engine's retry policy.",
+    "Provenance": {
+      "field": "notes"
+    }
+  },
+  {
+    "Ordinal": 2,
+    "Text": "now captured in the postmortem action items below so the same class of failure does not recur unnoticed the next time a source's deletion semantics interact poorly with the sync engine's retry policy.\n\nCompounding the problem, the batch scheduler treated a full retry budget as a signal that the source itself was unhealthy and began skipping it entirely for several cycles at a time, which meant that even documents unrelated to the tombstoned bead stopped syncing during those windows, an interaction nobody had anticipated because the scheduler and the per-source retry logic were written months apart by different people who had not read each other's code closely enough to notice the coupling, and it took a careful reading of both modules side by side during the incident to see that the two behaviors combined into something much worse than either would have caused alone, which is itself a useful reminder that healthy-looking unit tests for each module in isolation do not guarantee healthy behavior when the modules are composed under real failure conditions, and that the postmortem process should routinely ask not just what broke but what else was watching the thing that broke and how it reacted.",
+    "Provenance": {
+      "field": "notes"
+    }
+  },
+  {
+    "Ordinal": 3,
+    "Text": "hen the modules are composed under real failure conditions, and that the postmortem process should routinely ask not just what broke but what else was watching the thing that broke and how it reacted.\n\nThe fix distinguishes a \"not found\" fetch error from a genuinely transient\none. Not-found results in the document being marked as a tombstone and the\ncursor advancing normally; transient errors keep the old retry behavior.\nThis distinction required threading a typed error value from the beads\nsource's Fetch implementation up through the generic sync loop, which\npreviously only understood a plain error interface.\n\n## Action items\n\n- Add a metric for tombstone-skip events so operators can see this happening\n  in real time instead of discovering it via grep.\n- Audit the docs and commit sources for the same retry-without-advance\n  pattern; they share the generic sync loop and may have the identical bug.\n- Document the tombstone contract in CONTEXT.md so future source\n  implementations know they must distinguish not-found from transient\n  failures.\n- Add an alert that fires when a single source's cursor has not advanced in\n  more than one sync interval, which would have caught this incident roughly\n  twenty cycles earlier than the error-rate alert did.\n\n## Related incidents",
+    "Provenance": {
+      "field": "notes"
+    }
+  },
+  {
+    "Ordinal": 4,
+    "Text": "n a single source's cursor has not advanced in\n  more than one sync interval, which would have caught this incident roughly\n  twenty cycles earlier than the error-rate alert did.\n\n## Related incidents\n\nTwo prior incidents share a family resemblance with this one even though\nneither was recognized as related at the time. The first, in early 2026,\ninvolved the docs source failing to advance its cursor after a file was\nremoved from the repository; the fix then was a narrow special case in the\ndocs source itself rather than a change to the shared sync loop, which is\npart of why the same bug class resurfaced here in the beads source instead\nof being caught by a shared regression test. The second incident was a\nfalse alarm where an operator mistook a slow but healthy sync cycle for a\nstuck cursor and restarted the worker unnecessarily, losing an in-flight\nbatch that then had to be re-ingested from scratch; that incident is worth\nrecalling here because it shows the opposite failure mode, treating healthy\nbehavior as broken, and any fix to tombstone handling should be careful not\nto make normal deletions look alarming in the dashboards operators watch\nday to day.\n\n## Follow-up\n\nA follow-up review two weeks later confirmed the fix held: no repeat\nincidents, and the new metric shows a small steady trickle of tombstone\nskips across all three sources, consistent with normal bead and doc\ndeletion rates in the rigs being ingested. The docs source needed the same\npatch; the commit source was already correct because git history is\nappend-only and commits are never deleted upstream.",
+    "Provenance": {
+      "field": "notes"
+    }
+  }
+]

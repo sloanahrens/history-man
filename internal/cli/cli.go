@@ -1,0 +1,106 @@
+// Package cli is hm's command surface. Every command is registered by name,
+// receives already-split args, and reports failure through ExitError so the
+// exit code is the contract, never a printed string.
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"sort"
+	"strings"
+)
+
+// Version is stamped at build time via -ldflags "-X ...cli.Version=".
+var Version = "dev"
+
+type Output struct {
+	JSON bool
+	W    io.Writer
+}
+
+func (o *Output) Print(v any) error {
+	if o.JSON {
+		enc := json.NewEncoder(o.W)
+		enc.SetIndent("", "  ")
+		return enc.Encode(v)
+	}
+	_, err := fmt.Fprintln(o.W, v)
+	return err
+}
+
+type ExitError struct {
+	Code int
+	Err  error
+}
+
+func (e ExitError) Error() string { return e.Err.Error() }
+func (e ExitError) Unwrap() error { return e.Err }
+
+type Func func(ctx context.Context, args []string, out *Output) error
+
+var commands = map[string]Func{}
+
+func Register(name string, fn Func) { commands[name] = fn }
+
+func usage(w io.Writer) {
+	names := make([]string, 0, len(commands))
+	for n := range commands {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	fmt.Fprintf(w, "usage: hm <command> [--json] [flags]\ncommands: %s\n", strings.Join(names, " "))
+}
+
+// stripJSON removes --json from anywhere in args so subcommands need not
+// declare it.
+func stripJSON(args []string) ([]string, bool) {
+	rest := args[:0:0]
+	found := false
+	for _, a := range args {
+		if a == "--json" {
+			found = true
+			continue
+		}
+		rest = append(rest, a)
+	}
+	return rest, found
+}
+
+func Run(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		usage(stderr)
+		return 2
+	}
+	name, rest := args[0], args[1:]
+	fn, ok := commands[name]
+	if !ok {
+		fmt.Fprintf(stderr, "hm: unknown command %q\n", name)
+		usage(stderr)
+		return 2
+	}
+	rest, jsonOut := stripJSON(rest)
+	out := &Output{JSON: jsonOut, W: stdout}
+	err := fn(context.Background(), rest, out)
+	if err == nil {
+		return 0
+	}
+	var ee ExitError
+	if errors.As(err, &ee) {
+		fmt.Fprintf(stderr, "hm %s: %v\n", name, ee.Err)
+		return ee.Code
+	}
+	fmt.Fprintf(stderr, "hm %s: %v\n", name, err)
+	return 2
+}
+
+func init() {
+	Register("version", func(ctx context.Context, args []string, out *Output) error {
+		if out.JSON {
+			return out.Print(map[string]string{"version": Version})
+		}
+		return out.Print("hm " + Version)
+	})
+}

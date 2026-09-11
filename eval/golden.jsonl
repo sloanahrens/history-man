@@ -1,0 +1,2 @@
+# hm eval golden file — one JSON object per line: {"query": "...", "expected": ["<bead-id>", ...], "filters": {...}}
+# Filled by plan Task 16 against the real town after a full sync.

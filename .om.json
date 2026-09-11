@@ -1,0 +1,44 @@
+{
+  "backend": [
+    "claude",
+    "-p",
+    "--model",
+    "opus",
+    "--tools",
+    "Read,Grep,Glob",
+    "--restricted",
+    "--strict-mcp-config",
+    "--permission-prompts",
+    "none"
+  ],
+  "threshold": 0.6,
+  "depth": "standard",
+  "timeout": 300,
+  "rubric": [
+    {
+      "name": "correctness",
+      "weight": 3,
+      "guidance": "Logic errors, unhandled edge cases, and broken invariants outrank all else. Sync must never lose a document silently; a cursor that advances past a failed fetch is a correctness bug."
+    },
+    {
+      "name": "contract-stability",
+      "weight": 2,
+      "guidance": "hm's consumers are machines: CLI flags and positional args, the JSON shapes of every command, exit codes (0 success incl. empty, 2 error, 1 only for status), the provider interfaces (Embedder/Reranker/Generator), and the plugin's status-then-sync order are contracts. Flag any change that could break a consumer."
+    },
+    {
+      "name": "tests",
+      "weight": 2,
+      "guidance": "Tests live at the CLI boundary with the stub provider and a testcontainers Postgres. No test may call a model, read the real town, or depend on network. A feature without a boundary test is incomplete."
+    },
+    {
+      "name": "provenance",
+      "weight": 2,
+      "guidance": "Every hit must carry typed provenance (rig/id/field, repo/path/heading, mr/sha/finding). A change that drops, blurs, or mislabels provenance is a major finding."
+    },
+    {
+      "name": "fail-open-branch",
+      "weight": 2,
+      "guidance": "A provider or Postgres failure must surface as exit 2 or as a stale count in status \u2014 never as an empty successful result, a swallowed error, or a cursor advance."
+    }
+  ]
+}

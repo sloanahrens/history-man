@@ -133,7 +133,9 @@ comments (`comment:n`, author, date, text), dependency ids. Doc body is the file
 verdict body is the note JSON rendered with findings; commit body is subject + body.
 
 Children split at the boundaries in the Sources table. Any child over 1600 chars is
-split further at paragraph, then sentence, boundaries with 200-char overlap. Commits
+split further at paragraph, then sentence, boundaries; each following piece starts with
+the last 200 chars of the previous one (overlap), so a stored child is at most 1600 +
+200 chars plus a separator. Commits
 have no children (the document is the chunk). Token limits are approximated as chars/4;
 no tokenizer dependency.
 
@@ -213,7 +215,8 @@ Providers, selected by config name; nothing above the interface knows which is l
 
 - `ollama` — native Ollama at `ollama_url` (default `http://localhost:11434`). Embed via
   `/api/embed`; rerank by scoring a yes/no judgement per (query, doc) pair; generate via
-  `/api/generate`. Default models `qwen3-embedding:0.6b` (1024-dim) and `qwen3-reranker:0.6b`.
+  `/api/generate`. Default embed model `qwen3-embedding:0.6b` (1024-dim). Ollama rerank is
+implemented but not the default (spike result below).
 - `llamacpp` — rerank only, via `llama-server`'s `/v1/rerank`. The M1 default reranker
   (see the spike result below).
 - `stub` — deterministic: hash-bucketed vectors, lexical-overlap rerank scores. Tests only.
@@ -258,7 +261,8 @@ Ollama verified 1024-dim. The interface does not change.
 
 `hm up`: pipes the embedded compose file to `docker compose -p hm -f - up -d --wait`
 (image `pgvector/pgvector:pg17`, container `hm-postgres`, host port 5433, named volume
-`hm-pgdata`, `pg_isready` healthcheck), applies pending migrations, checks Ollama.
+`hm-pgdata`, `pg_isready` healthcheck), applies pending migrations, probes both model
+runtimes (embed and rerank URLs) and reports each.
 `hm down`: `docker compose -p hm stop` — the volume is kept. The same compose file lives
 at the repo root for use by hand. hm's lifecycle is independent of `gt up`.
 
@@ -281,8 +285,9 @@ failure for one rig logs, skips that rig, and continues; `status` shows it.
 Ships in hm's repo as `contrib/gastown/plugins/hm-sync/{plugin.md,run.sh}` plus a
 `deploy.sh` mirroring om's (manifest, `--check`, `--rig`). `plugin.md`: cooldown 15m,
 timeout 10m, `notify_on_failure = true`, severity medium, labels
-`plugin:hm-sync`, `category:knowledge`. `run.sh`: `hm status --json` (exit 1 → escalate,
-do not start containers), then `hm sync --json`. The plugin never runs `hm up`; the town
+`plugin:hm-sync`, `category:knowledge`. `run.sh`: `hm status --json` (non-zero → exit
+with the same code, 1 unhealthy/stale or 2 execution error, never start containers),
+then `hm sync --json`. The plugin never runs `hm up`; the town
 does not start containers on its own.
 
 ### CI
@@ -318,7 +323,7 @@ testcontainers). om is added as an editorial check via `deploy.sh --rig hm --not
 Milestones, each independently shippable:
 
 - **M1 — recall**: beads + docs sources; `sync`, `reindex`, `query`, `related`, `status`,
-  `eval`, `up`, `down`; Ollama embed + reranker (with the rerank spike); hm-sync plugin +
+  `eval`, `up`, `down`; Ollama embed + llama-server reranker (spike resolved); hm-sync plugin +
   `deploy.sh`; CI on the self-hosted runner; ADR 0001 and `CONTEXT.md` seeded.
 - **M2 — reviewer memory**: verdict (`refs/notes/om` + receipt beads) and commit sources;
   `hm context --diff`; om's call-site wired behind config.

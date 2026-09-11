@@ -19,7 +19,7 @@
 - Every command accepts `--json`. Exit codes: 0 success (empty result is success), 2 execution error; only `status` returns 1 (unhealthy/stale).
 - Tests never call a model: the `stub` provider is the only provider in tests. Tests that need Postgres use testcontainers; the suite is Docker-backed and runs under the town container slot.
 - Postgres host port `5433`, compose project `hm`, container `hm-postgres`, volume `hm-pgdata`, image `pgvector/pgvector:pg17`.
-- Chunk limits: child ≤ 1600 chars, overlap 200 chars, parent cap 8000 chars. Token counts are chars/4, never a tokenizer.
+- Chunk limits: a child holds ≤ 1600 chars of new text plus up to 200 chars of overlap carried from the previous piece (so a stored child is ≤ 1802 chars including the separator); parent cap 8000 chars. Token counts are chars/4, never a tokenizer.
 - Default embed model `qwen3-embedding:0.6b` (dim 1024, verified) via Ollama at `http://localhost:11434`; default reranker provider `llamacpp` at `http://localhost:8012` (`llama-server --reranking`, model `qwen3-reranker-0.6b`) — the 2026-09-11 probe showed Ollama cannot rank with the reranker GGUFs it can pull (flat logprobs). Both runtimes native on the host, never in compose.
 - Commit messages: no AI attribution. Conventional prefixes (`feat:`, `test:`, `docs:`, `chore:`).
 
@@ -155,249 +155,33 @@ type Hit struct {
 }
 ```
 
-Task dependency graph (for bead deps): 1 → {2, 3, 4, 5}; 6 needs {2, 5}; 7 needs {2, 5}; 8 needs {3, 4, 6, 7}; 9 needs 8; 10 needs {8, 9}; 11 needs 10; 12 needs 8; 13 needs 10; 14 needs 4; 15 needs 12; 16 needs {10, 14, 15}. M2/M3 tasks are blocked on 16.
+Task dependency graph (for bead deps; Task 1 is already on main): {2, 3, 4, 5} are the frontier; 6 needs {2, 5}; 7 needs {2, 5}; 8 needs {3, 4, 6, 7}; 9 needs 8; 10 needs {8, 9}; 11 needs 10; 12 needs 8; 13 needs 10; 14 needs 4; 15 needs 12; 16 needs {10, 14, 15}. M2/M3 tasks are blocked on 16.
 
 ---
 
-### Task 1: Repo scaffold, CLI dispatcher, ADR, CONTEXT.md
+### Task 1: Repo scaffold, CLI dispatcher, ADR, CONTEXT.md — DONE (main b0825aa)
 
-**Files:**
-- Create: `go.mod`, `cmd/hm/main.go`, `internal/cli/cli.go`, `internal/cli/cli_test.go`, `internal/model/model.go`, `Makefile`, `.gitignore`, `README.md`, `CONTEXT.md`, `docs/adr/0001-pgvector-over-sqlite.md`
+Landed by the overseer at repo creation, before any bead was cut; **there is no bead for
+this task and nothing to execute.** It is kept here because later tasks consume its
+names. What exists on `main`:
 
-**Interfaces:**
-- Produces: `cli.Run(args []string, stdout, stderr io.Writer) int`; `cli.Command` registry `cli.Register(name string, fn func(ctx context.Context, args []string, out *Output) error)`; `cli.Output{JSON bool; W io.Writer}` with `out.Print(v any)` (JSON when `--json`, else `fmt.Fprintln` of `v`); error type `cli.ExitError{Code int; Err error}`.
-- Produces: `internal/model` exactly as listed under File Structure.
+- `go.mod` (`github.com/sloanahrens/history-man`, go 1.27), `cmd/hm/main.go`, `Makefile`
+  (`build test lint install clean`), `.gitignore`, `docker-compose.yml` (root copy of
+  the file Task 3 embeds), `.github/workflows/ci.yml`, `.om.json`, `eval/golden.jsonl`
+  (header only), `README.md`, `CONTEXT.md`, `docs/adr/0001-pgvector-over-sqlite.md`,
+  `docs/specs/` (this plan and the design), `docs/spikes/2026-09-rerank-runtime.md`.
+- `internal/model/model.go` exactly as in File Structure, plus
+  `func (h *Hit) SetIDs(doc, chunk int64, childText string)` and getters `DocID()`,
+  `ChunkID()`, `ChildText()`.
+- `internal/cli/cli.go`: `Version`, `Output{JSON; W}` with `Print(v)`,
+  `ExitError{Code; Err}`, `type Func func(ctx, args []string, out *Output) error`,
+  `Register(name, fn)`, `Run(args, stdout, stderr) int` (no args → usage + 2; unknown
+  command → 2; `--json` stripped from anywhere in args; `ExitError` → its code; other
+  errors → 2), and a registered `version` command. `internal/cli/cli_test.go` covers
+  all of that.
 
-- [ ] **Step 1: Initialise the module and write the failing dispatcher test**
-
-```bash
-git init -b main && go mod init github.com/sloanahrens/history-man
-```
-
-`internal/cli/cli_test.go`:
-```go
-package cli
-
-import (
-	"bytes"
-	"context"
-	"strings"
-	"testing"
-)
-
-func TestRunNoArgsPrintsUsageExit2(t *testing.T) {
-	var out, errb bytes.Buffer
-	if code := Run(nil, &out, &errb); code != 2 {
-		t.Fatalf("code = %d, want 2", code)
-	}
-	if !strings.Contains(errb.String(), "usage: hm") {
-		t.Fatalf("stderr = %q", errb.String())
-	}
-}
-
-func TestRunVersion(t *testing.T) {
-	var out, errb bytes.Buffer
-	if code := Run([]string{"version"}, &out, &errb); code != 0 {
-		t.Fatalf("code = %d, stderr %s", code, errb.String())
-	}
-	if !strings.HasPrefix(out.String(), "hm ") {
-		t.Fatalf("stdout = %q", out.String())
-	}
-}
-
-func TestRunVersionJSON(t *testing.T) {
-	var out, errb bytes.Buffer
-	Run([]string{"version", "--json"}, &out, &errb)
-	if !strings.Contains(out.String(), `"version"`) {
-		t.Fatalf("stdout = %q", out.String())
-	}
-}
-
-func TestRegisteredCommandExitErrorMapsToCode(t *testing.T) {
-	Register("boom", func(ctx context.Context, args []string, out *Output) error {
-		return ExitError{Code: 1, Err: context.Canceled}
-	})
-	var out, errb bytes.Buffer
-	if code := Run([]string{"boom"}, &out, &errb); code != 1 {
-		t.Fatalf("code = %d, want 1", code)
-	}
-}
-```
-
-- [ ] **Step 2: Run to verify it fails**
-
-Run: `go test ./internal/cli/ -run TestRun -v`
-Expected: FAIL — `undefined: Run`
-
-- [ ] **Step 3: Implement the dispatcher**
-
-`internal/cli/cli.go`:
-```go
-// Package cli is hm's command surface. Every command is registered by name,
-// receives already-split args, and reports failure through ExitError so the
-// exit code is the contract, never a printed string.
-package cli
-
-import (
-	"context"
-	"encoding/json"
-	"errors"
-	"fmt"
-	"io"
-	"sort"
-	"strings"
-)
-
-// Version is stamped at build time via -ldflags "-X ...cli.Version=".
-var Version = "dev"
-
-type Output struct {
-	JSON bool
-	W    io.Writer
-}
-
-func (o *Output) Print(v any) error {
-	if o.JSON {
-		enc := json.NewEncoder(o.W)
-		enc.SetIndent("", "  ")
-		return enc.Encode(v)
-	}
-	_, err := fmt.Fprintln(o.W, v)
-	return err
-}
-
-type ExitError struct {
-	Code int
-	Err  error
-}
-
-func (e ExitError) Error() string { return e.Err.Error() }
-func (e ExitError) Unwrap() error { return e.Err }
-
-type Func func(ctx context.Context, args []string, out *Output) error
-
-var commands = map[string]Func{}
-
-func Register(name string, fn Func) { commands[name] = fn }
-
-func usage(w io.Writer) {
-	names := make([]string, 0, len(commands))
-	for n := range commands {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-	fmt.Fprintf(w, "usage: hm <command> [--json] [flags]\ncommands: %s\n", strings.Join(names, " "))
-}
-
-// stripJSON removes --json from anywhere in args so subcommands need not
-// declare it.
-func stripJSON(args []string) ([]string, bool) {
-	rest := args[:0:0]
-	found := false
-	for _, a := range args {
-		if a == "--json" {
-			found = true
-			continue
-		}
-		rest = append(rest, a)
-	}
-	return rest, found
-}
-
-func Run(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 {
-		usage(stderr)
-		return 2
-	}
-	name, rest := args[0], args[1:]
-	fn, ok := commands[name]
-	if !ok {
-		fmt.Fprintf(stderr, "hm: unknown command %q\n", name)
-		usage(stderr)
-		return 2
-	}
-	rest, jsonOut := stripJSON(rest)
-	out := &Output{JSON: jsonOut, W: stdout}
-	err := fn(context.Background(), rest, out)
-	if err == nil {
-		return 0
-	}
-	var ee ExitError
-	if errors.As(err, &ee) {
-		fmt.Fprintf(stderr, "hm %s: %v\n", name, ee.Err)
-		return ee.Code
-	}
-	fmt.Fprintf(stderr, "hm %s: %v\n", name, err)
-	return 2
-}
-
-func init() {
-	Register("version", func(ctx context.Context, args []string, out *Output) error {
-		if out.JSON {
-			return out.Print(map[string]string{"version": Version})
-		}
-		return out.Print("hm " + Version)
-	})
-}
-```
-
-`cmd/hm/main.go`:
-```go
-package main
-
-import (
-	"os"
-
-	"github.com/sloanahrens/history-man/internal/cli"
-)
-
-func main() { os.Exit(cli.Run(os.Args[1:], os.Stdout, os.Stderr)) }
-```
-
-Write `internal/model/model.go` verbatim from the File Structure section (add the `time` import).
-
-- [ ] **Step 4: Run tests to verify they pass**
-
-Run: `go test ./... -v`
-Expected: PASS (4 tests)
-
-- [ ] **Step 5: Makefile, .gitignore, docs**
-
-`Makefile`:
-```make
-VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
-LDFLAGS := -X github.com/sloanahrens/history-man/internal/cli.Version=$(VERSION)
-
-.PHONY: build test lint install clean
-build:
-	go build -ldflags "$(LDFLAGS)" -o bin/hm ./cmd/hm
-test:
-	go test ./... -count=1
-lint:
-	go vet ./...
-	@test -z "$$(gofmt -l . | tee /dev/stderr)"
-install:
-	go install -ldflags "$(LDFLAGS)" ./cmd/hm
-clean:
-	rm -rf bin
-```
-
-`.gitignore`: `bin/`, `*.test`, `coverage.out`.
-
-`docs/adr/0001-pgvector-over-sqlite.md`: copy Appendix A of the spec verbatim (title `# ADR 0001: pgvector in Postgres over SQLite + sqlite-vec`, then Status/Context/Decision/Consequences).
-
-`CONTEXT.md`: the Glossary block from the spec's Further Notes as a definition list, headed `# history-man — domain vocabulary`, one term per `**Term** — definition` line: Source, Document, Child, Provenance, Recall, Sync, Tombstone, Kind.
-
-`README.md`: name, one-paragraph purpose, `make build`, `hm up`, `hm sync`, `hm query "text"`, link to the spec path and to `docs/adr/`.
-
-- [ ] **Step 6: Lint and commit**
-
-Run: `make lint && make test`
-Expected: no gofmt output, PASS
-
-```bash
-git add -A && git commit -m "chore: scaffold hm module, CLI dispatcher, ADR 0001, CONTEXT.md"
-```
+`make test && make lint` are green on `main` and on CI (runner `hm-mac`). Every task
+below starts from a clone of this repo: never `git init`, never `go mod init`.
 
 ---
 
@@ -1532,11 +1316,14 @@ func Window(body, child string) (string, bool) {
 		end = len(body)
 		start = end - MaxParent
 	}
-	if i := strings.LastIndex(body[:start+1], "\n\n"); i >= 0 && at-i < MaxParent-len(child) {
-		start = i + 2
+	// Snap INWARD to paragraph boundaries so the window never exceeds MaxParent:
+	// move start forward to the next "\n\n" after it (if that keeps the child
+	// inside), and end backward to the last "\n\n" before it.
+	if i := strings.Index(body[start:end], "\n\n"); i >= 0 && start+i+2 <= at {
+		start += i + 2
 	}
-	if j := strings.Index(body[end-1:], "\n\n"); j >= 0 && end-1+j-start <= MaxParent {
-		end = end - 1 + j
+	if j := strings.LastIndex(body[start:end], "\n\n"); j >= 0 && start+j >= at+len(child) {
+		end = start + j
 	}
 	return body[start:end], true
 }
@@ -1661,7 +1448,7 @@ func TestFetchRendersDocument(t *testing.T) {
 	if d.Metadata.Status != "closed" || d.Metadata.Type != "bug" || *d.Metadata.Priority != 1 || d.Metadata.Labels[0] != "dolt" || d.Metadata.Deps[0] != "gt-0" {
 		t.Fatalf("metadata %+v", d.Metadata)
 	}
-	for _, want := range []string{"Dolt hang on push", "[closed bug P1]", "Root cause", "push completes", "## Fix", "commit: abc123", "depends on: gt-0"} {
+	for _, want := range []string{"Dolt hang on push", "[closed bug P1]", "Root cause", "push completes", "## Notes: Fix", "commit: abc123", "depends on: gt-0"} {
 		if !strings.Contains(d.Body, want) {
 			t.Fatalf("body lacks %q:\n%s", want, d.Body)
 		}
@@ -1857,7 +1644,11 @@ func Render(iss Issue) model.Document {
 	add("description", "Description", iss.Description)
 	add("acceptance", "Acceptance", iss.AcceptanceCriteria)
 	for _, sec := range noteSections(iss.Notes) {
-		add("notes:"+sec.name, "Notes: "+sec.name, sec.text)
+		field, heading := "notes:"+sec.name, "Notes: "+sec.name
+		if sec.name == "" { // text before the first "## " heading, or notes with no headings
+			field, heading = "notes", "Notes"
+		}
+		add(field, heading, sec.text)
 	}
 	for i, c := range iss.Comments {
 		add(fmt.Sprintf("comment:%d", i+1), fmt.Sprintf("Comment %d (%s, %s)", i+1, c.Author, c.CreatedAt), c.Text)
@@ -1915,7 +1706,7 @@ func noteSections(notes string) []section {
 }
 ```
 
-The unit text is prefixed with the title so a child embeds with its subject (a chunk of notes with no context ranks poorly). The `notes:` field for the unnamed section is `notes` (empty name → `"notes:"` trimmed to `notes` — handle: `if sec.name == "" { field = "notes" }`; apply that in `add`'s caller).
+The unit text is prefixed with the title so a child embeds with its subject (a chunk of notes with no context ranks poorly).
 
 - [ ] **Step 4: Test, lint, commit**
 
@@ -3560,7 +3351,7 @@ git add -A && git commit -m "feat: hm related with dep-graph tagging"
   func Collect(ctx, s *store.Store, cfg config.Config, now time.Time) (Report, error)
   func (r Report) Healthy() bool   // DB ok, Embed and Rerank not "unreachable…", and no Sources[i].Stale
   ```
-  Stale = `now - LastSync > 2 * cfg.SyncInterval`. A source/rig with no cursor yet is reported with zero `LastSync` and `Stale=false` (never synced ≠ stale). Exit: `Healthy()` → 0 else 1; DB unreachable → prints a report with `DB` set and exits 1 (not 2 — the plugin distinguishes).
+  Stale = `now - LastSync > 2 * cfg.SyncInterval`. A source/rig with no cursor yet is reported with zero `LastSync` and `Stale=false` (never synced ≠ stale). Exit: `Healthy()` → 0 else 1; DB unreachable → prints a report with `DB` set and exits 1 (a health answer, not an execution error); 2 only for bad flags / unreadable config. `run.sh` (Task 15) propagates the code it saw.
 
 - [ ] **Step 1: Failing test**
 
@@ -3571,6 +3362,7 @@ func TestStatusReportsStaleness(t *testing.T) {
 	ctx := context.Background()
 	cfg := config.Default()
 	cfg.Embed = config.Provider{Provider: "stub", Model: "stub", Dim: 16}
+	cfg.Rerank = config.Provider{Provider: "stub"} // both stub: no network in tests
 	old := time.Now().Add(-1 * time.Hour)
 	s.PutCursor(ctx, "beads", "gt", store.Cursor{IDs: map[string]time.Time{}, RanAt: old})
 	r, err := Collect(ctx, s, cfg, time.Now())
@@ -3812,7 +3604,11 @@ grep -q '^status --json' "$FAKE_HM_LOG" && grep -q '^sync --json' "$FAKE_HM_LOG"
 
 # unhealthy: exit 1 and NO sync, NO hm up
 : > "$FAKE_HM_LOG"
-if FAKE_STATUS_EXIT=1 "$here/run.sh" >/dev/null 2>&1; then echo "FAIL: unhealthy must fail"; exit 1; fi
+FAKE_STATUS_EXIT=1 "$here/run.sh" >/dev/null 2>&1; rc=$?
+[ "$rc" -eq 1 ] || { echo "FAIL: unhealthy must exit 1 (got $rc)"; exit 1; }
+# execution error propagates as 2
+FAKE_STATUS_EXIT=2 "$here/run.sh" >/dev/null 2>&1; rc=$?
+[ "$rc" -eq 2 ] || { echo "FAIL: status exit 2 must propagate (got $rc)"; exit 1; }
 grep -q '^sync' "$FAKE_HM_LOG" && { echo "FAIL: must not sync when unhealthy"; exit 1; }
 grep -q '^up' "$FAKE_HM_LOG" && { echo "FAIL: must never run hm up"; exit 1; }
 
@@ -3832,9 +3628,11 @@ if ! command -v "$HM" >/dev/null 2>&1; then
   echo "hm-sync: hm binary not found (go install github.com/sloanahrens/history-man/cmd/hm@latest)" >&2
   exit 2
 fi
-if ! "$HM" status --json; then
-  echo "hm-sync: hm status unhealthy — run 'hm up' or inspect staleness; not syncing" >&2
-  exit 1
+"$HM" status --json
+rc=$?
+if [ "$rc" -ne 0 ]; then
+  echo "hm-sync: hm status exit $rc (1 = unhealthy/stale: run 'hm up' or inspect; 2 = execution error); not syncing" >&2
+  exit "$rc"
 fi
 "$HM" sync --json
 ```

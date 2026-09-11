@@ -1,9 +1,11 @@
 // Package chunk splits documents into children at natural boundaries and
-// then by size. Limits are characters (tokens ≈ chars/4); no tokenizer.
+// then by size. Limits are bytes (tokens ≈ bytes/4); no tokenizer.
 package chunk
 
 import (
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/sloanahrens/history-man/internal/model"
 )
@@ -86,12 +88,11 @@ func splitHard(p string) []string {
 	}
 	var out []string
 	for len(p) > MaxChild {
-		cut := strings.LastIndex(p[:MaxChild], ". ")
+		cut := lastSentenceEnd(p[:MaxChild])
 		if cut < MaxChild/2 {
 			cut = MaxChild
-		} else {
-			cut += 1
 		}
+		cut = runeBoundaryBack(p, cut)
 		out = append(out, strings.TrimSpace(p[:cut]))
 		p = strings.TrimSpace(p[cut:])
 	}
@@ -101,22 +102,70 @@ func splitHard(p string) []string {
 	return out
 }
 
+// lastSentenceEnd returns the byte index right after the whitespace that
+// follows the last "." in s (covering hard-wrapped prose, which ends
+// sentences with ".\n" as often as ". "), or -1 if none is found.
+func lastSentenceEnd(s string) int {
+	for i := len(s) - 1; i > 0; i-- {
+		if !utf8.RuneStart(s[i]) {
+			continue
+		}
+		r, _ := utf8.DecodeRuneInString(s[i:])
+		if s[i-1] == '.' && unicode.IsSpace(r) {
+			return i
+		}
+	}
+	return -1
+}
+
+// lastN returns the last n bytes of s, snapped forward to the next rune
+// boundary so a multibyte rune straddling the cut is never split.
 func lastN(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	return s[len(s)-n:]
+	return s[runeBoundaryForward(s, len(s)-n):]
 }
 
-// Window returns body when it fits MaxParent; otherwise the MaxParent-char
+// runeBoundaryBack returns the largest index <= i (and >= 0) that starts a
+// UTF-8 rune in s.
+func runeBoundaryBack(s string, i int) int {
+	if i <= 0 {
+		return 0
+	}
+	if i >= len(s) {
+		i = len(s)
+	}
+	for i > 0 && i < len(s) && !utf8.RuneStart(s[i]) {
+		i--
+	}
+	return i
+}
+
+// runeBoundaryForward returns the smallest index >= i (and <= len(s)) that
+// starts a UTF-8 rune in s.
+func runeBoundaryForward(s string, i int) int {
+	if i <= 0 {
+		return 0
+	}
+	if i >= len(s) {
+		return len(s)
+	}
+	for i < len(s) && !utf8.RuneStart(s[i]) {
+		i++
+	}
+	return i
+}
+
+// Window returns body when it fits MaxParent; otherwise the MaxParent-byte
 // window around the first occurrence of child, widened to paragraph
 // boundaries when that does not exceed the cap.
 func Window(body, child string) (string, bool) {
 	if len(body) <= MaxParent {
 		return body, false
 	}
-	at := strings.Index(body, child)
-	if at < 0 {
+	at, found := locate(body, child)
+	if !found {
 		at = 0
 	}
 	start := at + len(child)/2 - MaxParent/2
@@ -128,9 +177,13 @@ func Window(body, child string) (string, bool) {
 		end = len(body)
 		start = end - MaxParent
 	}
-	// Snap INWARD to paragraph boundaries so the window never exceeds MaxParent:
-	// move start forward to the next "\n\n" after it (if that keeps the child
-	// inside), and end backward to the last "\n\n" before it.
+	// Snap INWARD to rune boundaries first (start forward, end backward) so
+	// the window is always valid UTF-8, then to paragraph boundaries so it
+	// never exceeds MaxParent: move start forward to the next "\n\n" after
+	// it (if that keeps the child inside), and end backward to the last
+	// "\n\n" before it.
+	start = runeBoundaryForward(body, start)
+	end = runeBoundaryBack(body, end)
 	if i := strings.Index(body[start:end], "\n\n"); i >= 0 && start+i+2 <= at {
 		start += i + 2
 	}
@@ -138,4 +191,55 @@ func Window(body, child string) (string, bool) {
 		end = start + j
 	}
 	return body[start:end], true
+}
+
+// locate finds the byte offset in body where child begins. Split can flush a
+// piece mid-paragraph (at a sentence or hard cut) and then carry its tail
+// into the next piece joined by a synthetic "\n\n"; the source body has
+// whatever whitespace was actually there instead (often ". " or a single
+// space), so an exact substring search misses this — the common case for any
+// overlapped chunk. Falling back to whitespace-collapsed matching finds the
+// real anchor in that case; only a genuinely absent child falls through to
+// (0, false).
+func locate(body, child string) (int, bool) {
+	if at := strings.Index(body, child); at >= 0 {
+		return at, true
+	}
+	normBody, offsets := collapseWhitespace(body)
+	normChild, _ := collapseWhitespace(child)
+	if normChild == "" {
+		return 0, false
+	}
+	p := strings.Index(normBody, normChild)
+	if p < 0 {
+		return 0, false
+	}
+	return offsets[p], true
+}
+
+// collapseWhitespace returns a copy of s with every run of whitespace
+// collapsed to a single space, plus offsets mapping each byte of the
+// returned string back to its byte offset in s.
+func collapseWhitespace(s string) (string, []int) {
+	var b strings.Builder
+	offsets := make([]int, 0, len(s))
+	inSpace := false
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if unicode.IsSpace(r) {
+			if !inSpace {
+				b.WriteByte(' ')
+				offsets = append(offsets, i)
+				inSpace = true
+			}
+		} else {
+			b.WriteString(s[i : i+size])
+			for k := 0; k < size; k++ {
+				offsets = append(offsets, i+k)
+			}
+			inSpace = false
+		}
+		i += size
+	}
+	return b.String(), offsets
 }

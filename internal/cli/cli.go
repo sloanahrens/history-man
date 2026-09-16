@@ -11,6 +11,11 @@ import (
 	"io"
 	"sort"
 	"strings"
+
+	// Side-effect import: registering the real providers is what makes the
+	// names in config.Default() resolve at runtime. Tests import provider/stub
+	// directly and never see these.
+	_ "github.com/sloanahrens/history-man/internal/provider/register"
 )
 
 // Version is stamped at build time via -ldflags "-X ...cli.Version=".

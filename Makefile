@@ -1,7 +1,13 @@
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X github.com/sloanahrens/history-man/internal/cli.Version=$(VERSION)
 
-.PHONY: build test lint install clean
+# Reranker runtime. llama.cpp ships no service, so rerank-serve runs llama-server
+# in the foreground; keep the port in step with config.Default()'s rerank.url.
+RERANK_MODEL ?= $(HOME)/.cache/hm/models/Qwen3-Reranker-0.6B-ggml-Q8_0.gguf
+RERANK_PORT  ?= 8012
+RERANK_GGUF_URL := https://huggingface.co/ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF/resolve/main/qwen3-reranker-0.6b-q8_0.gguf
+
+.PHONY: build test lint install clean rerank-serve
 build:
 	go build -ldflags "$(LDFLAGS)" -o bin/hm ./cmd/hm
 test:
@@ -13,3 +19,14 @@ install:
 	go install -ldflags "$(LDFLAGS)" ./cmd/hm
 clean:
 	rm -rf bin
+
+# Foreground llama-server on the ggml-org GGUF — the reranker the spike chose.
+# Ctrl-C stops it. Set RERANK_MODEL to use a differently named file.
+rerank-serve:
+	@test -f "$(RERANK_MODEL)" || { \
+		echo "rerank model not found: $(RERANK_MODEL)" >&2; \
+		echo "download it with:" >&2; \
+		echo "  curl -sL -o '$(RERANK_MODEL)' '$(RERANK_GGUF_URL)'" >&2; \
+		exit 1; \
+	}
+	llama-server --reranking -m "$(RERANK_MODEL)" --host 127.0.0.1 --port $(RERANK_PORT) -ngl 99

@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Fake bd: answers `bd -C <dir> list --json ...` and `bd -C <dir> show <id> --json --include-comments`
+# from files in the directory named by $FAKEBD_DIR. Records every argv line to $FAKEBD_LOG.
+set -euo pipefail
+echo "$*" >> "${FAKEBD_LOG:-/dev/null}"
+while [[ $# -gt 0 ]]; do case "$1" in -C) shift 2;; *) break;; esac; done
+case "$1" in
+  list) cat "$FAKEBD_DIR/list.json";;
+  show) cat "$FAKEBD_DIR/show_$2.json";;
+  *) echo "fakebd: unsupported $*" >&2; exit 1;;
+esac

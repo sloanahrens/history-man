@@ -1,9 +1,7 @@
 {
   "backend": [
-    "claude",
+    "/Users/sloan/.local/bin/claude-deepseek-pro",
     "-p",
-    "--model",
-    "opus",
     "--tools",
     "Read,Grep,Glob",
     "--restricted",

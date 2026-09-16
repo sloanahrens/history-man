@@ -49,11 +49,19 @@ func Render(iss Issue) model.Document {
 	}
 	b.WriteString("\n\n")
 	add := func(field, heading, text string) {
-		if strings.TrimSpace(text) == "" {
+		text = strings.TrimSpace(text)
+		if text == "" {
 			return
 		}
-		fmt.Fprintf(&b, "## %s\n\n%s\n\n", heading, strings.TrimSpace(text))
-		units = append(units, model.Unit{Text: iss.Title + "\n" + text, Provenance: model.Provenance{Field: field}})
+		fmt.Fprintf(&b, "## %s\n\n%s\n\n", heading, text)
+		// Text stays a byte-for-byte slice of the body. chunk.Window locates a
+		// child by exact, then whitespace-collapsed, substring match, so a unit
+		// carrying anything the body does not contain — a title prefix, say —
+		// sends locate to (0, false) and windows the head of the body instead of
+		// the matched section, defeating the truncation behaviour the design
+		// specifies. Context for embedding belongs at embed time, where the
+		// document title is already at hand.
+		units = append(units, model.Unit{Text: text, Provenance: model.Provenance{Field: field}})
 	}
 	add("description", "Description", iss.Description)
 	add("acceptance", "Acceptance", iss.AcceptanceCriteria)
@@ -79,9 +87,19 @@ func Render(iss Issue) model.Document {
 	body := b.String()
 	sum := sha256.Sum256([]byte(body))
 	var upd *time.Time
-	if t, err := time.Parse(time.RFC3339, iss.UpdatedAt); err == nil {
+	// bd emits Dolt timestamps, which carry fractional seconds. Go's parser
+	// accepts an optional fraction regardless of the layout, so RFC3339 would
+	// work too, but naming RFC3339Nano says so out loud and keeps Render visibly
+	// in step with List, which decodes the same field into a time.Time through
+	// encoding/json. A value that parses to nothing leaves upd nil; Fetch is
+	// what turns that into an error, since it is the one that can.
+	if t, err := time.Parse(time.RFC3339Nano, iss.UpdatedAt); err == nil {
 		upd = &t
 	}
+	// bd always emits an integer priority (checked against `bd show --json` and
+	// `bd list --json`), and 0 is a real P0, not "unset" — so there is no value
+	// to distinguish from absent and Priority is always set. The pointer exists
+	// for the kinds that carry no priority at all.
 	p := iss.Priority
 	return model.Document{
 		Kind: model.KindBead, SourceID: iss.ID, Title: iss.Title, Body: body,

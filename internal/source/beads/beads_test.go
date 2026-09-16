@@ -6,7 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/sloanahrens/history-man/internal/chunk"
 	"github.com/sloanahrens/history-man/internal/config"
 	"github.com/sloanahrens/history-man/internal/model"
 )
@@ -73,4 +75,167 @@ func TestRenderHashStableAcrossCalls(t *testing.T) {
 	if Render(iss).ContentHash != Render(iss).ContentHash {
 		t.Fatal("hash must be deterministic")
 	}
+}
+
+// fakeAt points the fake bd at a fresh fixture dir holding files, so a test can
+// shape exactly what bd prints — an empty payload, invalid JSON, a missing file
+// — without disturbing the shared testdata/ the happy-path tests read.
+func fakeAt(t *testing.T, files map[string]string) (Beads, config.Root) {
+	t.Helper()
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	log := filepath.Join(t.TempDir(), "argv.log")
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("FAKEBD_DIR", dir)
+	t.Setenv("FAKEBD_LOG", log)
+	return Beads{BD: filepath.Join(wd, "testdata", "fakebd")},
+		config.Root{Name: "gastown", Path: "/town/gastown/mayor/rig", IsRig: true}
+}
+
+// bd writes Dolt timestamps, and List decodes updated_at through encoding/json,
+// whose time.Time accepts fractional seconds. Render must accept them too, or a
+// bead whose only change is a sub-second timestamp lists as changed, fetches
+// fine, and then stores SourceUpdatedAt == nil — silently dropping the value
+// that cursor ordering and staleness depend on.
+func TestFetchKeepsFractionalSecondUpdatedAt(t *testing.T) {
+	b, root := fakeAt(t, map[string]string{
+		"show_gt-frac.json": `[{"id":"gt-frac","title":"T","status":"closed","issue_type":"bug",
+			"priority":1,"description":"d","created_at":"2026-09-01T00:00:00Z",
+			"updated_at":"2026-09-10T10:00:00.123456Z"}]`,
+	})
+	d, err := b.Fetch(context.Background(), root, "gt-frac")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.SourceUpdatedAt == nil {
+		t.Fatal("SourceUpdatedAt is nil for a fractional-second updated_at")
+	}
+	want := time.Date(2026, 9, 10, 10, 0, 0, 123456000, time.UTC)
+	if !d.SourceUpdatedAt.Equal(want) {
+		t.Fatalf("SourceUpdatedAt = %s, want %s", d.SourceUpdatedAt, want)
+	}
+	if d.Metadata.UpdatedAt != "2026-09-10T10:00:00.123456Z" {
+		t.Fatalf("Metadata.UpdatedAt = %q", d.Metadata.UpdatedAt)
+	}
+}
+
+// An updated_at that is present but unparseable must fail the fetch: storing a
+// document with SourceUpdatedAt == nil loses it for every later reader.
+func TestFetchRejectsUnparseableUpdatedAt(t *testing.T) {
+	b, root := fakeAt(t, map[string]string{
+		"show_gt-badtime.json": `[{"id":"gt-badtime","title":"T","status":"open","issue_type":"task",
+			"priority":2,"description":"d","updated_at":"2026-09-10 10:00:00"}]`,
+	})
+	if _, err := b.Fetch(context.Background(), root, "gt-badtime"); err == nil {
+		t.Fatal("an unparseable updated_at must be an error, not a nil SourceUpdatedAt")
+	}
+}
+
+// bd exiting non-zero (here: the fixture file the fake reads is absent, which
+// set -e turns into exit 1) must surface as an error, never as an empty success.
+func TestListPropagatesBDExitError(t *testing.T) {
+	b, root := fakeAt(t, nil)
+	if _, err := b.List(context.Background(), root); err == nil {
+		t.Fatal("a failing bd must be an error, not an empty listing")
+	}
+}
+
+func TestFetchPropagatesBDExitError(t *testing.T) {
+	b, root := fakeAt(t, nil)
+	if _, err := b.Fetch(context.Background(), root, "gt-1"); err == nil {
+		t.Fatal("a failing bd must be an error, not an empty document")
+	}
+}
+
+func TestListRejectsBadJSON(t *testing.T) {
+	b, root := fakeAt(t, map[string]string{"list.json": `[{"id":`})
+	if _, err := b.List(context.Background(), root); err == nil {
+		t.Fatal("invalid list JSON must be an error")
+	}
+}
+
+// An empty array (or a null payload) is a valid answer that names no bead. It
+// must be reported as such: "bad json (<nil>)" sends a reader hunting for a
+// parse bug that does not exist.
+func TestFetchEmptyShowResultIsNotBadJSON(t *testing.T) {
+	b, root := fakeAt(t, map[string]string{"show_gt-none.json": `[]`})
+	_, err := b.Fetch(context.Background(), root, "gt-none")
+	if err == nil {
+		t.Fatal("an empty show result must be an error")
+	}
+	if strings.Contains(err.Error(), "bad json") {
+		t.Fatalf("an empty result is not a decode failure: %v", err)
+	}
+	if !strings.Contains(err.Error(), "gt-none") {
+		t.Fatalf("error must name the bead: %v", err)
+	}
+}
+
+func TestFetchNullShowResultErrors(t *testing.T) {
+	b, root := fakeAt(t, map[string]string{"show_gt-null.json": `null`})
+	_, err := b.Fetch(context.Background(), root, "gt-null")
+	if err == nil {
+		t.Fatal("a null show result must be an error, not a nil slice accepted as success")
+	}
+	if strings.Contains(err.Error(), "bad json") {
+		t.Fatalf("null is valid JSON; the error must not claim a decode failure: %v", err)
+	}
+}
+
+func TestFetchReportsBadJSON(t *testing.T) {
+	b, root := fakeAt(t, map[string]string{"show_gt-broken.json": `[{"id":`})
+	_, err := b.Fetch(context.Background(), root, "gt-broken")
+	if err == nil {
+		t.Fatal("invalid show JSON must be an error")
+	}
+	if !strings.Contains(err.Error(), "bad json") {
+		t.Fatalf("a decode failure must say so: %v", err)
+	}
+}
+
+// Design §Document model and chunker: recall returns the window around the
+// matching child, and chunk.Window locates a child by exact, then
+// whitespace-collapsed, substring match. So a unit's text must be a slice of
+// the parent body: anything the body does not contain — a title prefix, say —
+// leaves locate at (0, false) and the window becomes the head of the body.
+// That is the common case for short units (a comment, a small notes section),
+// whose single piece always keeps the prefix; the oversized description here
+// only pushes the body past MaxParent so windowing engages at all.
+func TestUnitsAreSlicesOfParentBodySoWindowFindsThem(t *testing.T) {
+	needle := "NEEDLE the lock file was stale."
+	d := Render(Issue{
+		ID: "gt-big", Title: "Dolt hang on push", Status: "closed", IssueType: "bug", Priority: 1,
+		Description: strings.Repeat("The push hung for hours. ", 400),
+		Notes:       "## Log\n\n" + needle + "\n",
+		UpdatedAt:   "2026-09-10T10:00:00Z",
+	})
+	if len(d.Body) <= chunk.MaxParent {
+		t.Fatalf("fixture body is %d bytes; it must exceed MaxParent=%d to exercise windowing", len(d.Body), chunk.MaxParent)
+	}
+	for _, u := range d.Units {
+		if !strings.Contains(d.Body, u.Text) {
+			t.Errorf("unit %q is not a slice of the parent body, so Window cannot locate it", u.Provenance.Field)
+		}
+	}
+	for _, c := range chunk.Split(d.Units) {
+		if !strings.Contains(c.Text, needle) {
+			continue
+		}
+		w, truncated := chunk.Window(d.Body, c.Text)
+		if !truncated {
+			t.Fatal("a body over MaxParent must come back truncated")
+		}
+		if !strings.Contains(w, needle) {
+			t.Fatal("window fell back to the head of the body instead of the section that matched")
+		}
+		return
+	}
+	t.Fatal("no child contained the needle")
 }

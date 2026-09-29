@@ -98,18 +98,13 @@ func Run(ctx context.Context, d Deps, o Options) (Report, error) {
 			whole = append(whole, fmt.Sprintf("%s failed on every rig (%d); first: %s", src.Name(), ran, first))
 		}
 	}
-	emb, failed, err := embedPending(ctx, d)
-	rep.Embedded, rep.EmbedFailed = emb, failed
-	if err != nil {
-		return rep, fmt.Errorf("embed pending: %w", err)
-	}
 	if len(storeErrs) > 0 {
 		return rep, fmt.Errorf("database: %s", storeErrs[0])
 	}
-	// One rejected chunk is a stale count; an embedder that rejected every
-	// chunk it was given (and more than one) is a provider that is down.
-	if failed > 1 && emb == 0 {
-		return rep, fmt.Errorf("embedder %s failed all %d pending chunks", d.Embedder.Model(), failed)
+	emb, failed, err := EmbedPending(ctx, d)
+	rep.Embedded, rep.EmbedFailed = emb, failed
+	if err != nil {
+		return rep, err
 	}
 	if len(whole) > 0 {
 		return rep, fmt.Errorf("%s", whole[0])
@@ -217,11 +212,23 @@ func (rr RigReport) failStore(what string, err error) RigReport {
 	return rr
 }
 
-// embedPending embeds every live chunk that lacks a vector for the current
+// EmbedPending embeds every live chunk that lacks a vector for the current
 // model, with its document title as context. A failed batch is retried one
-// chunk at a time, so one chunk the provider rejects costs only itself; it
-// stays pending (stale in status) and the sync still succeeds. A database
-// error is returned.
+// chunk at a time, so one chunk the provider rejects costs only itself: it
+// stays pending (stale in status) and no error is returned. An error means
+// a database failure, or an embedder that rejected every chunk it was
+// given (more than one) — a provider that is down, not a stale count.
+func EmbedPending(ctx context.Context, d Deps) (done, failed int, err error) {
+	done, failed, err = embedPending(ctx, d)
+	if err != nil {
+		return done, failed, fmt.Errorf("embed pending: %w", err)
+	}
+	if failed > 1 && done == 0 {
+		return done, failed, fmt.Errorf("embedder %s failed all %d pending chunks", d.Embedder.Model(), failed)
+	}
+	return done, failed, nil
+}
+
 func embedPending(ctx context.Context, d Deps) (done, failed int, err error) {
 	model := d.Embedder.Model()
 	var after int64

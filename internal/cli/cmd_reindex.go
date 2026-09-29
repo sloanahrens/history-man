@@ -1,0 +1,68 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+
+	hmsync "github.com/sloanahrens/history-man/internal/sync"
+)
+
+func init() { Register("reindex", cmdReindex) }
+
+type reindexReport struct {
+	Model        string `json:"model"`
+	Dim          int    `json:"dim"`
+	Embedded     int    `json:"embedded"`
+	EmbedFailed  int    `json:"embed_failed"`
+	IndexCreated bool   `json:"index_created"`
+	IndexPresent bool   `json:"index_present"`
+}
+
+// cmdReindex embeds every chunk the current model lacks, then builds that
+// model's vector index. Embedding comes first so the index dimension is the
+// one the model's stored vectors actually have, not a config fallback.
+func cmdReindex(ctx context.Context, args []string, out *Output) error {
+	if len(args) > 0 {
+		return ExitError{2, fmt.Errorf("unexpected arguments %q", args)}
+	}
+	d, err := loadDeps(ctx)
+	if err != nil {
+		return err
+	}
+	defer d.store.Close()
+	rep := reindexReport{Model: d.embedder.Model()}
+	rep.Embedded, rep.EmbedFailed, err = hmsync.EmbedPending(ctx, hmsync.Deps{Store: d.store, Embedder: d.embedder, Log: os.Stderr})
+	if err != nil {
+		return ExitError{2, err}
+	}
+	if rep.Dim, err = d.store.StoredDim(ctx, rep.Model); err != nil {
+		return ExitError{2, err}
+	}
+	if rep.Dim > 0 {
+		if rep.IndexCreated, err = d.store.EnsureIndex(ctx, rep.Model, rep.Dim); err != nil {
+			return ExitError{2, err}
+		}
+	}
+	if rep.IndexPresent, err = d.store.HasIndex(ctx, rep.Model); err != nil {
+		return ExitError{2, err}
+	}
+	if out.JSON {
+		return out.Print(rep)
+	}
+	return printReindex(out.W, rep)
+}
+
+func printReindex(w io.Writer, r reindexReport) error {
+	index := "none (no vectors yet)"
+	switch {
+	case r.IndexCreated:
+		index = "created"
+	case r.IndexPresent:
+		index = "present"
+	}
+	_, err := fmt.Fprintf(w, "model %s dim %d   embedded=%d embed_failed=%d   index %s\n",
+		r.Model, r.Dim, r.Embedded, r.EmbedFailed, index)
+	return err
+}

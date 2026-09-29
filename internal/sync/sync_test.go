@@ -307,3 +307,28 @@ func TestDatabaseErrorOnAnyRigIsAnError(t *testing.T) {
 		t.Fatalf("err %v report %+v", err, r)
 	}
 }
+
+// Bumping PipelineVersion re-processes documents whose source did not
+// change; otherwise the second sync is a no-op.
+func TestPipelineVersionBumpReprocessesUnchangedSources(t *testing.T) {
+	e := newEnv(t)
+	write(t, e.repo, "docs/a.md", "# A\n\n## S\n\ntext\n")
+	if _, err := e.run(t, hmsync.Options{Source: "docs"}); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := e.run(t, hmsync.Options{Source: "docs"})
+	if d := report(r, "docs", "gt"); d.Fetched != 0 || d.Changed != 0 {
+		t.Fatalf("same pipeline, same content: %+v", r)
+	}
+	old := hmsync.PipelineVersion
+	hmsync.PipelineVersion = old + "-bumped"
+	t.Cleanup(func() { hmsync.PipelineVersion = old })
+	r, _ = e.run(t, hmsync.Options{Source: "docs"})
+	if d := report(r, "docs", "gt"); d.Fetched != 1 || d.Changed != 1 {
+		t.Fatalf("bumped pipeline must re-fetch and re-process: %+v", r)
+	}
+	r, _ = e.run(t, hmsync.Options{Source: "docs"})
+	if d := report(r, "docs", "gt"); d.Fetched != 0 {
+		t.Fatalf("after the bump settles, back to a no-op: %+v", r)
+	}
+}

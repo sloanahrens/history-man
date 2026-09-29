@@ -51,6 +51,15 @@ type Report struct {
 
 const embedBatch = 32
 
+// PipelineVersion is folded into every stored content hash and recorded in
+// each cursor. A document is re-chunked only when its hash changes, and a
+// source's hash covers only what it rendered — so a change to rendering,
+// unit splitting or the chunker would never reach documents whose source
+// did not change. Bump this with any such change: a cursor written by
+// another version is ignored, so the next sync fetches and re-processes
+// everything once. A var, not a const, so tests can bump it.
+var PipelineVersion = "1"
+
 func kindOf(src string) model.Kind {
 	if src == "docs" {
 		return model.KindDoc
@@ -167,8 +176,11 @@ func syncOne(ctx context.Context, d Deps, src source.Source, root config.Root) R
 		return rr
 	}
 
+	if cur.Pipeline != PipelineVersion {
+		cur.IDs = map[string]time.Time{} // written by another pipeline: fetch everything
+	}
 	listed := make(map[string]bool, len(listing))
-	next := store.Cursor{IDs: map[string]time.Time{}}
+	next := store.Cursor{IDs: map[string]time.Time{}, Pipeline: PipelineVersion}
 	for _, l := range listing {
 		listed[l.ID] = true
 		if prev, ok := cur.IDs[l.ID]; ok && !l.UpdatedAt.After(prev) {
@@ -188,6 +200,7 @@ func syncOne(ctx context.Context, d Deps, src source.Source, root config.Root) R
 			continue
 		}
 		rr.Fetched++
+		doc.ContentHash = "p" + PipelineVersion + ":" + doc.ContentHash
 		_, changed, err := d.Store.UpsertDocument(ctx, doc, chunk.Split(doc.Units))
 		if err != nil {
 			// The cursor is not written, so this run's stored ids are fetched

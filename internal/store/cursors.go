@@ -13,9 +13,10 @@ import (
 // every id the last run stored, the ids whose fetch failed (retried next
 // run, reported by status), and when the run finished.
 type Cursor struct {
-	IDs    map[string]time.Time `json:"ids"`
-	Failed []string             `json:"failed,omitempty"`
-	RanAt  time.Time            `json:"-"`
+	IDs      map[string]time.Time `json:"ids"`
+	Failed   []string             `json:"failed,omitempty"`
+	Pipeline string               `json:"pipeline,omitempty"` // sync.PipelineVersion that wrote it
+	RanAt    time.Time            `json:"-"`
 }
 
 // GetCursor returns the stored cursor, or an empty one when none exists.

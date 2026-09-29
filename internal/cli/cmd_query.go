@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"time"
 
@@ -52,11 +53,31 @@ func (f *intFlag) String() string {
 }
 
 func (f *intFlag) Set(s string) error {
-	var n int
-	if _, err := fmt.Sscan(s, &n); err != nil {
+	n, err := strconv.Atoi(s)
+	if err != nil {
 		return fmt.Errorf("%q is not an integer", s)
 	}
 	f.v = &n
+	return nil
+}
+
+// floatFlag records whether it was set, so any value — negative included —
+// can override the config default.
+type floatFlag struct{ v *float64 }
+
+func (f *floatFlag) String() string {
+	if f.v == nil {
+		return ""
+	}
+	return fmt.Sprint(*f.v)
+}
+
+func (f *floatFlag) Set(s string) error {
+	x, err := strconv.ParseFloat(s, 64)
+	if err != nil {
+		return fmt.Errorf("%q is not a number", s)
+	}
+	f.v = &x
 	return nil
 }
 
@@ -77,7 +98,8 @@ func cmdQuery(ctx context.Context, args []string, out *Output) error {
 	fs.Var(&since, "since", "updated at or after (RFC3339 or YYYY-MM-DD)")
 	fs.Var(&until, "until", "updated at or before (RFC3339 or YYYY-MM-DD)")
 	limit := fs.Int("limit", 6, "hits to return")
-	minScore := fs.Float64("min-score", -1, "drop hits reranked below this (default: config min_score)")
+	var minScore floatFlag
+	fs.Var(&minScore, "min-score", "drop hits reranked below this (default: config min_score)")
 	fs.BoolVar(&f.IncludeDeleted, "include-deleted", false, "include tombstoned documents")
 	if err := fs.Parse(args); err != nil {
 		return ExitError{2, err}
@@ -102,8 +124,8 @@ func cmdQuery(ctx context.Context, args []string, out *Output) error {
 		return err
 	}
 	qd := query.Deps{Store: d.store, Embedder: d.embedder, Reranker: rr, MinScore: d.cfg.MinScore}
-	if *minScore >= 0 {
-		qd.MinScore = *minScore
+	if minScore.v != nil {
+		qd.MinScore = *minScore.v
 	}
 	hits, err := query.Query(ctx, qd, text, f, *limit)
 	if err != nil {
@@ -125,7 +147,11 @@ func printHits(w io.Writer, hits []model.Hit) error {
 		if h.Via != "" {
 			via = " [" + h.Via + "]"
 		}
-		fmt.Fprintf(w, "#%d %.2f %s %s/%s — %s%s\n", h.Rank, h.Score, h.Kind, h.Rig, h.ID, h.Title, via)
+		score := fmt.Sprintf("%.2f", h.Score)
+		if h.Via == query.ViaDep {
+			score = "dep " // placed by the dependency graph, not scored
+		}
+		fmt.Fprintf(w, "#%d %s %s %s/%s — %s%s\n", h.Rank, score, h.Kind, h.Rig, h.ID, h.Title, via)
 		if p := where(h); p != "" {
 			fmt.Fprintf(w, "   %s\n", p)
 		}

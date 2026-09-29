@@ -155,7 +155,8 @@ func (s *Store) RigsOfBead(ctx context.Context, id string) ([]string, error) {
 }
 
 // NeighborIDs is a bead's 1-hop dependency neighbourhood within its rig:
-// the ids it depends on plus the live beads that depend on it.
+// every id it depends on (as recorded, synced or not, live or not — the
+// caller resolves them) plus the live beads that depend on it.
 func (s *Store) NeighborIDs(ctx context.Context, rig, beadID string) ([]string, error) {
 	rows, err := s.pool.Query(ctx, `
 		select jsonb_array_elements_text(metadata->'deps') from documents where kind='bead' and rig=$1 and source_id=$2

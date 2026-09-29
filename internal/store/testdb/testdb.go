@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/url"
 	"os/exec"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -80,9 +81,22 @@ func start() {
 		return
 	}
 	ctx := context.Background()
-	c, err := postgres.Run(ctx, image,
-		postgres.WithDatabase("hm"), postgres.WithUsername("hm"), postgres.WithPassword("hm"),
-		testcontainers.WithWaitStrategy(wait.ForLog("database system is ready to accept connections").WithOccurrence(2).WithStartupTimeout(60*time.Second)))
+	var c *postgres.PostgresContainer
+	var err error
+	// go test runs package binaries in parallel and they share one ryuk
+	// reaper. A binary that finds the reaper another created but not yet
+	// running fails with "wait for reaper ... unexpected container status
+	// created"; under host load that window is seconds wide. It closes on
+	// its own, so that one error is retried.
+	for attempt := 1; ; attempt++ {
+		c, err = postgres.Run(ctx, image,
+			postgres.WithDatabase("hm"), postgres.WithUsername("hm"), postgres.WithPassword("hm"),
+			testcontainers.WithWaitStrategy(wait.ForLog("database system is ready to accept connections").WithOccurrence(2).WithStartupTimeout(60*time.Second)))
+		if err == nil || attempt == 5 || !strings.Contains(err.Error(), "wait for reaper") {
+			break
+		}
+		time.Sleep(time.Duration(attempt) * time.Second)
+	}
 	if err != nil {
 		initErr = fmt.Errorf("start %s: %w", image, err)
 		return

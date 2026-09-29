@@ -27,6 +27,10 @@ var ErrAmbiguous = errors.New("bead id held by more than one rig")
 // 1-hop dependency neighbour and semantic otherwise; neighbours that did
 // not score are appended after, tagged dep. rig may be empty unless the id
 // is held by more than one rig.
+//
+// Dep hits carry Score 0 and no ChildProvenance: nothing matched, the
+// dependency graph put them there. Neighbours are looked up within the
+// bead's rig; a dependency on a bead in another rig is not followed.
 func Related(ctx context.Context, d Deps, beadID, rig string, limit int) ([]model.Hit, error) {
 	if rig == "" {
 		rigs, err := d.Store.RigsOfBead(ctx, beadID)

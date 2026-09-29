@@ -9,6 +9,7 @@ import (
 
 	"github.com/sloanahrens/history-man/internal/model"
 	"github.com/sloanahrens/history-man/internal/provider/stub"
+	"github.com/sloanahrens/history-man/internal/store"
 	"github.com/sloanahrens/history-man/internal/store/testdb"
 )
 
@@ -112,5 +113,23 @@ func TestCapRunesNeverSplitsARune(t *testing.T) {
 	}
 	if got := capRunes("short", 100); got != "short" {
 		t.Fatalf("%q", got)
+	}
+}
+
+// Candidates found by search but gone by load time (a sync replaced them)
+// are an error, not an empty answer, and the reranker is not called with
+// nothing; a partial loss just shrinks the answer.
+func TestCandidatesVanishingBeforeLoad(t *testing.T) {
+	rec := &recordingReranker{}
+	d := Deps{Reranker: rec, MinScore: 0}
+	fused := []store.Scored{{ChunkID: 1, DocID: 10}, {ChunkID: 2, DocID: 20}}
+	if _, err := rerankAndCut(context.Background(), d, "q", fused, map[int64]model.Hit{}, 6); err == nil || len(rec.docs) != 0 {
+		t.Fatalf("all vanished: err %v, reranker saw %d", err, len(rec.docs))
+	}
+	h := model.Hit{ID: "x", Title: "T"}
+	h.SetIDs(20, 2, "q text")
+	hits, err := rerankAndCut(context.Background(), d, "q", fused, map[int64]model.Hit{2: h}, 6)
+	if err != nil || len(hits) != 1 || hits[0].ID != "x" || hits[0].Rank != 1 {
+		t.Fatalf("one vanished: %+v %v", hits, err)
 	}
 }

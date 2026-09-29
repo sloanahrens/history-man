@@ -31,7 +31,9 @@ func seeded(t *testing.T) {
 	json.Unmarshal(b, &cfg)
 	cfg["embed"] = map[string]any{"provider": "stub", "model": testdb.SeedModel, "dim": testdb.SeedDim}
 	b, _ = json.Marshal(cfg)
-	os.WriteFile(os.Getenv("HM_CONFIG"), b, 0o644)
+	if err := os.WriteFile(os.Getenv("HM_CONFIG"), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestQueryCLIReturnsHitsAndEmptyIsExit0(t *testing.T) {
@@ -67,7 +69,7 @@ func TestQueryCLITextOutput(t *testing.T) {
 
 func TestQueryCLIExit2(t *testing.T) {
 	seeded(t)
-	for _, args := range [][]string{{"query"}, {"query", "--limit", "0", "x"}, {"query", "--since", "yesterday", "x"}, {"query", "--priority", "high", "x"}, {"query", "--bogus", "x"}} {
+	for _, args := range [][]string{{"query"}, {"query", "--limit", "0", "x"}, {"query", "--since", "yesterday", "x"}, {"query", "--priority", "high", "x"}, {"query", "--priority", "3abc", "x"}, {"query", "--min-score", "lots", "x"}, {"query", "--bogus", "x"}} {
 		if code, _ := runJSON(t, &struct{}{}, args...); code != 2 {
 			t.Fatalf("%v: exit %d; want 2", args, code)
 		}
@@ -84,7 +86,9 @@ func TestQueryCLIUnreachableRerankerIsExit2(t *testing.T) {
 	json.Unmarshal(b, &cfg)
 	cfg["rerank"] = map[string]any{"provider": "llamacpp", "model": "x", "url": "http://127.0.0.1:1"}
 	b, _ = json.Marshal(cfg)
-	os.WriteFile(filepath.Clean(cfgPath), b, 0o644)
+	if err := os.WriteFile(filepath.Clean(cfgPath), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if code, stderr := runJSON(t, &struct{}{}, "query", "dolt"); code != 2 || !strings.Contains(stderr, "rerank") {
 		t.Fatalf("exit %d stderr %q", code, stderr)
 	}
@@ -109,5 +113,51 @@ func TestRelatedCLI(t *testing.T) {
 		if code, _ := runJSON(t, &struct{}{}, args...); code != 2 {
 			t.Fatalf("%v: exit %d; want 2", args, code)
 		}
+	}
+}
+
+// --min-score overrides config either way: 0 keeps the zero-overlap hits the
+// default 0.05 drops; 2 (above any stub score) drops everything.
+func TestQueryCLIMinScoreAndIncludeDeleted(t *testing.T) {
+	seeded(t)
+	var hits []model.Hit
+	runJSON(t, &hits, "query", "dolt", "hang")
+	base := len(hits)
+	if code, _ := runJSON(t, &hits, "query", "--min-score", "0", "dolt", "hang"); code != 0 || len(hits) <= base {
+		t.Fatalf("min-score 0: exit %d, %d hits (default gave %d)", code, len(hits), base)
+	}
+	if code, _ := runJSON(t, &hits, "query", "--min-score", "2", "dolt", "hang"); code != 0 || len(hits) != 0 {
+		t.Fatalf("min-score 2: exit %d %+v", code, hits)
+	}
+	dsn := map[string]any{}
+	b, _ := os.ReadFile(os.Getenv("HM_CONFIG"))
+	json.Unmarshal(b, &dsn)
+	s, err := store.Open(context.Background(), dsn["database_url"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.Tombstone(context.Background(), model.KindBead, "gt", "gt-1"); err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range func() []model.Hit { runJSON(t, &hits, "query", "dolt", "hang"); return hits }() {
+		if h.ID == "gt-1" {
+			t.Fatal("tombstoned gt-1 returned without --include-deleted")
+		}
+	}
+	runJSON(t, &hits, "query", "--include-deleted", "dolt", "hang")
+	if len(hits) == 0 || hits[0].ID != "gt-1" {
+		t.Fatalf("--include-deleted: %+v", hits)
+	}
+}
+
+func TestRelatedCLIRigFlag(t *testing.T) {
+	seeded(t)
+	var hits []model.Hit
+	if code, stderr := runJSON(t, &hits, "related", "--rig", "gt", "gt-1"); code != 0 {
+		t.Fatalf("exit %d %s", code, stderr)
+	}
+	if code, _ := runJSON(t, &hits, "related", "--rig", "om", "gt-1"); code != 2 {
+		t.Fatalf("bead not in that rig: exit %d; want 2", code)
 	}
 }

@@ -67,6 +67,13 @@ func Query(ctx context.Context, d Deps, text string, f model.Filter, limit int) 
 	if err != nil {
 		return nil, err
 	}
+	return rerankAndCut(ctx, d, text, fused, loaded, limit)
+}
+
+// rerankAndCut turns fused candidates and their loaded hits into the answer:
+// window each parent, rerank the matched passages, drop below MinScore, keep
+// the best limit.
+func rerankAndCut(ctx context.Context, d Deps, text string, fused []store.Scored, loaded map[int64]model.Hit, limit int) ([]model.Hit, error) {
 	hits := make([]model.Hit, 0, len(fused))
 	passages := make([]string, 0, len(fused))
 	for _, s := range fused {
@@ -77,6 +84,11 @@ func Query(ctx context.Context, d Deps, text string, f model.Filter, limit int) 
 		passages = append(passages, capRunes(hmsync.EmbedText(h.Title, h.ChildText()), RerankMaxChars))
 		h.Body, h.Truncated = chunk.Window(h.Body, h.ChildText())
 		hits = append(hits, h)
+	}
+	if len(hits) == 0 {
+		// Search found candidates and none could be loaded: a sync replaced
+		// every one of them mid-query. Not an empty answer — ask again.
+		return nil, fmt.Errorf("all %d candidates changed during the query; retry", len(fused))
 	}
 	scores, err := d.Reranker.Rerank(ctx, text, passages)
 	if err != nil {

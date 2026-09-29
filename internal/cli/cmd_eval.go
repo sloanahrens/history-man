@@ -1,0 +1,61 @@
+package cli
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"io"
+
+	"github.com/sloanahrens/history-man/internal/eval"
+	"github.com/sloanahrens/history-man/internal/query"
+)
+
+func init() { Register("eval", cmdEval) }
+
+// cmdEval: hm eval [--golden eval/golden.jsonl] [--k 6]. Exit 0 whatever
+// the recall (there is no threshold); 2 when the file is unreadable or
+// malformed, or a query fails.
+func cmdEval(ctx context.Context, args []string, out *Output) error {
+	fs := flag.NewFlagSet("eval", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	golden := fs.String("golden", "eval/golden.jsonl", "golden JSONL file")
+	k := fs.Int("k", 6, "recall at this many hits")
+	if err := fs.Parse(args); err != nil {
+		return ExitError{2, err}
+	}
+	if fs.NArg() > 0 {
+		return ExitError{2, fmt.Errorf("unexpected arguments %q", fs.Args())}
+	}
+	if *k < 1 {
+		return ExitError{2, fmt.Errorf("--k must be at least 1")}
+	}
+	cases, err := eval.Load(*golden)
+	if err != nil {
+		return ExitError{2, err}
+	}
+	d, err := loadDeps(ctx)
+	if err != nil {
+		return err
+	}
+	defer d.store.Close()
+	rr, err := d.reranker()
+	if err != nil {
+		return err
+	}
+	res, err := eval.Run(ctx, query.Deps{Store: d.store, Embedder: d.embedder, Reranker: rr, MinScore: d.cfg.MinScore}, cases, *k)
+	if err != nil {
+		return ExitError{2, err}
+	}
+	if out.JSON {
+		return out.Print(res)
+	}
+	for _, c := range res.Cases {
+		mark := "✓"
+		if c.Recall < 1 {
+			mark = "✗"
+		}
+		fmt.Fprintf(out.W, "%s recall=%.2f  %s\n", mark, c.Recall, c.Query)
+	}
+	_, err = fmt.Fprintf(out.W, "mean recall@%d = %.2f (n=%d)\n", res.K, res.MeanRecall, len(res.Cases))
+	return err
+}

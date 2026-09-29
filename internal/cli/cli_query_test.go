@@ -161,3 +161,20 @@ func TestRelatedCLIRigFlag(t *testing.T) {
 		t.Fatalf("bead not in that rig: exit %d; want 2", code)
 	}
 }
+
+func TestEvalCLI(t *testing.T) {
+	seeded(t)
+	p := filepath.Join(t.TempDir(), "g.jsonl")
+	if err := os.WriteFile(p, []byte("{\"query\":\"dolt hang\",\"expected\":[\"gt-1\"]}\n{\"query\":\"witness\",\"expected\":[\"gt-2\",\"gt-9\"]}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out, errb bytes.Buffer
+	if code := Run([]string{"eval", "--golden", p}, &out, &errb); code != 0 || !strings.Contains(out.String(), "mean recall@6 = 0.75 (n=2)") {
+		t.Fatalf("exit %d\n%s%s", code, out.String(), errb.String())
+	}
+	for _, args := range [][]string{{"eval", "--golden", filepath.Join(t.TempDir(), "missing")}, {"eval", "--golden", p, "--k", "0"}, {"eval", "extra"}} {
+		if code, _ := runJSON(t, &struct{}{}, args...); code != 2 {
+			t.Fatalf("%v: exit %d; want 2", args, code)
+		}
+	}
+}

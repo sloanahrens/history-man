@@ -316,19 +316,19 @@ func TestPipelineVersionBumpReprocessesUnchangedSources(t *testing.T) {
 	if _, err := e.run(t, hmsync.Options{Source: "docs"}); err != nil {
 		t.Fatal(err)
 	}
-	r, _ := e.run(t, hmsync.Options{Source: "docs"})
-	if d := report(r, "docs", "gt"); d.Fetched != 0 || d.Changed != 0 {
+	r, err := e.run(t, hmsync.Options{Source: "docs"})
+	if d := report(r, "docs", "gt"); err != nil || d.Fetched != 0 || d.Changed != 0 {
 		t.Fatalf("same pipeline, same content: %+v", r)
 	}
 	old := hmsync.PipelineVersion
 	hmsync.PipelineVersion = old + "-bumped"
 	t.Cleanup(func() { hmsync.PipelineVersion = old })
-	r, _ = e.run(t, hmsync.Options{Source: "docs"})
-	if d := report(r, "docs", "gt"); d.Fetched != 1 || d.Changed != 1 {
+	r, err = e.run(t, hmsync.Options{Source: "docs"})
+	if d := report(r, "docs", "gt"); err != nil || d.Fetched != 1 || d.Changed != 1 {
 		t.Fatalf("bumped pipeline must re-fetch and re-process: %+v", r)
 	}
-	r, _ = e.run(t, hmsync.Options{Source: "docs"})
-	if d := report(r, "docs", "gt"); d.Fetched != 0 {
+	r, err = e.run(t, hmsync.Options{Source: "docs"})
+	if d := report(r, "docs", "gt"); err != nil || d.Fetched != 0 {
 		t.Fatalf("after the bump settles, back to a no-op: %+v", r)
 	}
 }

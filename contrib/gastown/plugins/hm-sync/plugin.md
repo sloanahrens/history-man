@@ -29,7 +29,8 @@ when bd fails on every rig; a failure then notifies. Sync is never skipped
 because status is unhealthy: staleness and a failed rig are what the next
 sync repairs, so gating on them would stop sync for good. Problems status
 reports that sync does not need (the reranker, say) appear in the receipt
-without failing the run.
+without failing the run. So does one rig failing while others sync: that is
+deliberate (the next run retries it), and hm status shows it as failing.
 
 The first sync of a town is long (every bead fetched and embedded); run it
 by hand (`hm sync`) before enabling the plugin, whose timeout is 10m.

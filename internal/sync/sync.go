@@ -81,6 +81,12 @@ func Run(ctx context.Context, d Deps, o Options) (Report, error) {
 				continue
 			}
 			rr := syncOne(ctx, d, src, root)
+			// Status judges on the latest attempt, failed ones included.
+			// Recording can only fail with the database, which the run
+			// already reports.
+			if err := d.Store.RecordAttempt(ctx, src.Name(), root.Name, time.Now().UTC(), rr.Err); err != nil && rr.Err == "" {
+				rr = rr.failStore("record attempt", err)
+			}
 			ran++
 			if rr.Err != "" {
 				failed++

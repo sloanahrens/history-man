@@ -44,7 +44,14 @@ func New(t *testing.T) *store.Store {
 // NewEmpty returns a Store on a fresh database that has never been migrated.
 func NewEmpty(t *testing.T) *store.Store {
 	t.Helper()
-	return open(t, create(t, ""))
+	return open(t, EmptyDSN(t))
+}
+
+// EmptyDSN returns the connection string of a fresh database that has never
+// been migrated.
+func EmptyDSN(t *testing.T) string {
+	t.Helper()
+	return create(t, "")
 }
 
 // DSN returns the connection string of a fresh, fully migrated database of

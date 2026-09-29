@@ -18,16 +18,28 @@ import (
 type SourceRow struct {
 	Source      string     `json:"source"`
 	Rig         string     `json:"rig"`
+	Configured  bool       `json:"configured"` // false: data from a rig no longer in config; never judged
 	Documents   int        `json:"documents"`
 	Tombstones  int        `json:"tombstones"`
 	FetchFailed int        `json:"fetch_failed"`
 	LastSync    *time.Time `json:"last_sync"` // null: no sync of this (source, rig) has succeeded
 	Age         string     `json:"age,omitempty"`
-	Stale       bool       `json:"stale"`
+	Stale       bool       `json:"stale"`        // last success older than 2x the sync interval
+	LastAttempt *time.Time `json:"last_attempt"` // null: never tried
+	LastError   string     `json:"last_error,omitempty"`
+	Failing     bool       `json:"failing"` // the latest attempt failed
 }
 
+// DB states. Stable values for machines; the text is in DBError.
+const (
+	DBOK          = "ok"
+	DBUnreachable = "unreachable"
+	DBUnmigrated  = "unmigrated"
+)
+
 type Report struct {
-	DB               string         `json:"db"` // "ok" or the error
+	DB               string         `json:"db"`
+	DBError          string         `json:"db_error,omitempty"`
 	SchemaVersion    int            `json:"schema_version"`
 	SchemaLatest     int            `json:"schema_latest"`
 	Sources          []SourceRow    `json:"sources"`
@@ -39,7 +51,8 @@ type Report struct {
 	Embed            health.Runtime `json:"embed"`
 	Rerank           health.Runtime `json:"rerank"`
 	Healthy          bool           `json:"healthy"`
-	Problems         []string       `json:"problems,omitempty"`
+	Problems         []string       `json:"problems,omitempty"` // why not healthy
+	Warnings         []string       `json:"warnings,omitempty"` // worth knowing; not unhealthy
 }
 
 // Input is what Collect reads. Store is nil when the database could not be
@@ -56,7 +69,8 @@ type Input struct {
 }
 
 // Collect builds the report. It never fails for an unhealthy system — that
-// is the report's job — only for a database that answers and then errors.
+// is the report's job — only for a database that answers and then errors
+// mid-report, which the CLI treats as an execution error (exit 2).
 func Collect(ctx context.Context, in Input, now time.Time) (Report, error) {
 	r := Report{CurrentModel: in.Model, Embedded: map[string]int{}}
 	r.Embed = health.Check(ctx, in.Client, in.Config.Embed)
@@ -66,16 +80,18 @@ func Collect(ctx context.Context, in Input, now time.Time) (Report, error) {
 		return r, err
 	}
 	if in.Store == nil {
-		r.DB = fmt.Sprint(in.DBErr)
+		r.DB, r.DBError = DBUnreachable, fmt.Sprint(in.DBErr)
 		r.Sources = rows(in, nil, now)
 		return r.judge(), nil
 	}
-	r.DB = "ok"
+	r.DB = DBOK
 	if r.SchemaVersion, err = in.Store.SchemaVersion(ctx); err != nil {
 		return r, err
 	}
-	if r.SchemaVersion == 0 {
-		// Reachable but never migrated: nothing else can be read yet.
+	if r.SchemaVersion < r.SchemaLatest {
+		// Reachable but not (fully) migrated: the tables status reads may
+		// not exist yet.
+		r.DB = DBUnmigrated
 		r.Sources = rows(in, nil, now)
 		return r.judge(), nil
 	}
@@ -99,27 +115,36 @@ func Collect(ctx context.Context, in Input, now time.Time) (Report, error) {
 	return r.judge(), nil
 }
 
-// rows lists every configured (source, rig) — so one that has never
-// synced is visible, not absent — plus any the store still holds data for
-// (a rig since removed from config).
+// rows lists every configured (source, rig) — so one never synced is
+// visible, not absent — then any the store still holds data for that is no
+// longer configured, which is shown but never judged.
 func rows(in Input, stats map[string]*store.SourceStat, now time.Time) []SourceRow {
 	seen := map[string]bool{}
 	var out []SourceRow
-	add := func(src, rig string) {
+	add := func(src, rig string, configured bool) {
 		k := src + "/" + rig
 		if seen[k] {
 			return
 		}
 		seen[k] = true
-		row := SourceRow{Source: src, Rig: rig}
+		row := SourceRow{Source: src, Rig: rig, Configured: configured}
 		if st := stats[k]; st != nil {
 			row.Documents, row.Tombstones, row.FetchFailed, row.LastSync = st.Documents, st.Tombstones, st.FetchFailed, st.RanAt
+			row.LastAttempt, row.LastError = st.AttemptedAt, st.AttemptError
+		}
+		if configured {
+			row.Failing = row.LastError != ""
+			if row.LastSync != nil {
+				age := now.Sub(*row.LastSync)
+				row.Age = age.Round(time.Second).String()
+				row.Stale = age > 2*in.Config.SyncInterval.Duration
+			}
 		}
 		out = append(out, row)
 	}
 	for _, src := range in.Sources {
 		for _, root := range in.Roots {
-			add(src, root.Name)
+			add(src, root.Name, true)
 		}
 	}
 	keys := make([]string, 0, len(stats))
@@ -128,38 +153,21 @@ func rows(in Input, stats map[string]*store.SourceStat, now time.Time) []SourceR
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
-		add(stats[k].Source, stats[k].Rig)
-	}
-	anySynced := false
-	for _, row := range out {
-		anySynced = anySynced || row.LastSync != nil
-	}
-	limit := 2 * in.Config.SyncInterval.Duration
-	for i := range out {
-		row := &out[i]
-		if row.LastSync == nil {
-			// Before the first sync anywhere, nothing is stale. After it, a
-			// (source, rig) that has never succeeded is failing every run —
-			// the rig bd cannot list, the root that is gone.
-			row.Stale = anySynced
-			continue
-		}
-		age := now.Sub(*row.LastSync)
-		row.Age = age.Round(time.Second).String()
-		row.Stale = age > limit
+		add(stats[k].Source, stats[k].Rig, false)
 	}
 	return out
 }
 
-// judge sets Healthy and says why not. Stale-model chunks and a missing
-// index are reported but do not make hm unhealthy: the next sync embeds the
-// former, and search works (slower) without the latter.
+// judge sets Healthy and says why not. A (source, rig) never attempted is
+// not a problem — a fresh install before its first sync is healthy. One
+// whose latest attempt failed, or whose last success is stale, is.
 func (r Report) judge() Report {
-	var p []string
-	if r.DB != "ok" {
-		p = append(p, "database: "+r.DB)
-	} else if r.SchemaVersion < r.SchemaLatest {
-		p = append(p, fmt.Sprintf("schema %d behind binary %d: run hm up", r.SchemaVersion, r.SchemaLatest))
+	var p, w []string
+	switch r.DB {
+	case DBUnreachable:
+		p = append(p, "database unreachable: "+r.DBError)
+	case DBUnmigrated:
+		p = append(p, fmt.Sprintf("database schema %d behind binary %d: run hm up", r.SchemaVersion, r.SchemaLatest))
 	}
 	for _, rt := range []struct {
 		name string
@@ -170,13 +178,22 @@ func (r Report) judge() Report {
 		}
 	}
 	for _, s := range r.Sources {
-		switch {
-		case s.Stale && s.LastSync == nil:
-			p = append(p, fmt.Sprintf("%s/%s has never synced", s.Source, s.Rig))
-		case s.Stale:
+		if s.Failing {
+			p = append(p, fmt.Sprintf("%s/%s latest sync failed: %s", s.Source, s.Rig, s.LastError))
+		}
+		if s.Stale {
 			p = append(p, fmt.Sprintf("%s/%s last synced %s ago", s.Source, s.Rig, s.Age))
 		}
+		if s.FetchFailed > 0 {
+			w = append(w, fmt.Sprintf("%s/%s: %d ids failed to fetch last run (retried next run)", s.Source, s.Rig, s.FetchFailed))
+		}
 	}
-	r.Problems, r.Healthy = p, len(p) == 0
+	if r.StaleModelChunks > 0 {
+		w = append(w, fmt.Sprintf("%d chunks lack a %s vector (embedded by the next sync)", r.StaleModelChunks, r.CurrentModel))
+	}
+	if r.DB == DBOK && !r.IndexPresent && r.Embedded[r.CurrentModel] > 0 {
+		w = append(w, "no vector index for "+r.CurrentModel+": run hm reindex")
+	}
+	r.Problems, r.Warnings, r.Healthy = p, w, len(p) == 0
 	return r
 }

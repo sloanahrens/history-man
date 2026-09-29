@@ -4,21 +4,26 @@ import (
 	"context"
 	"testing"
 
+	"github.com/sloanahrens/history-man/internal/store"
 	"github.com/sloanahrens/history-man/internal/store/testdb"
 )
 
 func TestMigrateCreatesSchemaAndIsIdempotent(t *testing.T) {
 	s := testdb.New(t)
 	ctx := context.Background()
+	latest, err := store.LatestSchemaVersion()
+	if err != nil || latest < 2 {
+		t.Fatalf("latest %d err %v", latest, err)
+	}
 	v, err := s.SchemaVersion(ctx)
-	if err != nil || v != 1 {
-		t.Fatalf("version %d err %v", v, err)
+	if err != nil || v != latest {
+		t.Fatalf("version %d err %v; want %d", v, err, latest)
 	}
 	applied, err := s.Migrate(ctx)
 	if err != nil || len(applied) != 0 {
 		t.Fatalf("second migrate applied %v err %v", applied, err)
 	}
-	for _, tbl := range []string{"documents", "chunks", "chunk_embeddings", "sync_cursors"} {
+	for _, tbl := range []string{"documents", "chunks", "chunk_embeddings", "sync_cursors", "sync_attempts"} {
 		var n int
 		if err := s.Pool().QueryRow(ctx, `select count(*) from information_schema.tables where table_name=$1`, tbl).Scan(&n); err != nil || n != 1 {
 			t.Fatalf("table %s missing (n=%d err=%v)", tbl, n, err)

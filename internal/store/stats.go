@@ -6,14 +6,16 @@ import (
 )
 
 // SourceStat is what the store knows about one (source, rig): its document
-// counts and, once a sync has succeeded there, its last run and the ids
-// whose fetch failed in it.
+// counts, its last successful sync and the ids whose fetch failed in it,
+// and its latest attempt, successful or not.
 type SourceStat struct {
-	Source, Rig string
-	Documents   int
-	Tombstones  int
-	RanAt       *time.Time // nil until a sync of this (source, rig) succeeds
-	FetchFailed int
+	Source, Rig  string
+	Documents    int
+	Tombstones   int
+	RanAt        *time.Time // nil until a sync of this (source, rig) succeeds
+	FetchFailed  int
+	AttemptedAt  *time.Time // latest attempt, success or not; nil if never tried
+	AttemptError string     // the latest attempt's error; empty when it succeeded
 }
 
 // sourceOfKind maps a document kind to the source that ingests it.
@@ -44,6 +46,24 @@ func (s *Store) SourceStats(ctx context.Context) (map[string]*SourceStat, error)
 		}
 		st := get(src, rig)
 		st.RanAt, st.FetchFailed = &ran, failed
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows, err = s.pool.Query(ctx, `select source, rig, attempted_at, coalesce(error, '') from sync_attempts`)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var src, rig, e string
+		var at time.Time
+		if err := rows.Scan(&src, &rig, &at, &e); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		st := get(src, rig)
+		st.AttemptedAt, st.AttemptError = &at, e
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {

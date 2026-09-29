@@ -67,10 +67,7 @@ func cmdStatus(ctx context.Context, args []string, out *Output) error {
 }
 
 func printStatus(w io.Writer, r status.Report) error {
-	db := "db " + r.DB
-	if r.DB == "ok" {
-		db = fmt.Sprintf("db ok (schema %d/%d)", r.SchemaVersion, r.SchemaLatest)
-	}
+	db := fmt.Sprintf("db %s (schema %d/%d)", r.DB, r.SchemaVersion, r.SchemaLatest)
 	models := make([]string, 0, len(r.Embedded))
 	for m, n := range r.Embedded {
 		models = append(models, fmt.Sprintf("%s=%d", m, n))
@@ -88,14 +85,25 @@ func printStatus(w io.Writer, r status.Report) error {
 			last = fmt.Sprintf("last sync %s (%s ago)", s.LastSync.UTC().Format(time.RFC3339), s.Age)
 		}
 		mark := ""
-		if s.Stale {
+		switch {
+		case !s.Configured:
+			mark = "   (not configured)"
+		case s.Failing:
+			mark = "   FAILING: " + s.LastError
+		case s.Stale:
 			mark = "   STALE"
 		}
 		fmt.Fprintf(w, "%s/%s   docs=%d tombstones=%d fetch_failed=%d   %s%s\n",
 			s.Source, s.Rig, s.Documents, s.Tombstones, s.FetchFailed, last, mark)
 	}
+	if r.DBError != "" {
+		fmt.Fprintf(w, "db error: %s\n", r.DBError)
+	}
 	for _, p := range r.Problems {
 		fmt.Fprintf(w, "problem: %s\n", p)
+	}
+	for _, x := range r.Warnings {
+		fmt.Fprintf(w, "warning: %s\n", x)
 	}
 	return nil
 }

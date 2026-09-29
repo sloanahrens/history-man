@@ -47,7 +47,7 @@ func TestStatusReportsStalenessAndStaleModelChunks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.DB != "ok" || r.SchemaVersion != 1 || r.Chunks != 3 || r.Embedded["stub"] != 2 || r.StaleModelChunks != 1 || r.IndexPresent {
+	if r.DB != DBOK || r.SchemaVersion != r.SchemaLatest || r.Chunks != 3 || r.Embedded["stub"] != 2 || r.StaleModelChunks != 1 || r.IndexPresent {
 		t.Fatalf("%+v", r)
 	}
 	if len(r.Sources) != 1 || !r.Sources[0].Stale || r.Sources[0].FetchFailed != 1 || r.Sources[0].Documents != 1 || r.Healthy {
@@ -59,21 +59,59 @@ func TestStatusReportsStalenessAndStaleModelChunks(t *testing.T) {
 	}
 }
 
-// A configured rig that never synced is visible; it is stale only once
-// something else has synced (it is then failing every run).
-func TestNeverSyncedRigIsListedAndStaleOnceOthersSync(t *testing.T) {
+// Never tried is not a problem (a fresh install); a latest attempt that
+// failed is, even when no sync has ever succeeded.
+func TestFailedAttemptIsUnhealthyNeverTriedIsNot(t *testing.T) {
 	s := testdb.New(t)
 	ctx := context.Background()
 	in := input(s)
 	in.Roots = []config.Root{{Name: "gt"}, {Name: "om"}}
 	r, _ := Collect(ctx, in, time.Now())
-	if len(r.Sources) != 2 || r.Sources[1].LastSync != nil || r.Sources[1].Stale || !r.Healthy {
+	if len(r.Sources) != 2 || r.Sources[1].LastAttempt != nil || !r.Healthy {
 		t.Fatalf("fresh install: %+v %v", r.Sources, r.Problems)
 	}
+	now := time.Now()
+	if err := s.RecordAttempt(ctx, "beads", "om", now, "bd list: exit status 1"); err != nil {
+		t.Fatal(err)
+	}
+	r, _ = Collect(ctx, in, now)
+	if !r.Sources[1].Failing || r.Sources[1].LastError == "" || r.Healthy {
+		t.Fatalf("om failing since install: %+v", r.Sources)
+	}
+	s.PutCursor(ctx, "beads", "om", store.Cursor{RanAt: now})
+	s.RecordAttempt(ctx, "beads", "om", now, "")
+	if r, _ = Collect(ctx, in, now); !r.Healthy {
+		t.Fatalf("after a successful attempt: %v", r.Problems)
+	}
+}
+
+// Data from a rig no longer configured is shown but never judged, however
+// old its cursor.
+func TestUnconfiguredRigIsReportedNotJudged(t *testing.T) {
+	s := testdb.New(t)
+	ctx := context.Background()
+	s.PutCursor(ctx, "beads", "gone", store.Cursor{RanAt: time.Now().Add(-48 * time.Hour)})
 	s.PutCursor(ctx, "beads", "gt", store.Cursor{RanAt: time.Now()})
-	r, _ = Collect(ctx, in, time.Now())
-	if !r.Sources[1].Stale || r.Healthy {
-		t.Fatalf("om never synced while gt did: %+v", r.Sources)
+	r, _ := Collect(ctx, input(s), time.Now())
+	var gone *SourceRow
+	for i := range r.Sources {
+		if r.Sources[i].Rig == "gone" {
+			gone = &r.Sources[i]
+		}
+	}
+	if gone == nil || gone.Configured || gone.Stale || !r.Healthy {
+		t.Fatalf("%+v %v", r.Sources, r.Problems)
+	}
+}
+
+func TestWarningsDoNotMakeItUnhealthy(t *testing.T) {
+	s := testdb.New(t)
+	seed(t, s) // 3 chunks, 2 embedded, no index
+	ctx := context.Background()
+	s.PutCursor(ctx, "beads", "gt", store.Cursor{RanAt: time.Now(), Failed: []string{"gt-9"}})
+	r, _ := Collect(ctx, input(s), time.Now())
+	if !r.Healthy || len(r.Warnings) != 3 {
+		t.Fatalf("healthy=%v warnings %q problems %q", r.Healthy, r.Warnings, r.Problems)
 	}
 }
 
@@ -81,14 +119,14 @@ func TestUnreachableDBIsAReportNotAnError(t *testing.T) {
 	in := input(nil)
 	in.DBErr = errors.New("connection refused")
 	r, err := Collect(context.Background(), in, time.Now())
-	if err != nil || r.DB != "connection refused" || r.Healthy || len(r.Sources) != 1 {
+	if err != nil || r.DB != DBUnreachable || r.DBError != "connection refused" || r.Healthy || len(r.Sources) != 1 {
 		t.Fatalf("%+v %v", r, err)
 	}
 }
 
 func TestUnmigratedDBIsUnhealthy(t *testing.T) {
 	r, err := Collect(context.Background(), input(testdb.NewEmpty(t)), time.Now())
-	if err != nil || r.SchemaVersion != 0 || r.Healthy {
+	if err != nil || r.DB != DBUnmigrated || r.SchemaVersion != 0 || r.Healthy {
 		t.Fatalf("%+v %v", r, err)
 	}
 }

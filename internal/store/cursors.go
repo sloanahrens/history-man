@@ -49,3 +49,15 @@ func (s *Store) PutCursor(ctx context.Context, source, rig string, c Cursor) err
 		on conflict (source, rig) do update set cursor=excluded.cursor, ran_at=excluded.ran_at`, source, rig, raw, c.RanAt)
 	return err
 }
+
+// RecordAttempt stores the outcome of a sync of (source, rig); an empty
+// errText means it succeeded.
+func (s *Store) RecordAttempt(ctx context.Context, source, rig string, at time.Time, errText string) error {
+	var e *string
+	if errText != "" {
+		e = &errText
+	}
+	_, err := s.pool.Exec(ctx, `insert into sync_attempts (source, rig, attempted_at, error) values ($1,$2,$3,$4)
+		on conflict (source, rig) do update set attempted_at=excluded.attempted_at, error=excluded.error`, source, rig, at, e)
+	return err
+}

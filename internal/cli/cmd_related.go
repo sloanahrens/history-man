@@ -1,0 +1,48 @@
+package cli
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"io"
+
+	"github.com/sloanahrens/history-man/internal/query"
+)
+
+func init() { Register("related", cmdRelated) }
+
+// cmdRelated: hm related [--rig r] [--limit n] <bead-id>. An unknown or
+// ambiguous bead is exit 2 (bad input); no related work is exit 0 with [].
+func cmdRelated(ctx context.Context, args []string, out *Output) error {
+	fs := flag.NewFlagSet("related", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	rig := fs.String("rig", "", "the bead's rig, when its id is in more than one")
+	limit := fs.Int("limit", 6, "semantic hits to return (dependency neighbours are added after)")
+	if err := fs.Parse(args); err != nil {
+		return ExitError{2, err}
+	}
+	if fs.NArg() != 1 {
+		return ExitError{2, fmt.Errorf("usage: hm related [--rig r] [--limit n] <bead-id>")}
+	}
+	if *limit < 1 {
+		return ExitError{2, fmt.Errorf("--limit must be at least 1")}
+	}
+	d, err := loadDeps(ctx)
+	if err != nil {
+		return err
+	}
+	defer d.store.Close()
+	rr, err := d.reranker()
+	if err != nil {
+		return err
+	}
+	hits, err := query.Related(ctx, query.Deps{Store: d.store, Embedder: d.embedder, Reranker: rr, MinScore: d.cfg.MinScore},
+		fs.Arg(0), *rig, *limit)
+	if err != nil {
+		return ExitError{2, err}
+	}
+	if out.JSON {
+		return out.Print(hits)
+	}
+	return printHits(out.W, hits)
+}

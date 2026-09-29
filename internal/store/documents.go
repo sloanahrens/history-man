@@ -117,3 +117,64 @@ func (s *Store) GetDocument(ctx context.Context, id int64) (model.Document, erro
 	}
 	return d, nil
 }
+
+// DocumentBySource loads one document by its source identity, tombstoned or
+// not; deleted reports which. ErrNotFound when the store has never held it.
+func (s *Store) DocumentBySource(ctx context.Context, kind model.Kind, rig, sourceID string) (d model.Document, deleted bool, err error) {
+	var id int64
+	err = s.pool.QueryRow(ctx, `select id, deleted_at is not null from documents where kind=$1 and rig=$2 and source_id=$3`,
+		kind, rig, sourceID).Scan(&id, &deleted)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return d, false, fmt.Errorf("%s %s/%s: %w", kind, rig, sourceID, ErrNotFound)
+	}
+	if err != nil {
+		return d, false, err
+	}
+	d, err = s.GetDocument(ctx, id)
+	return d, deleted, err
+}
+
+// RigsOfBead lists the rigs holding a bead with this id, live ones first,
+// then by name. Bead ids carry a rig prefix, so more than one is rare.
+func (s *Store) RigsOfBead(ctx context.Context, id string) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `select rig from documents where kind='bead' and source_id=$1
+		order by deleted_at is not null, rig`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var r string
+		if err := rows.Scan(&r); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// NeighborIDs is a bead's 1-hop dependency neighbourhood within its rig:
+// the ids it depends on plus the live beads that depend on it.
+func (s *Store) NeighborIDs(ctx context.Context, rig, beadID string) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `
+		select jsonb_array_elements_text(metadata->'deps') from documents where kind='bead' and rig=$1 and source_id=$2
+		union
+		select source_id from documents where kind='bead' and rig=$1 and deleted_at is null and metadata->'deps' ? $2
+		order by 1`, rig, beadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		if id != beadID {
+			out = append(out, id)
+		}
+	}
+	return out, rows.Err()
+}

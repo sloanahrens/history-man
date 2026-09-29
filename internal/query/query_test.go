@@ -1,0 +1,116 @@
+package query
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"unicode/utf8"
+
+	"github.com/sloanahrens/history-man/internal/model"
+	"github.com/sloanahrens/history-man/internal/provider/stub"
+	"github.com/sloanahrens/history-man/internal/store/testdb"
+)
+
+func deps(t *testing.T) Deps {
+	t.Helper()
+	s := testdb.New(t)
+	testdb.Seed(t, s)
+	return Deps{Store: s, Embedder: testdb.SeedEmbedder(), Reranker: stub.Reranker{}, MinScore: 0.05}
+}
+
+func TestQueryReturnsRerankedParentsWithProvenance(t *testing.T) {
+	d := deps(t)
+	ctx := context.Background()
+	hits, err := Query(ctx, d, "dolt server hang", model.Filter{}, 6)
+	if err != nil || len(hits) == 0 {
+		t.Fatalf("%v %v", hits, err)
+	}
+	h := hits[0]
+	if h.ID != "gt-1" || h.Rank != 1 || h.Provenance.Rig != "gt" || h.ChildProvenance.Field != "description" || !strings.Contains(h.Body, "lock file") {
+		t.Fatalf("%+v", h)
+	}
+	if hits, _ = Query(ctx, d, "dolt", model.Filter{Statuses: []string{"open"}}, 6); len(hits) != 1 || hits[0].ID != "gt-3" {
+		t.Fatalf("filtered: %+v", hits)
+	}
+	hits, err = Query(ctx, d, "zzz nothing", model.Filter{}, 6)
+	if err != nil || hits == nil || len(hits) != 0 {
+		t.Fatalf("an unrelated query is an empty, non-nil result: %#v %v", hits, err)
+	}
+	if hits, _ = Query(ctx, d, "dolt", model.Filter{}, 1); len(hits) != 1 {
+		t.Fatalf("limit: %+v", hits)
+	}
+}
+
+// The reranker reads the matched passage with its title, never a whole
+// parent, so a cross-encoder with a small window never sees 8000 chars.
+func TestRerankerReadsTitledPassages(t *testing.T) {
+	d := deps(t)
+	rec := &recordingReranker{}
+	d.Reranker = rec
+	if _, err := Query(context.Background(), d, "dolt server hang", model.Filter{}, 6); err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.docs) == 0 {
+		t.Fatal("reranker not called")
+	}
+	for _, p := range rec.docs {
+		if !strings.HasPrefix(p, "Dolt ") && !strings.HasPrefix(p, "Witness ") || strings.Contains(p, "# ") {
+			t.Fatalf("passage %q is not title + child", p)
+		}
+	}
+}
+
+type recordingReranker struct{ docs []string }
+
+func (r *recordingReranker) Model() string { return "rec" }
+func (r *recordingReranker) Rerank(ctx context.Context, q string, docs []string) ([]float64, error) {
+	r.docs = append(r.docs, docs...)
+	return stub.Reranker{}.Rerank(ctx, q, docs)
+}
+
+type failingReranker struct{ scores int }
+
+func (failingReranker) Model() string { return "fail" }
+func (f failingReranker) Rerank(_ context.Context, _ string, docs []string) ([]float64, error) {
+	if f.scores < 0 {
+		return nil, errors.New("rerank runtime down")
+	}
+	return make([]float64, f.scores), nil
+}
+
+type failingEmbedder struct{ stub.Embedder }
+
+func (failingEmbedder) Embed(context.Context, []string) ([][]float32, error) {
+	return nil, errors.New("embed runtime down")
+}
+
+// A provider failure is an error, never an empty successful result.
+func TestProviderFailuresAreErrors(t *testing.T) {
+	d := deps(t)
+	ctx := context.Background()
+	bad := d
+	bad.Reranker = failingReranker{scores: -1}
+	if _, err := Query(ctx, bad, "dolt", model.Filter{}, 6); err == nil {
+		t.Fatal("reranker failure must be an error")
+	}
+	bad.Reranker = failingReranker{scores: 0}
+	if _, err := Query(ctx, bad, "dolt", model.Filter{}, 6); err == nil {
+		t.Fatal("wrong score count must be an error")
+	}
+	bad = d
+	bad.Embedder = failingEmbedder{testdb.SeedEmbedder()}
+	if _, err := Query(ctx, bad, "dolt", model.Filter{}, 6); err == nil {
+		t.Fatal("embedder failure must be an error")
+	}
+}
+
+func TestCapRunesNeverSplitsARune(t *testing.T) {
+	s := strings.Repeat("é", 10) // 2 bytes each
+	if got := capRunes(s, 5); !utf8.ValidString(got) || len(got) != 4 {
+		t.Fatalf("%q", got)
+	}
+	if got := capRunes("short", 100); got != "short" {
+		t.Fatalf("%q", got)
+	}
+}

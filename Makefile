@@ -22,6 +22,9 @@ clean:
 
 # Foreground llama-server on the ggml-org GGUF — the reranker the spike chose.
 # Ctrl-C stops it. Set RERANK_MODEL to use a differently named file.
+# -b/-ub: llama-server scores each (query, document) pair as one sequence and
+# rejects any longer than the physical batch (default 512 tokens); hm query
+# sends title + matched passage, well under 4096.
 rerank-serve:
 	@test -f "$(RERANK_MODEL)" || { \
 		echo "rerank model not found: $(RERANK_MODEL)" >&2; \
@@ -29,4 +32,4 @@ rerank-serve:
 		echo "  curl -sL -o '$(RERANK_MODEL)' '$(RERANK_GGUF_URL)'" >&2; \
 		exit 1; \
 	}
-	llama-server --reranking -m "$(RERANK_MODEL)" --host 127.0.0.1 --port $(RERANK_PORT) -ngl 99
+	llama-server --reranking -m "$(RERANK_MODEL)" --host 127.0.0.1 --port $(RERANK_PORT) -ngl 99 -b 4096 -ub 4096

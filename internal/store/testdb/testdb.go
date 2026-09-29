@@ -20,7 +20,10 @@ import (
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 	"github.com/testcontainers/testcontainers-go/wait"
 
+	"github.com/sloanahrens/history-man/internal/model"
+	"github.com/sloanahrens/history-man/internal/provider/stub"
 	"github.com/sloanahrens/history-man/internal/store"
+	hmsync "github.com/sloanahrens/history-man/internal/sync"
 )
 
 const (
@@ -156,3 +159,53 @@ func withDB(dsn, db string) string {
 }
 
 type errSkip struct{ error }
+
+// SeedModel and SeedDim are the stub embedder Seed embeds with; tests that
+// query seeded data use the same.
+const (
+	SeedModel = "stub"
+	SeedDim   = 16
+)
+
+// SeedEmbedder is the embedder Seed uses.
+func SeedEmbedder() stub.Embedder { return stub.Embedder{Dimension: SeedDim, ModelName: SeedModel} }
+
+// Seed stores three beads in rig "gt" with one description chunk each and
+// embeds them with SeedEmbedder, title-prefixed as sync does:
+//
+//	gt-1 closed dolt     "Dolt push hang"  / "dolt server hang on push lock file"
+//	gt-2 open   witness  "Witness idle"    / "witness patrol idle loop"
+//	gt-3 open   dolt     "Dolt orphans"    / "dolt cleanup orphan databases"
+//
+// gt-2 depends on gt-1.
+func Seed(t *testing.T, s *store.Store) {
+	t.Helper()
+	ctx := context.Background()
+	docs := []struct {
+		id, status, label, title, text string
+		deps                           []string
+	}{
+		{"gt-1", "closed", "dolt", "Dolt push hang", "dolt server hang on push lock file", nil},
+		{"gt-2", "open", "witness", "Witness idle", "witness patrol idle loop", []string{"gt-1"}},
+		{"gt-3", "open", "dolt", "Dolt orphans", "dolt cleanup orphan databases", nil},
+	}
+	e := SeedEmbedder()
+	for _, d := range docs {
+		doc := model.Document{Kind: model.KindBead, Rig: "gt", SourceID: d.id, Title: d.title, Body: "# " + d.title + "\n\n" + d.text + "\n", ContentHash: d.id,
+			Metadata:   model.Metadata{Status: d.status, Labels: []string{d.label}, Deps: d.deps, UpdatedAt: "2026-09-10T00:00:00Z"},
+			Provenance: model.Provenance{Rig: "gt", ID: d.id}}
+		if _, _, err := s.UpsertDocument(ctx, doc, []model.Chunk{{Ordinal: 0, Text: d.text, Provenance: model.Provenance{Field: "description"}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := s.ChunksMissingEmbedding(ctx, SeedModel, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rows {
+		v, _ := e.Embed(ctx, []string{hmsync.EmbedText(r.Title, r.Text)})
+		if err := s.PutEmbeddings(ctx, SeedModel, SeedDim, []int64{r.ID}, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

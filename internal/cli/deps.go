@@ -43,8 +43,12 @@ func loadDeps(ctx context.Context) (*deps, error) {
 	if err != nil {
 		return nil, ExitError{2, fmt.Errorf("postgres unreachable at %s (run `hm up`): %w", redact(cfg.DatabaseURL), err)}
 	}
-	return &deps{cfg: cfg, store: s, embedder: e, roots: roots,
-		sources: []source.Source{beads.Beads{BD: os.Getenv("HM_BD")}, docs.Docs{Globs: cfg.DocGlobs}}}, nil
+	return &deps{cfg: cfg, store: s, embedder: e, roots: roots, sources: sourcesFor(cfg)}, nil
+}
+
+// sourcesFor is the set of sources every command syncs and reports on.
+func sourcesFor(cfg config.Config) []source.Source {
+	return []source.Source{beads.Beads{BD: os.Getenv("HM_BD")}, docs.Docs{Globs: cfg.DocGlobs}}
 }
 
 func (d *deps) reranker() (provider.Reranker, error) {

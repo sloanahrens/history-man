@@ -1,0 +1,101 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/sloanahrens/history-man/internal/config"
+	"github.com/sloanahrens/history-man/internal/provider"
+	"github.com/sloanahrens/history-man/internal/status"
+	"github.com/sloanahrens/history-man/internal/store"
+)
+
+func init() { Register("status", cmdStatus) }
+
+// cmdStatus is the one command with exit 1: unhealthy or stale, including a
+// database it cannot reach — that is a health answer, not an execution
+// error. Exit 2 is kept for bad arguments and unreadable config.
+func cmdStatus(ctx context.Context, args []string, out *Output) error {
+	if len(args) > 0 {
+		return ExitError{2, fmt.Errorf("unexpected arguments %q", args)}
+	}
+	cfg, err := config.Load("")
+	if err != nil {
+		return ExitError{2, err}
+	}
+	roots, err := cfg.Roots()
+	if err != nil {
+		return ExitError{2, err}
+	}
+	e, err := provider.NewEmbedder(cfg.Embed)
+	if err != nil {
+		return ExitError{2, err}
+	}
+	in := status.Input{Config: cfg, Roots: roots, Model: e.Model(), Client: &http.Client{Timeout: 2 * time.Second}}
+	for _, src := range sourcesFor(cfg) {
+		in.Sources = append(in.Sources, src.Name())
+	}
+	openCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if in.Store, err = store.Open(openCtx, cfg.DatabaseURL); err != nil {
+		in.Store, in.DBErr = nil, fmt.Errorf("unreachable at %s: %w", redact(cfg.DatabaseURL), err)
+	} else {
+		defer in.Store.Close()
+	}
+	rep, err := status.Collect(ctx, in, time.Now())
+	if err != nil {
+		return ExitError{2, err}
+	}
+	if out.JSON {
+		err = out.Print(rep)
+	} else {
+		err = printStatus(out.W, rep)
+	}
+	if err != nil {
+		return ExitError{2, err}
+	}
+	if !rep.Healthy {
+		return ExitError{1, errors.New("unhealthy: " + strings.Join(rep.Problems, "; "))}
+	}
+	return nil
+}
+
+func printStatus(w io.Writer, r status.Report) error {
+	db := "db " + r.DB
+	if r.DB == "ok" {
+		db = fmt.Sprintf("db ok (schema %d/%d)", r.SchemaVersion, r.SchemaLatest)
+	}
+	models := make([]string, 0, len(r.Embedded))
+	for m, n := range r.Embedded {
+		models = append(models, fmt.Sprintf("%s=%d", m, n))
+	}
+	sort.Strings(models)
+	index := "no"
+	if r.IndexPresent {
+		index = "yes"
+	}
+	fmt.Fprintf(w, "%s   chunks %d   embedded %s   stale-model %d   index %s   embed %s   rerank %s\n",
+		db, r.Chunks, strings.Join(models, ","), r.StaleModelChunks, index, r.Embed.Status, r.Rerank.Status)
+	for _, s := range r.Sources {
+		last := "never synced"
+		if s.LastSync != nil {
+			last = fmt.Sprintf("last sync %s (%s ago)", s.LastSync.UTC().Format(time.RFC3339), s.Age)
+		}
+		mark := ""
+		if s.Stale {
+			mark = "   STALE"
+		}
+		fmt.Fprintf(w, "%s/%s   docs=%d tombstones=%d fetch_failed=%d   %s%s\n",
+			s.Source, s.Rig, s.Documents, s.Tombstones, s.FetchFailed, last, mark)
+	}
+	for _, p := range r.Problems {
+		fmt.Fprintf(w, "problem: %s\n", p)
+	}
+	return nil
+}

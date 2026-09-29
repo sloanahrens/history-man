@@ -100,7 +100,7 @@ func (d Docs) Fetch(_ context.Context, root config.Root, rel string) (model.Docu
 	// the document and belongs to no unit. Document context (the title) is
 	// added at embed time, not here.
 	var units []model.Unit
-	start, heading := 0, ""
+	start, heading, fence := 0, "", ""
 	flush := func(end int) {
 		if strings.TrimSpace(body[start:end]) != "" {
 			units = append(units, model.Unit{Text: body[start:end], Provenance: model.Provenance{Heading: heading}})
@@ -115,6 +115,12 @@ func (d Docs) Fetch(_ context.Context, root config.Root, rel string) (model.Docu
 		}
 		line := strings.TrimRight(body[off:end], "\r\n")
 		switch {
+		case fence != "":
+			if strings.HasPrefix(strings.TrimSpace(line), fence) {
+				fence = ""
+			}
+		case strings.HasPrefix(strings.TrimSpace(line), "```") || strings.HasPrefix(strings.TrimSpace(line), "~~~"):
+			fence = strings.TrimSpace(line)[:3]
 		case strings.HasPrefix(line, "# ") && title == path.Base(rel):
 			flush(off)
 			title = strings.TrimSpace(line[2:])

@@ -55,6 +55,9 @@ func TestSectionUnitsKeepTheirHeadingLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(doc.Units) < 4 {
+		t.Fatalf("fixture yields %d units; want intro + 3 sections", len(doc.Units))
+	}
 	for _, u := range doc.Units[1:] {
 		if !strings.HasPrefix(u.Text, "#") {
 			t.Fatalf("unit %q text %q does not start at its heading", u.Provenance.Heading, u.Text)
@@ -69,5 +72,25 @@ func TestListOfMissingRootIsAnError(t *testing.T) {
 	got, err := Docs{Globs: []string{"*.md"}}.List(context.Background(), root)
 	if err == nil {
 		t.Fatalf("List of a missing root = %v, nil; want an error", got)
+	}
+}
+
+// Heading-like lines inside fenced code (a shell comment, a markdown sample)
+// are code, not sections.
+func TestHeadingsInsideCodeFencesDoNotSplit(t *testing.T) {
+	dir := t.TempDir()
+	body := "# T\n\n## Real\n\n```bash\n# a shell comment\n## not a section\n```\n\n~~~\n### nor this\n~~~\n\nafter\n"
+	if err := os.WriteFile(filepath.Join(dir, "f.md"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := Docs{Globs: []string{"*.md"}}.Fetch(context.Background(), config.Root{Name: "r", Path: dir}, "f.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Units) != 1 || doc.Units[0].Provenance.Heading != "Real" || !strings.Contains(doc.Units[0].Text, "after") {
+		for _, u := range doc.Units {
+			t.Logf("unit %q: %q", u.Provenance.Heading, u.Text)
+		}
+		t.Fatalf("got %d units; want one \"Real\" section holding both fences", len(doc.Units))
 	}
 }

@@ -1,0 +1,56 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"os"
+
+	"github.com/sloanahrens/history-man/internal/config"
+	"github.com/sloanahrens/history-man/internal/provider"
+	"github.com/sloanahrens/history-man/internal/source"
+	"github.com/sloanahrens/history-man/internal/source/beads"
+	"github.com/sloanahrens/history-man/internal/source/docs"
+	"github.com/sloanahrens/history-man/internal/store"
+)
+
+// deps is what the data commands share. The reranker is built on demand
+// (reranker()) because only the query path needs one; sync must not fail
+// for want of a reranker it never calls.
+type deps struct {
+	cfg      config.Config
+	store    *store.Store
+	embedder provider.Embedder
+	sources  []source.Source
+	roots    []config.Root
+}
+
+// loadDeps resolves config into live dependencies. Every failure is an
+// ExitError{2}; on failure nothing is left open. The caller closes store.
+func loadDeps(ctx context.Context) (*deps, error) {
+	cfg, err := config.Load("")
+	if err != nil {
+		return nil, ExitError{2, err}
+	}
+	e, err := provider.NewEmbedder(cfg.Embed)
+	if err != nil {
+		return nil, ExitError{2, err}
+	}
+	roots, err := cfg.Roots()
+	if err != nil {
+		return nil, ExitError{2, err}
+	}
+	s, err := store.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return nil, ExitError{2, fmt.Errorf("postgres unreachable at %s (run `hm up`): %w", redact(cfg.DatabaseURL), err)}
+	}
+	return &deps{cfg: cfg, store: s, embedder: e, roots: roots,
+		sources: []source.Source{beads.Beads{BD: os.Getenv("HM_BD")}, docs.Docs{Globs: cfg.DocGlobs}}}, nil
+}
+
+func (d *deps) reranker() (provider.Reranker, error) {
+	r, err := provider.NewReranker(d.cfg.Rerank)
+	if err != nil {
+		return nil, ExitError{2, err}
+	}
+	return r, nil
+}

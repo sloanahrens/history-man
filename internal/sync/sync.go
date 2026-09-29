@@ -1,0 +1,271 @@
+// Package sync runs incremental ingestion: list → diff against cursor →
+// fetch changed → chunk → upsert → tombstone what the listing no longer
+// holds → embed pending chunks.
+package sync
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"time"
+
+	"github.com/sloanahrens/history-man/internal/chunk"
+	"github.com/sloanahrens/history-man/internal/config"
+	"github.com/sloanahrens/history-man/internal/model"
+	"github.com/sloanahrens/history-man/internal/provider"
+	"github.com/sloanahrens/history-man/internal/source"
+	"github.com/sloanahrens/history-man/internal/store"
+)
+
+type Deps struct {
+	Store    *store.Store
+	Embedder provider.Embedder
+	Sources  []source.Source
+	Roots    []config.Root
+	Log      io.Writer
+}
+
+// Options narrows a run; empty fields mean all.
+type Options struct{ Rig, Source string }
+
+type RigReport struct {
+	Rig         string `json:"rig"`
+	Source      string `json:"source"`
+	Listed      int    `json:"listed"`
+	Fetched     int    `json:"fetched"`
+	Changed     int    `json:"changed"`
+	Tombstoned  int    `json:"tombstoned"`
+	FetchFailed int    `json:"fetch_failed"`
+	Err         string `json:"error,omitempty"`
+}
+
+type Report struct {
+	Rigs        []RigReport `json:"rigs"`
+	Embedded    int         `json:"embedded"`
+	EmbedFailed int         `json:"embed_failed"`
+}
+
+const embedBatch = 32
+
+func kindOf(src string) model.Kind {
+	if src == "docs" {
+		return model.KindDoc
+	}
+	return model.KindBead
+}
+
+// Run syncs every selected (source, rig) and then embeds pending chunks. A
+// failure in one rig is reported in its RigReport and the run continues.
+// Run returns an error — exit 2 at the CLI — when the options name no known
+// rig or source, when a source failed on every rig it ran against, or when
+// embedding hit a database error. The Report is filled in either way.
+func Run(ctx context.Context, d Deps, o Options) (Report, error) {
+	var rep Report
+	if err := validate(d, o); err != nil {
+		return rep, err
+	}
+	var whole []string
+	for _, src := range d.Sources {
+		if o.Source != "" && src.Name() != o.Source {
+			continue
+		}
+		ran, failed := 0, 0
+		var first string
+		for _, root := range d.Roots {
+			if o.Rig != "" && root.Name != o.Rig {
+				continue
+			}
+			rr := syncOne(ctx, d, src, root)
+			ran++
+			if rr.Err != "" {
+				failed++
+				if first == "" {
+					first = root.Name + ": " + rr.Err
+				}
+				fmt.Fprintf(d.Log, "sync %s/%s: %s\n", src.Name(), root.Name, rr.Err)
+			}
+			rep.Rigs = append(rep.Rigs, rr)
+		}
+		if ran > 0 && failed == ran {
+			whole = append(whole, fmt.Sprintf("%s failed on every rig (%d); first: %s", src.Name(), ran, first))
+		}
+	}
+	emb, failed, err := embedPending(ctx, d)
+	rep.Embedded, rep.EmbedFailed = emb, failed
+	if err != nil {
+		return rep, fmt.Errorf("embed pending: %w", err)
+	}
+	if len(whole) > 0 {
+		return rep, fmt.Errorf("%s", whole[0])
+	}
+	return rep, nil
+}
+
+func validate(d Deps, o Options) error {
+	if o.Source != "" {
+		ok := false
+		for _, s := range d.Sources {
+			ok = ok || s.Name() == o.Source
+		}
+		if !ok {
+			return fmt.Errorf("unknown source %q", o.Source)
+		}
+	}
+	if o.Rig != "" {
+		ok := false
+		for _, r := range d.Roots {
+			ok = ok || r.Name == o.Rig
+		}
+		if !ok {
+			return fmt.Errorf("unknown rig %q", o.Rig)
+		}
+	}
+	return nil
+}
+
+func syncOne(ctx context.Context, d Deps, src source.Source, root config.Root) RigReport {
+	rr := RigReport{Rig: root.Name, Source: src.Name()}
+	kind := kindOf(src.Name())
+	listing, err := src.List(ctx, root)
+	if err != nil {
+		rr.Err = err.Error()
+		return rr
+	}
+	rr.Listed = len(listing)
+	cur, err := d.Store.GetCursor(ctx, src.Name(), root.Name)
+	if err != nil {
+		rr.Err = err.Error()
+		return rr
+	}
+	live, err := d.Store.SourceIDs(ctx, kind, root.Name)
+	if err != nil {
+		rr.Err = err.Error()
+		return rr
+	}
+	// An empty listing over live documents is far likelier to be a broken
+	// source (a moved root, a bd that answers []) than a rig whose every
+	// document was deleted; refuse rather than tombstone the rig.
+	if len(listing) == 0 && len(live) > 0 {
+		rr.Err = fmt.Sprintf("empty listing but %d live documents; refusing to tombstone them all", len(live))
+		return rr
+	}
+
+	listed := make(map[string]bool, len(listing))
+	next := store.Cursor{IDs: map[string]time.Time{}}
+	for _, l := range listing {
+		listed[l.ID] = true
+		if prev, ok := cur.IDs[l.ID]; ok && !l.UpdatedAt.After(prev) {
+			next.IDs[l.ID] = prev
+			continue
+		}
+		doc, err := src.Fetch(ctx, root, l.ID)
+		if err != nil {
+			// Keep the previous position (or none), so the id is fetched again
+			// next run; the stored document, if any, stays live.
+			fmt.Fprintf(d.Log, "fetch %s/%s/%s: %v\n", src.Name(), root.Name, l.ID, err)
+			rr.FetchFailed++
+			next.Failed = append(next.Failed, l.ID)
+			if prev, ok := cur.IDs[l.ID]; ok {
+				next.IDs[l.ID] = prev
+			}
+			continue
+		}
+		rr.Fetched++
+		doc.Rig = root.Name
+		_, changed, err := d.Store.UpsertDocument(ctx, doc, chunk.Split(doc.Units))
+		if err != nil {
+			rr.Err = fmt.Sprintf("store %s: %v", l.ID, err)
+			return rr // cursor not written: this run's positions are not durable
+		}
+		if changed {
+			rr.Changed++
+		}
+		next.IDs[l.ID] = l.UpdatedAt
+	}
+	for id := range live {
+		if listed[id] {
+			continue
+		}
+		if err := d.Store.Tombstone(ctx, kind, root.Name, id); err != nil {
+			rr.Err = fmt.Sprintf("tombstone %s: %v", id, err)
+			return rr
+		}
+		rr.Tombstoned++
+	}
+	next.RanAt = time.Now().UTC()
+	if err := d.Store.PutCursor(ctx, src.Name(), root.Name, next); err != nil {
+		rr.Err = err.Error()
+	}
+	return rr
+}
+
+// embedPending embeds every live chunk that lacks a vector for the current
+// model, with its document title as context. A failed batch is retried one
+// chunk at a time, so one chunk the provider rejects costs only itself; it
+// stays pending (stale in status) and the sync still succeeds. A database
+// error is returned.
+func embedPending(ctx context.Context, d Deps) (done, failed int, err error) {
+	model := d.Embedder.Model()
+	var after int64
+	for {
+		rows, err := d.Store.ChunksMissingEmbedding(ctx, model, after, embedBatch)
+		if err != nil {
+			return done, failed, err
+		}
+		if len(rows) == 0 {
+			return done, failed, nil
+		}
+		after = rows[len(rows)-1].ID
+		embedErr, dbErr := embedRows(ctx, d, rows)
+		if dbErr != nil {
+			return done, failed, dbErr
+		}
+		if embedErr == nil {
+			done += len(rows)
+			continue
+		}
+		fmt.Fprintf(d.Log, "embed batch of %d: %v; retrying one at a time\n", len(rows), embedErr)
+		for _, r := range rows {
+			embedErr, dbErr := embedRows(ctx, d, []store.ChunkRow{r})
+			switch {
+			case dbErr != nil:
+				return done, failed, dbErr
+			case ctx.Err() != nil:
+				return done, failed, ctx.Err()
+			case embedErr != nil:
+				fmt.Fprintf(d.Log, "embed chunk %d: %v\n", r.ID, embedErr)
+				failed++
+			default:
+				done++
+			}
+		}
+	}
+}
+
+// embedRows embeds and stores rows. It separates the provider's failure,
+// which leaves the rows pending, from the database's, which ends the run.
+func embedRows(ctx context.Context, d Deps, rows []store.ChunkRow) (embedErr, dbErr error) {
+	texts := make([]string, len(rows))
+	ids := make([]int64, len(rows))
+	for i, r := range rows {
+		texts[i], ids[i] = EmbedText(r.Title, r.Text), r.ID
+	}
+	vecs, err := d.Embedder.Embed(ctx, texts)
+	if err != nil {
+		return err, nil
+	}
+	if len(vecs) != len(rows) {
+		return fmt.Errorf("embedder returned %d vectors for %d texts", len(vecs), len(rows)), nil
+	}
+	return nil, d.Store.PutEmbeddings(ctx, d.Embedder.Model(), d.Embedder.Dim(), ids, vecs)
+}
+
+// EmbedText is what gets embedded for a child: the document title gives a
+// section or comment the context its own text lacks. Query embeds the
+// query text alone.
+func EmbedText(title, text string) string {
+	if title == "" {
+		return text
+	}
+	return title + "\n\n" + text
+}

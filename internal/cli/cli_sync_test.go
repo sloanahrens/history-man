@@ -1,0 +1,117 @@
+package cli
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/sloanahrens/history-man/internal/store/testdb"
+)
+
+// town builds a one-rig town ("gt") with a docs file and a fake bd, and a
+// config pointing hm at dsn with stub providers. Nothing reads the real town.
+func town(t *testing.T, dsn string) (bdDir, rigRoot string) {
+	t.Helper()
+	dir := t.TempDir()
+	rigRoot = filepath.Join(dir, "gt", "mayor", "rig")
+	bdDir = t.TempDir()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(os.MkdirAll(filepath.Join(rigRoot, "docs"), 0o755))
+	must(os.WriteFile(filepath.Join(dir, "rigs.json"), []byte(`{"rigs":{"gt":{}}}`), 0o644))
+	must(os.WriteFile(filepath.Join(rigRoot, "docs", "a.md"), []byte("# A\n\n## S\n\ntext\n"), 0o644))
+	must(os.WriteFile(filepath.Join(bdDir, "list.json"), []byte(`[{"id":"gt-1","updated_at":"2026-09-10T10:00:00Z"}]`), 0o644))
+	must(os.WriteFile(filepath.Join(bdDir, "show_gt-1.json"), []byte(`[{"id":"gt-1","title":"Dolt hang","status":"open","issue_type":"bug","priority":1,"description":"push hung","updated_at":"2026-09-10T10:00:00Z"}]`), 0o644))
+	cfg := map[string]any{
+		"database_url": dsn, "town_root": dir, "extra_repos": []string{},
+		"embed":  map[string]any{"provider": "stub", "model": "stub", "dim": 8},
+		"rerank": map[string]any{"provider": "stub"},
+	}
+	b, _ := json.Marshal(cfg)
+	cfgPath := filepath.Join(dir, "config.json")
+	must(os.WriteFile(cfgPath, b, 0o644))
+	wd, _ := os.Getwd()
+	t.Setenv("HM_CONFIG", cfgPath)
+	t.Setenv("HM_BD", filepath.Join(wd, "..", "source", "beads", "testdata", "fakebd"))
+	t.Setenv("FAKEBD_DIR", bdDir)
+	return bdDir, rigRoot
+}
+
+type syncOut struct {
+	Rigs []struct {
+		Rig, Source string
+		Changed     int
+		Error       string `json:"error"`
+	} `json:"rigs"`
+	Embedded int `json:"embedded"`
+}
+
+func runSync(t *testing.T, args ...string) (int, syncOut, string) {
+	t.Helper()
+	var out, errb bytes.Buffer
+	code := Run(append([]string{"sync", "--json"}, args...), &out, &errb)
+	var got syncOut
+	if out.Len() > 0 {
+		if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+			t.Fatalf("stdout is not the sync report: %v\n%s", err, out.String())
+		}
+	}
+	return code, got, errb.String()
+}
+
+func TestSyncCLIIngestsBeadsAndDocs(t *testing.T) {
+	town(t, testdb.DSN(t))
+	code, got, stderr := runSync(t)
+	if code != 0 {
+		t.Fatalf("exit %d, stderr %s", code, stderr)
+	}
+	if len(got.Rigs) != 2 || got.Rigs[0].Changed != 1 || got.Rigs[1].Changed != 1 || got.Embedded < 2 {
+		t.Fatalf("%+v", got)
+	}
+	if code, got, _ := runSync(t); code != 0 || got.Embedded != 0 {
+		t.Fatalf("second sync: exit %d %+v", code, got)
+	}
+}
+
+func TestSyncCLIExit2WhenBDFailsEverywhereButReportsDocs(t *testing.T) {
+	bdDir, _ := town(t, testdb.DSN(t))
+	os.WriteFile(filepath.Join(bdDir, "list.json"), []byte("not json"), 0o644)
+	code, got, stderr := runSync(t)
+	if code != 2 {
+		t.Fatalf("exit %d; want 2 (stderr %s)", code, stderr)
+	}
+	if len(got.Rigs) != 2 || got.Rigs[0].Error == "" || got.Rigs[1].Changed != 1 {
+		t.Fatalf("report must still be printed: %+v", got)
+	}
+}
+
+func TestSyncCLIExit2WhenAVanishedRootWouldEraseIt(t *testing.T) {
+	_, rigRoot := town(t, testdb.DSN(t))
+	if code, _, stderr := runSync(t, "--source", "docs"); code != 0 {
+		t.Fatalf("first sync exit %d: %s", code, stderr)
+	}
+	os.RemoveAll(rigRoot)
+	code, got, _ := runSync(t, "--source", "docs")
+	if code != 2 || len(got.Rigs) != 1 || got.Rigs[0].Error == "" {
+		t.Fatalf("exit %d %+v; want 2 with the rig error", code, got)
+	}
+}
+
+func TestSyncCLIExit2OnBadFlagsAndUnreachableDB(t *testing.T) {
+	town(t, "postgres://hm:secret@127.0.0.1:1/hm?connect_timeout=2")
+	for _, args := range [][]string{{"--bogus"}, {"extra"}} {
+		if code, _, _ := runSync(t, args...); code != 2 {
+			t.Fatalf("%v: exit %d; want 2", args, code)
+		}
+	}
+	code, _, stderr := runSync(t)
+	if code != 2 || bytes.Contains([]byte(stderr), []byte("secret")) {
+		t.Fatalf("unreachable db: exit %d, stderr %q (must be 2, password redacted)", code, stderr)
+	}
+}

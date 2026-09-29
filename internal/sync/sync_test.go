@@ -1,0 +1,275 @@
+package sync_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/sloanahrens/history-man/internal/config"
+	"github.com/sloanahrens/history-man/internal/model"
+	"github.com/sloanahrens/history-man/internal/provider/stub"
+	"github.com/sloanahrens/history-man/internal/source"
+	"github.com/sloanahrens/history-man/internal/source/beads"
+	"github.com/sloanahrens/history-man/internal/source/docs"
+	"github.com/sloanahrens/history-man/internal/store"
+	"github.com/sloanahrens/history-man/internal/store/testdb"
+	hmsync "github.com/sloanahrens/history-man/internal/sync"
+)
+
+func fakeBD(t *testing.T, dir string) beads.Beads {
+	t.Helper()
+	wd, _ := os.Getwd()
+	t.Setenv("FAKEBD_DIR", dir)
+	return beads.Beads{BD: filepath.Join(wd, "..", "source", "beads", "testdata", "fakebd")}
+}
+
+func write(t *testing.T, dir, name, content string) {
+	t.Helper()
+	os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755)
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func show(id, title, desc, updated string) string {
+	return `[{"id":"` + id + `","title":"` + title + `","status":"open","issue_type":"bug","priority":1,"description":"` + desc + `","updated_at":"` + updated + `"}]`
+}
+
+const t1, t2 = "2026-09-10T10:00:00Z", "2026-09-11T10:00:00Z"
+
+// env is one rig "gt" with a fake bd answering from bdDir and a docs repo.
+type env struct {
+	s     *store.Store
+	bdDir string
+	repo  string
+	deps  hmsync.Deps
+	log   *bytes.Buffer
+}
+
+func newEnv(t *testing.T, rigs ...string) *env {
+	t.Helper()
+	if len(rigs) == 0 {
+		rigs = []string{"gt"}
+	}
+	e := &env{s: testdb.New(t), bdDir: t.TempDir(), log: &bytes.Buffer{}}
+	base := t.TempDir()
+	var roots []config.Root
+	for _, r := range rigs {
+		p := filepath.Join(base, r)
+		os.MkdirAll(p, 0o755)
+		roots = append(roots, config.Root{Name: r, Path: p, IsRig: true})
+	}
+	e.repo = roots[0].Path
+	e.deps = hmsync.Deps{Store: e.s, Embedder: stub.Embedder{Dimension: 8, ModelName: "stub"},
+		Sources: []source.Source{fakeBD(t, e.bdDir), docs.Docs{Globs: []string{"docs/**/*.md"}}},
+		Roots:   roots, Log: e.log}
+	return e
+}
+
+func (e *env) run(t *testing.T, o hmsync.Options) (hmsync.Report, error) {
+	t.Helper()
+	return hmsync.Run(context.Background(), e.deps, o)
+}
+
+func live(t *testing.T, s *store.Store, kind model.Kind, rig string) map[string]string {
+	t.Helper()
+	ids, err := s.SourceIDs(context.Background(), kind, rig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ids
+}
+
+func report(r hmsync.Report, src, rig string) hmsync.RigReport {
+	for _, rr := range r.Rigs {
+		if rr.Source == src && rr.Rig == rig {
+			return rr
+		}
+	}
+	return hmsync.RigReport{Err: "no report for " + src + "/" + rig}
+}
+
+func TestSyncIngestsThenSkipsThenTombstones(t *testing.T) {
+	e := newEnv(t)
+	write(t, e.bdDir, "list.json", `[{"id":"gt-1","updated_at":"`+t1+`"}]`)
+	write(t, e.bdDir, "show_gt-1.json", show("gt-1", "Dolt hang", "push hung", t1))
+	write(t, e.repo, "docs/a.md", "# A\n\n## S\n\ntext\n")
+
+	r, err := e.run(t, hmsync.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report(r, "beads", "gt").Changed != 1 || report(r, "docs", "gt").Changed != 1 || r.Embedded < 2 || r.EmbedFailed != 0 {
+		t.Fatalf("%+v", r)
+	}
+
+	r, _ = e.run(t, hmsync.Options{})
+	if b := report(r, "beads", "gt"); b.Fetched != 0 || b.Changed != 0 || r.Embedded != 0 {
+		t.Fatalf("second run must be a no-op: %+v", r)
+	}
+
+	write(t, e.bdDir, "list.json", `[{"id":"gt-2","updated_at":"`+t1+`"}]`)
+	write(t, e.bdDir, "show_gt-2.json", show("gt-2", "Other", "x", t1))
+	write(t, e.repo, "docs/a.md", "# A\n\n## S\n\nchanged\n")
+	r, _ = e.run(t, hmsync.Options{})
+	if report(r, "beads", "gt").Tombstoned != 1 || report(r, "docs", "gt").Changed != 1 {
+		t.Fatalf("%+v", r)
+	}
+	if ids := live(t, e.s, model.KindBead, "gt"); len(ids) != 1 || ids["gt-2"] == "" {
+		t.Fatalf("live beads %v; want only gt-2", ids)
+	}
+}
+
+// A bead whose show fails is still listed: it must stay live, be counted,
+// be recorded in the cursor, and be fetched again on the next run.
+func TestFetchFailureNeitherTombstonesNorSkipsTheID(t *testing.T) {
+	e := newEnv(t)
+	write(t, e.bdDir, "list.json", `[{"id":"gt-1","updated_at":"`+t1+`"}]`)
+	write(t, e.bdDir, "show_gt-1.json", show("gt-1", "Dolt hang", "push hung", t1))
+	if _, err := e.run(t, hmsync.Options{Source: "beads"}); err != nil {
+		t.Fatal(err)
+	}
+	write(t, e.bdDir, "list.json", `[{"id":"gt-1","updated_at":"`+t2+`"}]`)
+	os.Remove(filepath.Join(e.bdDir, "show_gt-1.json"))
+	r, err := e.run(t, hmsync.Options{Source: "beads"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := report(r, "beads", "gt"); b.FetchFailed != 1 || b.Tombstoned != 0 || b.Err != "" {
+		t.Fatalf("%+v", b)
+	}
+	if ids := live(t, e.s, model.KindBead, "gt"); ids["gt-1"] == "" {
+		t.Fatal("a bead whose fetch failed was tombstoned")
+	}
+	c, _ := e.s.GetCursor(context.Background(), "beads", "gt")
+	if len(c.Failed) != 1 || c.Failed[0] != "gt-1" {
+		t.Fatalf("cursor failed = %v", c.Failed)
+	}
+	write(t, e.bdDir, "show_gt-1.json", show("gt-1", "Dolt hang", "push hung, fixed", t2))
+	r, _ = e.run(t, hmsync.Options{Source: "beads"})
+	if b := report(r, "beads", "gt"); b.Fetched != 1 || b.Changed != 1 {
+		t.Fatalf("failed id must be retried: %+v", b)
+	}
+}
+
+func TestEmptyListingOverLiveDocsIsARigErrorNotAMassTombstone(t *testing.T) {
+	e := newEnv(t)
+	write(t, e.repo, "docs/a.md", "# A\n\ntext\n")
+	write(t, e.repo, "docs/b.md", "# B\n\ntext\n")
+	if _, err := e.run(t, hmsync.Options{Source: "docs"}); err != nil {
+		t.Fatal(err)
+	}
+	os.RemoveAll(filepath.Join(e.repo, "docs"))
+	r, err := e.run(t, hmsync.Options{Source: "docs"})
+	if err == nil {
+		t.Fatalf("docs failing on its only rig must be an error: %+v", r)
+	}
+	if d := report(r, "docs", "gt"); d.Err == "" || d.Tombstoned != 0 {
+		t.Fatalf("%+v", d)
+	}
+	if ids := live(t, e.s, model.KindDoc, "gt"); len(ids) != 2 {
+		t.Fatalf("live docs %v; want both kept", ids)
+	}
+}
+
+func TestSyncOneRigFailureDoesNotAbortOthers(t *testing.T) {
+	e := newEnv(t, "gt", "om")
+	write(t, e.bdDir, "gt/list.json", `not json`)
+	write(t, e.bdDir, "om/list.json", `[{"id":"om-1","updated_at":"`+t1+`"}]`)
+	write(t, e.bdDir, "om/show_om-1.json", show("om-1", "Gate", "x", t1))
+	write(t, e.repo, "docs/a.md", "# A\n\ntext\n")
+	r, err := e.run(t, hmsync.Options{})
+	if err != nil {
+		t.Fatalf("partial failure must not be an error: %v", err)
+	}
+	if report(r, "beads", "gt").Err == "" || report(r, "beads", "om").Changed != 1 || report(r, "docs", "gt").Changed != 1 {
+		t.Fatalf("%+v", r)
+	}
+	if !strings.Contains(e.log.String(), "sync beads/gt") {
+		t.Fatalf("rig failure not logged: %q", e.log.String())
+	}
+}
+
+// Design, CLI contract: a bd failure for every rig is exit 2 — even while
+// docs sync fine, which must still happen.
+func TestBDFailingOnEveryRigIsAnError(t *testing.T) {
+	e := newEnv(t, "gt", "om")
+	write(t, e.bdDir, "list.json", `not json`)
+	write(t, e.repo, "docs/a.md", "# A\n\ntext\n")
+	r, err := e.run(t, hmsync.Options{})
+	if err == nil || !strings.Contains(err.Error(), "beads failed on every rig") {
+		t.Fatalf("err = %v", err)
+	}
+	if report(r, "docs", "gt").Changed != 1 {
+		t.Fatalf("docs must still sync: %+v", r)
+	}
+}
+
+func TestUnknownRigOrSourceIsAnError(t *testing.T) {
+	e := newEnv(t)
+	for _, o := range []hmsync.Options{{Rig: "nosuch"}, {Source: "bead"}} {
+		if _, err := e.run(t, o); err == nil {
+			t.Fatalf("options %+v: want an error", o)
+		}
+	}
+}
+
+// poisonEmbedder fails any batch holding a text with POISON in it.
+type poisonEmbedder struct{ stub.Embedder }
+
+func (p poisonEmbedder) Embed(ctx context.Context, texts []string) ([][]float32, error) {
+	for _, s := range texts {
+		if strings.Contains(s, "POISON") {
+			return nil, errors.New("provider rejects this text")
+		}
+	}
+	return p.Embedder.Embed(ctx, texts)
+}
+
+func TestOneRejectedChunkDoesNotBlockTheRest(t *testing.T) {
+	e := newEnv(t)
+	e.deps.Embedder = poisonEmbedder{stub.Embedder{Dimension: 8, ModelName: "stub"}}
+	write(t, e.repo, "docs/a.md", "# A\n\n## One\n\nfine\n\n## Two\n\nPOISON\n\n## Three\n\nfine too\n")
+	r, err := e.run(t, hmsync.Options{Source: "docs"})
+	if err != nil {
+		t.Fatalf("an embed failure must not fail the sync: %v", err)
+	}
+	if r.EmbedFailed != 1 || r.Embedded < 2 {
+		t.Fatalf("%+v", r)
+	}
+	r, _ = e.run(t, hmsync.Options{Source: "docs"})
+	if r.EmbedFailed != 1 || r.Embedded != 0 {
+		t.Fatalf("second run retries only the rejected chunk: %+v", r)
+	}
+}
+
+// Every child is embedded with its document title as context, and a
+// title-only bead still gets a chunk and an embedding.
+func TestTitleOnlyBeadIsEmbeddedWithItsTitle(t *testing.T) {
+	e := newEnv(t)
+	rec := &recordingEmbedder{Embedder: stub.Embedder{Dimension: 8, ModelName: "stub"}}
+	e.deps.Embedder = rec
+	write(t, e.bdDir, "list.json", `[{"id":"gt-7","updated_at":"`+t1+`"}]`)
+	write(t, e.bdDir, "show_gt-7.json", show("gt-7", "Refinery drops MRs", "", t1))
+	r, err := e.run(t, hmsync.Options{Source: "beads"})
+	if err != nil || r.Embedded != 1 {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if len(rec.texts) != 1 || !strings.HasPrefix(rec.texts[0], "Refinery drops MRs\n\n") {
+		t.Fatalf("embedded %q", rec.texts)
+	}
+}
+
+type recordingEmbedder struct {
+	stub.Embedder
+	texts []string
+}
+
+func (r *recordingEmbedder) Embed(ctx context.Context, texts []string) ([][]float32, error) {
+	r.texts = append(r.texts, texts...)
+	return r.Embedder.Embed(ctx, texts)
+}

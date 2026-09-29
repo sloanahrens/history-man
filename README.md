@@ -97,11 +97,19 @@ Docs carry `{"repo", "path", "commit"}` and a child `{"heading"}`.
 sync, 2026-09-29: 2011 beads, 367 docs, 21303 chunks; qwen3-embedding:0.6b +
 Qwen3-Reranker-0.6B Q8_0): **mean recall@6 = 0.825** (16 full hits, one half, three
 misses), ~0.4 s per query. The misses are mostly near-duplicate beads, not bad ranking:
-for "local ollama polecats run with no hooks or guards" hm ranks gt-hstv (the same bug,
-filed separately) first where the golden file expects gt-be0z; for "messages to the
-refinery pile up and are never delivered" it returns gt-afa7 and gt-dekkl, the same
-nudge-queue symptom as the expected gt-9le0e. The golden file stays strict so the number
-compares models, not judgement calls; re-run it after any model or pipeline change.
+
+- "local ollama polecats run with no hooks or guards at all": gt-hstv (the same bug,
+  filed separately) ranks first; expected gt-be0z is not in the top 6.
+- "messages to the refinery pile up and are never delivered": gt-afa7 and gt-dekkl, the
+  same nudge-queue symptom, rank above the expected gt-9le0e.
+- "rejecting a merge request reopens work that already merged": a genuine miss; other
+  merge-queue beads (gt-ntqf, gt-2usm) outrank the expected gt-pvwy.
+- "tests are slow because macOS scans every new executable" (half): the exec-tax research
+  doc is found; the bead claude-quq is outranked by the test-rewrite plan docs.
+
+The golden file is a manual benchmark over the real town, not a test fixture: it cannot
+run in CI, and its ids assume that town. It stays strict so the number compares models,
+not judgement calls; re-run `hm eval` after any model or pipeline change.
 
 ## Develop
 

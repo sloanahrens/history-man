@@ -172,7 +172,20 @@ func TestEvalCLI(t *testing.T) {
 	if code := Run([]string{"eval", "--golden", p}, &out, &errb); code != 0 || !strings.Contains(out.String(), "mean recall@6 = 0.75 (n=2)") {
 		t.Fatalf("exit %d\n%s%s", code, out.String(), errb.String())
 	}
-	for _, args := range [][]string{{"eval", "--golden", filepath.Join(t.TempDir(), "missing")}, {"eval", "--golden", p, "--k", "0"}, {"eval", "extra"}} {
+	var res struct {
+		K          int     `json:"k"`
+		MeanRecall float64 `json:"mean_recall"`
+		Cases      []struct {
+			Recall float64  `json:"recall"`
+			Got    []string `json:"got"`
+		} `json:"cases"`
+	}
+	if code, _ := runJSON(t, &res, "eval", "--golden", p); code != 0 || res.K != 6 || res.MeanRecall != 0.75 || len(res.Cases) != 2 || res.Cases[0].Got[0] != "gt:gt-1" {
+		t.Fatalf("json: exit %d %+v", code, res)
+	}
+	empty := filepath.Join(t.TempDir(), "empty.jsonl")
+	os.WriteFile(empty, []byte("# only a comment\n"), 0o644)
+	for _, args := range [][]string{{"eval", "--golden", filepath.Join(t.TempDir(), "missing")}, {"eval", "--golden", p, "--k", "0"}, {"eval", "extra"}, {"eval", "--golden", empty}} {
 		if code, _ := runJSON(t, &struct{}{}, args...); code != 2 {
 			t.Fatalf("%v: exit %d; want 2", args, code)
 		}

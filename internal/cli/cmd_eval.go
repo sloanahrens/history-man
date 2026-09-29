@@ -33,6 +33,10 @@ func cmdEval(ctx context.Context, args []string, out *Output) error {
 	if err != nil {
 		return ExitError{2, err}
 	}
+	if len(cases) == 0 {
+		// A mean over nothing would read as a real 0.00.
+		return ExitError{2, fmt.Errorf("%s holds no cases", *golden)}
+	}
 	d, err := loadDeps(ctx)
 	if err != nil {
 		return err

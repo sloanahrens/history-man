@@ -47,6 +47,7 @@ func TestLoadRejectsWeakOrMisspeltCases(t *testing.T) {
 		"misspelt filter": `{"query":"x","expected":["a"],"filters":{"statuses":["open"]}}`,
 		"unknown key":     `{"query":"x","expect":["a"]}`,
 		"bad json":        `{"query":`,
+		"trailing text":   `{"query":"x","expected":["a"]} junk`,
 	} {
 		if _, err := Load(golden(t, content+"\n")); err == nil {
 			t.Errorf("%s: want an error", name)
@@ -68,6 +69,18 @@ func TestRunFailsOnQueryError(t *testing.T) {
 	d := query.Deps{Store: s, Embedder: testdb.SeedEmbedder(), Reranker: brokenReranker{}}
 	if _, err := Run(context.Background(), d, []Case{{Query: "dolt", Expected: []string{"gt-1"}, Line: 1}}, 6); err == nil {
 		t.Fatal("want an error")
+	}
+}
+
+// "rig:id" matches only that rig's hit; a bare id matches any rig.
+func TestQualifiedExpectedIDs(t *testing.T) {
+	s := testdb.New(t)
+	testdb.Seed(t, s)
+	d := query.Deps{Store: s, Embedder: testdb.SeedEmbedder(), Reranker: stub.Reranker{}, MinScore: 0.05}
+	cases := []Case{{Query: "dolt hang", Expected: []string{"gt:gt-1"}, Line: 1}, {Query: "dolt hang", Expected: []string{"om:gt-1"}, Line: 2}}
+	r, err := Run(context.Background(), d, cases, 6)
+	if err != nil || r.Cases[0].Recall != 1 || r.Cases[1].Recall != 0 || r.Cases[0].Got[0] != "gt:gt-1" {
+		t.Fatalf("%+v %v", r, err)
 	}
 }
 

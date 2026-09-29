@@ -17,12 +17,14 @@ import (
 )
 
 // Case is one golden line: {"query": ..., "expected": [ids], "filters": {...}}.
-// Expected ids are hit ids: a bead id, or a doc's path within its repo.
+// An expected id is a hit id — a bead id, or a doc's path within its repo —
+// optionally qualified by rig as "rig:id". A bare id matches a hit from
+// any rig; qualify it where the same id or path exists in several.
 type Case struct {
-	Query    string       `json:"query"`
-	Expected []string     `json:"expected"`
-	Filters  model.Filter `json:"-"`
-	Line     int          `json:"line"`
+	Query    string
+	Expected []string
+	Filters  model.Filter
+	Line     int
 }
 
 // caseFilter is the golden file's filter shape. model.Filter has no JSON
@@ -66,6 +68,9 @@ func Load(path string) ([]Case, error) {
 		if err := dec.Decode(&l); err != nil {
 			return nil, fmt.Errorf("%s:%d: %w", path, n, err)
 		}
+		if dec.More() {
+			return nil, fmt.Errorf("%s:%d: text after the JSON object", path, n)
+		}
 		if strings.TrimSpace(l.Query) == "" || len(l.Expected) == 0 {
 			return nil, fmt.Errorf("%s:%d: a case needs a query and at least one expected id", path, n)
 		}
@@ -94,7 +99,7 @@ type CaseResult struct {
 	Query    string   `json:"query"`
 	Line     int      `json:"line"`
 	Expected []string `json:"expected"`
-	Got      []string `json:"got"`
+	Got      []string `json:"got"` // "rig:id" of each hit, best first
 	Hits     int      `json:"hits"`
 	Recall   float64  `json:"recall"`
 }
@@ -118,8 +123,9 @@ func Run(ctx context.Context, d query.Deps, cases []Case, k int) (Result, error)
 		cr := CaseResult{Query: c.Query, Line: c.Line, Expected: c.Expected, Got: []string{}}
 		got := map[string]bool{}
 		for _, h := range hits {
-			cr.Got = append(cr.Got, h.ID)
-			got[h.ID] = true
+			q := h.Rig + ":" + h.ID
+			cr.Got = append(cr.Got, q)
+			got[q], got[h.ID] = true, true
 		}
 		for _, id := range c.Expected {
 			if got[id] {

@@ -11,6 +11,17 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+          # The runner is persistent: ~/go/pkg/mod survives between jobs, and
+          # uploading it as an Actions cache (tar + zstd of the testcontainers
+          # dependency tree) took 25+ minutes per job on the loaded host.
+          cache: false
       - run: docker info >/dev/null
       - run: make lint
-      - run: make test
+      # The suite starts testcontainers (pgvector + ryuk) on the host's shared
+      # Docker; queue for the town's container gate like every other suite.
+      - run: |
+          if command -v gt >/dev/null 2>&1; then
+            gt slot run --role hm/ci -- make test
+          else
+            make test
+          fi

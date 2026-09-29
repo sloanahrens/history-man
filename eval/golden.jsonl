@@ -1,2 +1,24 @@
-# hm eval golden file — one JSON object per line: {"query": "...", "expected": ["<bead-id>", ...], "filters": {...}}
-# Filled by plan Task 16 against the real town after a full sync.
+# hm eval golden file — one JSON object per line: {"query": "...", "expected": ["rig:id", ...], "filters": {...}}
+# Authored 2026-09-29 against the first full-town sync (2011 beads, 367 docs). Queries are
+# phrased as a person would ask, not copied from titles. Ids are rig-qualified; ~/.claude's
+# rig name is ".claude". Filters: rig, kind, status, label, path, type, priority.
+{"query": "nudge interrupts an agent that is in the middle of a tool call", "expected": ["gastown:gt-cyyg"]}
+{"query": "local ollama polecats run with no hooks or guards at all", "expected": ["gastown:gt-be0z"]}
+{"query": "dog reaper closed a hundred durable agent beads", "expected": ["gastown:gt-2qzr"]}
+{"query": "rejecting a merge request reopens work that already merged", "expected": ["gastown:gt-pvwy"]}
+{"query": "working polecats get restarted because of a leftover done intent", "expected": ["gastown:gt-wmpy"]}
+{"query": "idle dog never gets dispatched because its formula wisp stays hooked", "expected": ["gastown:gt-da2x"]}
+{"query": "handoff on precompact keeps resuming the same oversized conversation", "expected": ["gastown:gt-lrdd"]}
+{"query": "freshly allocated polecat killed by the previous incarnation's idle timer", "expected": ["gastown:gt-5mkr"]}
+{"query": "messages to the refinery pile up and are never delivered", "expected": ["gastown:gt-9le0e"], "filters": {"rig": ["gastown"]}}
+{"query": "pushing git notes hangs waiting on the keychain credential helper", "expected": ["gastown:gt-qhhlr"]}
+{"query": "bd create with a relative repo path writes into a brand new database", "expected": ["beads:be-6mk"], "filters": {"rig": ["beads"]}}
+{"query": "deploy script tells old shipped content from a hand edit using git history", "expected": ["om:om-i5f"]}
+{"query": "uncommitted changes guard is skipped when there is no origin main", "expected": ["om:om-648"], "filters": {"kind": ["bead"]}}
+{"query": "tests are slow because macOS scans every new executable", "expected": [".claude:claude-quq", ".claude:docs/research/refinery-redesign/exec-tax-research.md"]}
+{"query": "beads test suite takes hours and leaves orphan dolt servers behind", "expected": [".claude:claude-z0g"]}
+{"query": "why keep embeddings in postgres rather than sqlite", "expected": ["hm:docs/adr/0001-pgvector-over-sqlite.md"]}
+{"query": "the reranker server never starts listening on the mac", "expected": ["hm:hm-0ax", "hm:docs/spikes/2026-09-rerank-runtime.md"]}
+{"query": "gastown database grows to a gigabyte before garbage collection runs", "expected": ["gastown:gt-kfzqa"], "filters": {"status": ["open"]}}
+{"query": "witness patrol stops cycling for hours after await-signal", "expected": ["gastown:gt-dnb81"]}
+{"query": "agent memories dumped into every session prime waste tokens", "expected": ["gastown:gt-hp7t"]}

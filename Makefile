@@ -7,11 +7,16 @@ RERANK_MODEL ?= $(HOME)/.cache/hm/models/Qwen3-Reranker-0.6B-ggml-Q8_0.gguf
 RERANK_PORT  ?= 8012
 RERANK_GGUF_URL := https://huggingface.co/ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF/resolve/main/qwen3-reranker-0.6b-q8_0.gguf
 
-.PHONY: build test lint install clean rerank-serve
+.PHONY: build test test-contrib lint install clean rerank-serve
 build:
 	go build -ldflags "$(LDFLAGS)" -o bin/hm ./cmd/hm
-test:
+test: test-contrib
 	go test ./... -count=1
+# The gastown plugin's shell: run.sh against a fake hm, deploy.sh against a
+# scratch town (its write path runs only from a clean checkout on main).
+test-contrib:
+	bash contrib/gastown/plugins/hm-sync/run_test.sh
+	bash contrib/gastown/deploy_test.sh
 lint:
 	go vet ./...
 	@test -z "$$(gofmt -l . | tee /dev/stderr)"

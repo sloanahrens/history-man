@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# deploy.sh — install, update, or check the hm-sync gastown plugin.
+#
+# Copies contrib/gastown/plugins/hm-sync/{plugin.md,run.sh} to
+# <town>/plugins/hm-sync/ and writes .hm-manifest.json there: the source
+# commit and each file's sha256. --check compares the installed plugin with
+# this checkout and prints one line per file:
+#
+#   in-sync      installed == source
+#   drifted      installed != source, and == what the last deploy wrote
+#   hand-edited  installed != what the last deploy wrote (someone changed it)
+#   missing      not installed
+#
+# A deploy overwrites drifted and missing files; a hand-edited file blocks
+# the deploy unless --force. gt plugin sync does not touch this plugin: it
+# lives only in the runtime copy, which gt reports as "extra", not drift.
+#
+# Guards, on the write path only (never --check), because source_commit
+# must name content that is on mainline: refuse (exit 2) when this script
+# runs from a polecat worktree, when HEAD is not on origin/main, or when the
+# checkout has uncommitted changes.
+#
+# Usage: deploy.sh [--town <path>] [--check] [--force]
+# Exit:  0 in sync / deployed; 1 drift (--check) or a hand-edit blocked the
+#        deploy; 2 usage error or a guard refused.
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+src="$here/plugins/hm-sync"
+files=(plugin.md run.sh)
+town=${GT_TOWN_ROOT:-$HOME/gt}
+check=0
+force=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --town) town=${2:?--town needs a path}; shift 2;;
+    --check) check=1; shift;;
+    --force) force=1; shift;;
+    -h|--help) sed -n '2,27p' "$0"; exit 0;;
+    *) echo "deploy.sh: unknown argument $1" >&2; exit 2;;
+  esac
+done
+dst="$town/plugins/hm-sync"
+manifest="$dst/.hm-manifest.json"
+
+sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
+# recorded <file>: the sha256 the last deploy wrote for it, or empty.
+recorded() {
+  [ -f "$manifest" ] || return 0
+  sed -n "s/^    \"$1\": \"\\([0-9a-f]*\\)\".*/\\1/p" "$manifest"
+}
+
+classify() {
+  local f=$1
+  if [ ! -f "$dst/$f" ]; then echo missing; return; fi
+  local have want rec
+  have=$(sha "$dst/$f"); want=$(sha "$src/$f"); rec=$(recorded "$f")
+  if [ "$have" = "$want" ]; then echo in-sync
+  elif [ -n "$rec" ] && [ "$have" != "$rec" ]; then echo hand-edited
+  elif [ -z "$rec" ]; then echo hand-edited # installed without a manifest: unexplained content
+  else echo drifted
+  fi
+}
+
+for f in "${files[@]}"; do
+  [ -f "$src/$f" ] || { echo "deploy.sh: source $src/$f missing" >&2; exit 2; }
+done
+
+if [ "$check" -eq 1 ]; then
+  bad=0
+  for f in "${files[@]}"; do
+    s=$(classify "$f"); echo "$s $f"
+    [ "$s" = in-sync ] || bad=1
+  done
+  exit "$bad"
+fi
+
+case "$here" in */polecats/*) echo "deploy.sh: refusing to deploy from a polecat worktree ($here)" >&2; exit 2;; esac
+if git -C "$here" rev-parse --verify -q origin/main >/dev/null; then
+  git -C "$here" merge-base --is-ancestor HEAD origin/main || {
+    echo "deploy.sh: HEAD $(git -C "$here" rev-parse --short HEAD) is not on origin/main; land it first" >&2; exit 2; }
+fi
+if [ -n "$(git -C "$here" status --porcelain -- "$src")" ]; then
+  echo "deploy.sh: uncommitted changes under $src; commit them first" >&2; exit 2
+fi
+commit=$(git -C "$here" rev-parse HEAD)
+
+blocked=0
+for f in "${files[@]}"; do
+  if [ "$(classify "$f")" = hand-edited ] && [ "$force" -eq 0 ]; then
+    echo "hand-edited $f (blocked; --force to overwrite)"; blocked=1
+  fi
+done
+[ "$blocked" -eq 0 ] || exit 1
+
+mkdir -p "$dst"
+for f in "${files[@]}"; do
+  s=$(classify "$f")
+  if [ "$s" != in-sync ]; then
+    cp "$src/$f" "$dst/$f.tmp.$$" && mv "$dst/$f.tmp.$$" "$dst/$f"
+  fi
+  echo "$s -> deployed $f"
+done
+chmod +x "$dst/run.sh"
+{
+  echo "{"
+  echo "  \"source_commit\": \"$commit\","
+  echo "  \"deployed_at\": \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\","
+  echo "  \"files\": {"
+  echo "    \"plugin.md\": \"$(sha "$dst/plugin.md")\","
+  echo "    \"run.sh\": \"$(sha "$dst/run.sh")\""
+  echo "  }"
+  echo "}"
+} > "$manifest.tmp.$$" && mv "$manifest.tmp.$$" "$manifest"
+echo "deployed hm-sync @ ${commit:0:7} to $dst"

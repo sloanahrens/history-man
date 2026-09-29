@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# hm-sync/run.sh — sync history-man, then report its health. Never starts
+# containers. Exit code is hm sync's; see plugin.md for why status does not
+# gate the sync.
+set -uo pipefail
+
+HM=${HM_BIN:-}
+if [ -z "$HM" ]; then
+  HM=$(command -v hm 2>/dev/null || true)
+fi
+if [ -z "$HM" ] && [ -x "$HOME/go/bin/hm" ]; then
+  HM="$HOME/go/bin/hm"
+fi
+if [ -z "$HM" ] || [ ! -x "$HM" ]; then
+  echo "hm-sync: hm binary not found (HM_BIN, PATH, ~/go/bin); install with 'make install' in the hm repo" >&2
+  exit 2
+fi
+
+"$HM" sync --json
+rc=$?
+if [ "$rc" -ne 0 ]; then
+  echo "hm-sync: hm sync exit $rc (2 = Postgres unreachable -> 'hm up'; embedder down -> start Ollama; bd failing on every rig)" >&2
+fi
+
+# The verdict after the sync, for the receipt. Its exit code (1 unhealthy)
+# is reported, not propagated.
+"$HM" status --json
+src=$?
+if [ "$src" -ne 0 ]; then
+  echo "hm-sync: hm status exit $src after sync (see problems[] above)" >&2
+fi
+exit "$rc"

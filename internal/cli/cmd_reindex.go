@@ -18,6 +18,9 @@ type reindexReport struct {
 	EmbedFailed  int    `json:"embed_failed"`
 	IndexCreated bool   `json:"index_created"`
 	IndexPresent bool   `json:"index_present"`
+	// StaleChunks are live chunks still without a vector for Model after
+	// this run: the signal that reindex got through only part of the set.
+	StaleChunks int `json:"stale_chunks"`
 }
 
 // cmdReindex embeds every chunk the current model lacks, then builds that
@@ -48,6 +51,9 @@ func cmdReindex(ctx context.Context, args []string, out *Output) error {
 	if rep.IndexPresent, err = d.store.HasIndex(ctx, rep.Model); err != nil {
 		return ExitError{2, err}
 	}
+	if rep.StaleChunks, err = d.store.StaleChunks(ctx, rep.Model); err != nil {
+		return ExitError{2, err}
+	}
 	if out.JSON {
 		return out.Print(rep)
 	}
@@ -62,7 +68,7 @@ func printReindex(w io.Writer, r reindexReport) error {
 	case r.IndexPresent:
 		index = "present"
 	}
-	_, err := fmt.Fprintf(w, "model %s dim %d   embedded=%d embed_failed=%d   index %s\n",
-		r.Model, r.Dim, r.Embedded, r.EmbedFailed, index)
+	_, err := fmt.Fprintf(w, "model %s dim %d   embedded=%d embed_failed=%d stale=%d   index %s\n",
+		r.Model, r.Dim, r.Embedded, r.EmbedFailed, r.StaleChunks, index)
 	return err
 }

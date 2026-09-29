@@ -43,20 +43,37 @@ func (s *Store) EnsureIndex(ctx context.Context, model string, dim int) (created
 	if dim <= 0 {
 		return false, fmt.Errorf("ensure index for %s: dimension %d", model, dim)
 	}
+	// Two reindex runs must not both see "no index": one would drop the
+	// other's build in progress. A session lock on a dedicated connection
+	// serialises them without a transaction, which CONCURRENTLY forbids.
+	conn, err := s.pool.Acquire(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer conn.Release()
+	const lockKey = 0x686d696478 // "hmidx"
+	if _, err := conn.Exec(ctx, `select pg_advisory_lock($1)`, lockKey); err != nil {
+		return false, err
+	}
+	defer func() {
+		if _, err := conn.Exec(context.WithoutCancel(ctx), `select pg_advisory_unlock($1)`, lockKey); err != nil {
+			conn.Conn().Close(context.WithoutCancel(ctx))
+		}
+	}()
 	ok, err := s.HasIndex(ctx, model)
 	if err != nil || ok {
 		return false, err
 	}
 	name := indexName(model)
 	// Leftover from a failed concurrent build: invalid, and in the way.
-	if _, err := s.pool.Exec(ctx, `drop index concurrently if exists `+name); err != nil {
+	if _, err := conn.Exec(ctx, `drop index concurrently if exists `+name); err != nil {
 		return false, err
 	}
 	// CREATE INDEX takes no parameters: the name is built from a hash and
 	// [a-z0-9_], the dimension is an int, and the model is quoted.
 	q := fmt.Sprintf(`create index concurrently %s on chunk_embeddings using hnsw ((embedding::vector(%d)) vector_cosine_ops) where model = %s`,
 		name, dim, quoteLiteral(model))
-	if _, err := s.pool.Exec(ctx, q); err != nil {
+	if _, err := conn.Exec(ctx, q); err != nil {
 		return false, fmt.Errorf("create index for %s: %w", model, err)
 	}
 	return true, nil

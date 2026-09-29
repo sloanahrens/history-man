@@ -98,11 +98,13 @@ func Run(ctx context.Context, d Deps, o Options) (Report, error) {
 			whole = append(whole, fmt.Sprintf("%s failed on every rig (%d); first: %s", src.Name(), ran, first))
 		}
 	}
+	// Embed before judging the run: documents stored by the rigs that got
+	// through should not wait a whole interval for their vectors.
+	emb, failed, err := EmbedPending(ctx, d)
+	rep.Embedded, rep.EmbedFailed = emb, failed
 	if len(storeErrs) > 0 {
 		return rep, fmt.Errorf("database: %s", storeErrs[0])
 	}
-	emb, failed, err := EmbedPending(ctx, d)
-	rep.Embedded, rep.EmbedFailed = emb, failed
 	if err != nil {
 		return rep, err
 	}

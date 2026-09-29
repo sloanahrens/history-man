@@ -11,7 +11,7 @@ import (
 func runJSON(t *testing.T, v any, args ...string) (int, string) {
 	t.Helper()
 	var out, errb bytes.Buffer
-	code := Run(append(args, "--json"), &out, &errb)
+	code := Run(append(append([]string(nil), args...), "--json"), &out, &errb)
 	if out.Len() > 0 {
 		if err := json.Unmarshal(out.Bytes(), v); err != nil {
 			t.Fatalf("%v: stdout is not JSON: %v\n%s", args, err, out.String())
@@ -31,7 +31,7 @@ func TestReindexEmbedsThenBuildsTheIndexOnce(t *testing.T) {
 		t.Fatalf("sync exit %d", code)
 	}
 	var r reindexReport
-	if code, stderr := runJSON(t, &r, "reindex"); code != 0 || !r.IndexCreated || !r.IndexPresent || r.Dim != 8 || r.Model != "stub" {
+	if code, stderr := runJSON(t, &r, "reindex"); code != 0 || !r.IndexCreated || !r.IndexPresent || r.Dim != 8 || r.Model != "stub" || r.StaleChunks != 0 {
 		t.Fatalf("exit %d %+v %s", code, r, stderr)
 	}
 	var again reindexReport

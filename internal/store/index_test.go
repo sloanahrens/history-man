@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/sloanahrens/history-man/internal/model"
+	"github.com/sloanahrens/history-man/internal/store"
 	"github.com/sloanahrens/history-man/internal/store/testdb"
 )
 
@@ -44,17 +45,32 @@ func TestIndexNamesAreDistinctAndFitPostgres(t *testing.T) {
 	}
 }
 
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func missing(t *testing.T, s *store.Store, model string, want int) []store.ChunkRow {
+	t.Helper()
+	rows, err := s.ChunksMissingEmbedding(context.Background(), model, 0, 10)
+	if err != nil || len(rows) != want {
+		t.Fatalf("missing %s: %d rows err %v; want %d", model, len(rows), err, want)
+	}
+	return rows
+}
+
 func TestStoredDimsAndCounts(t *testing.T) {
 	s := testdb.New(t)
 	ctx := context.Background()
-	s.UpsertDocument(ctx, doc("gt-1", "h1"), []model.Chunk{{Ordinal: 0, Text: "a"}, {Ordinal: 1, Text: "b"}, {Ordinal: 2, Text: "c"}})
+	_, _, err := s.UpsertDocument(ctx, doc("gt-1", "h1"), []model.Chunk{{Ordinal: 0, Text: "a"}, {Ordinal: 1, Text: "b"}, {Ordinal: 2, Text: "c"}})
+	must(t, err)
 	if dim, err := s.StoredDim(ctx, "m1"); err != nil || dim != 0 {
 		t.Fatalf("no vectors yet: dim %d err %v", dim, err)
 	}
-	rows, _ := s.ChunksMissingEmbedding(ctx, "m1", 0, 10)
-	if err := s.PutEmbeddings(ctx, "m1", 2, []int64{rows[0].ID, rows[1].ID}, [][]float32{{1, 0}, {0, 1}}); err != nil {
-		t.Fatal(err)
-	}
+	rows := missing(t, s, "m1", 3)
+	must(t, s.PutEmbeddings(ctx, "m1", 2, []int64{rows[0].ID, rows[1].ID}, [][]float32{{1, 0}, {0, 1}}))
 	if dim, err := s.StoredDim(ctx, "m1"); err != nil || dim != 2 {
 		t.Fatalf("dim %d err %v", dim, err)
 	}
@@ -69,7 +85,7 @@ func TestStoredDimsAndCounts(t *testing.T) {
 	}
 	// A tombstoned document's chunks are neither live nor stale, though
 	// its embeddings still count toward the model.
-	s.Tombstone(ctx, model.KindBead, "gt", "gt-1")
+	must(t, s.Tombstone(ctx, model.KindBead, "gt", "gt-1"))
 	if n, _ := s.StaleChunks(ctx, "m1"); n != 0 {
 		t.Fatalf("stale after tombstone = %d; want 0", n)
 	}
@@ -81,11 +97,35 @@ func TestStoredDimsAndCounts(t *testing.T) {
 func TestStoredDimRejectsMixedDimensions(t *testing.T) {
 	s := testdb.New(t)
 	ctx := context.Background()
-	s.UpsertDocument(ctx, doc("gt-1", "h1"), []model.Chunk{{Ordinal: 0, Text: "a"}, {Ordinal: 1, Text: "b"}})
-	rows, _ := s.ChunksMissingEmbedding(ctx, "m1", 0, 10)
-	s.PutEmbeddings(ctx, "m1", 2, []int64{rows[0].ID}, [][]float32{{1, 0}})
-	s.PutEmbeddings(ctx, "m1", 3, []int64{rows[1].ID}, [][]float32{{1, 0, 0}})
+	_, _, err := s.UpsertDocument(ctx, doc("gt-1", "h1"), []model.Chunk{{Ordinal: 0, Text: "a"}, {Ordinal: 1, Text: "b"}})
+	must(t, err)
+	rows := missing(t, s, "m1", 2)
+	must(t, s.PutEmbeddings(ctx, "m1", 2, []int64{rows[0].ID}, [][]float32{{1, 0}}))
+	must(t, s.PutEmbeddings(ctx, "m1", 3, []int64{rows[1].ID}, [][]float32{{1, 0, 0}}))
 	if _, err := s.StoredDim(ctx, "m1"); err == nil {
 		t.Fatal("one model with two dimensions must be an error")
+	}
+}
+
+// A concurrent build that failed leaves an invalid index; EnsureIndex must
+// treat it as absent and rebuild it.
+func TestEnsureIndexRebuildsAnInvalidIndex(t *testing.T) {
+	s := testdb.New(t)
+	ctx := context.Background()
+	created, err := s.EnsureIndex(ctx, "m1", 2)
+	if err != nil || !created {
+		t.Fatalf("%v %v", created, err)
+	}
+	_, err = s.Pool().Exec(ctx, `update pg_index set indisvalid = false where indexrelid = (
+		select oid from pg_class where relname like 'chunk_embeddings_hnsw_m1_%')`)
+	must(t, err)
+	if ok, _ := s.HasIndex(ctx, "m1"); ok {
+		t.Fatal("an invalid index must not count as present")
+	}
+	if created, err := s.EnsureIndex(ctx, "m1", 2); err != nil || !created {
+		t.Fatalf("rebuild: created=%v err=%v", created, err)
+	}
+	if ok, _ := s.HasIndex(ctx, "m1"); !ok {
+		t.Fatal("rebuilt index must be valid")
 	}
 }

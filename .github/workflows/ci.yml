@@ -19,9 +19,12 @@ jobs:
       - run: make lint
       # The suite starts testcontainers (pgvector + ryuk) on the host's shared
       # Docker; queue for the town's container gate like every other suite.
+      # The runner's cwd is outside the town, so gt needs GT_TOWN_ROOT.
       - run: |
-          if command -v gt >/dev/null 2>&1; then
-            gt slot run --role hm/ci -- make test
+          town="${GT_TOWN_ROOT:-$HOME/gt}"
+          if command -v gt >/dev/null 2>&1 && [ -d "$town" ]; then
+            GT_TOWN_ROOT="$town" gt slot run --role hm/ci -- make test
           else
+            echo "::warning::gt or town $town not found; running tests outside the container gate"
             make test
           fi

@@ -47,6 +47,10 @@ func Render(iss Issue) model.Document {
 	if len(iss.Labels) > 0 {
 		fmt.Fprintf(&b, " labels: %s", strings.Join(iss.Labels, ", "))
 	}
+	// The header line is a unit of its own: without it a bead with only a
+	// title has no chunk and can never be returned, and title words reach
+	// neither full-text search nor the embedding.
+	units = append(units, model.Unit{Text: b.String(), Provenance: model.Provenance{Field: "title"}})
 	b.WriteString("\n\n")
 	add := func(field, heading, text string) {
 		text = strings.TrimSpace(text)

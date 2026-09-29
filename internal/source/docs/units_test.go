@@ -87,10 +87,22 @@ func TestHeadingsInsideCodeFencesDoNotSplit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(doc.Units) != 1 || doc.Units[0].Provenance.Heading != "Real" || !strings.Contains(doc.Units[0].Text, "after") {
+	last := doc.Units[len(doc.Units)-1]
+	if len(doc.Units) != 2 || last.Provenance.Heading != "Real" || !strings.Contains(last.Text, "after") {
 		for _, u := range doc.Units {
 			t.Logf("unit %q: %q", u.Provenance.Heading, u.Text)
 		}
-		t.Fatalf("got %d units; want one \"Real\" section holding both fences", len(doc.Units))
+		t.Fatalf("got %d units; want the title then one \"Real\" section holding both fences", len(doc.Units))
+	}
+}
+
+// The H1 line opens the first unit, so the document title is searchable.
+func TestTitleLineOpensTheFirstUnit(t *testing.T) {
+	doc, err := Docs{Globs: []string{"docs/**/*.md"}}.Fetch(context.Background(), fixture(t), "docs/specs/a.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(doc.Units[0].Text, "# Spec A\n") || doc.Units[0].Provenance.Heading != "Spec A" {
+		t.Fatalf("first unit %q heading %q", doc.Units[0].Text, doc.Units[0].Provenance.Heading)
 	}
 }

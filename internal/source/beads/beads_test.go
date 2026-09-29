@@ -61,7 +61,7 @@ func TestFetchRendersDocument(t *testing.T) {
 	for _, u := range d.Units {
 		fields = append(fields, u.Provenance.Field)
 	}
-	want := []string{"description", "acceptance", "notes:Log", "notes:Fix", "comment:1"}
+	want := []string{"title", "description", "acceptance", "notes:Log", "notes:Fix", "comment:1"}
 	if strings.Join(fields, ",") != strings.Join(want, ",") {
 		t.Fatalf("fields %v", fields)
 	}
@@ -238,4 +238,17 @@ func TestUnitsAreSlicesOfParentBodySoWindowFindsThem(t *testing.T) {
 		return
 	}
 	t.Fatal("no child contained the needle")
+}
+
+// A bead with nothing but a title must still yield a unit, or it has no
+// chunk and no query can ever return it; and the header unit is what puts
+// title words into full-text search at all.
+func TestTitleOnlyBeadHasAHeaderUnit(t *testing.T) {
+	d := Render(Issue{ID: "gt-9", Title: "Refinery drops MRs on restart", Status: "open", IssueType: "bug", Priority: 1, UpdatedAt: "2026-09-10T10:00:00Z"})
+	if len(d.Units) != 1 || d.Units[0].Provenance.Field != "title" {
+		t.Fatalf("units %+v; want one title unit", d.Units)
+	}
+	if !strings.Contains(d.Units[0].Text, "Refinery drops MRs on restart") || !strings.Contains(d.Body, d.Units[0].Text) {
+		t.Fatalf("header unit %q must hold the title and be a slice of the body", d.Units[0].Text)
+	}
 }

@@ -95,10 +95,9 @@ func (d Docs) Fetch(_ context.Context, root config.Root, rel string) (model.Docu
 	title := path.Base(rel)
 	// Units are byte-for-byte slices of body: chunk.Window finds a child by
 	// substring match against the body, so a unit carrying text the body does
-	// not contain windows the head of the body instead of its section. A
-	// section unit starts at its own heading line; the H1 title line opens
-	// the document and belongs to no unit. Document context (the title) is
-	// added at embed time, not here.
+	// not contain windows the head of the body instead of its section. Every
+	// unit starts at its own heading line, the H1 title line included, so
+	// heading words are searchable; the title is also prefixed at embed time.
 	var units []model.Unit
 	start, heading, fence := 0, "", ""
 	flush := func(end int) {
@@ -124,7 +123,7 @@ func (d Docs) Fetch(_ context.Context, root config.Root, rel string) (model.Docu
 		case strings.HasPrefix(line, "# ") && title == path.Base(rel):
 			flush(off)
 			title = strings.TrimSpace(line[2:])
-			start, heading = end, title
+			start, heading = off, title
 		case strings.HasPrefix(line, "## ") || strings.HasPrefix(line, "### "):
 			flush(off)
 			start, heading = off, strings.TrimSpace(strings.TrimLeft(line, "#"))

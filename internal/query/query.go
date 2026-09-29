@@ -47,6 +47,20 @@ func Query(ctx context.Context, d Deps, text string, f model.Filter, limit int) 
 	if len(vecs) != 1 {
 		return nil, fmt.Errorf("embed query: %d vectors for 1 text", len(vecs))
 	}
+	// A model with no stored vectors (embed.model just changed, no sync
+	// since) would leave vector search empty and the answer full-text only,
+	// silently. If there are chunks to have embedded, that is an error.
+	if has, err := d.Store.HasEmbeddings(ctx, d.Embedder.Model()); err != nil {
+		return nil, err
+	} else if !has {
+		n, err := d.Store.ChunkCount(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if n > 0 {
+			return nil, fmt.Errorf("no vectors for embed model %s over %d chunks: run hm sync, then hm reindex", d.Embedder.Model(), n)
+		}
+	}
 	byVec, err := d.Store.VectorTopK(ctx, d.Embedder.Model(), vecs[0], f, Candidates)
 	if err != nil {
 		return nil, fmt.Errorf("vector search: %w", err)

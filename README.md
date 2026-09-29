@@ -61,13 +61,25 @@ shown. `hm` never reads the file's absence as an error.
 Rigs come from `<town_root>/rigs.json`; each is read at `<town_root>/<rig>/mayor/rig`.
 `extra_repos` adds non-rig roots. `HM_BD` overrides the `bd` binary. Vectors are stored
 per embed model, so changing `embed.model` needs an `hm sync` (to embed) and
-`hm reindex` (to index) before queries use it.
+`hm reindex` (to index); until the sync, `hm query` exits 2 naming the fix rather than
+answering from full-text search alone.
 
 ## Commands
 
 Every command takes `--json`. Exit 0 is success (an empty result is success), 2 an
 execution error (unreachable database or provider, bad flags or input, bd failing for
-every rig); only `status` uses 1.
+every rig); only `status` uses 1. A sync where one rig's source failed exits 0 — the next
+run retries it — and `hm status` shows that rig as failing (exit 1).
+
+A hit is a whole parent (windowed to 8000 bytes around the match) with typed provenance:
+
+```json
+{"rank": 1, "score": 0.97, "kind": "bead", "rig": "hm", "id": "hm-e8v", "title": "…", "body": "…",
+ "truncated": false, "provenance": {"rig": "hm", "id": "hm-e8v", "updated_at": "…"},
+ "child_provenance": {"field": "acceptance"}}
+```
+
+Docs carry `{"repo", "path", "commit"}` and a child `{"heading"}`.
 
 | Command | What it does |
 |---|---|

@@ -147,3 +147,10 @@ func (s *Store) StaleChunks(ctx context.Context, model string) (int, error) {
 		where not exists (select 1 from chunk_embeddings e where e.chunk_id = c.id and e.model = $1)`, model).Scan(&n)
 	return n, err
 }
+
+// HasEmbeddings reports whether any vector is stored for model.
+func (s *Store) HasEmbeddings(ctx context.Context, model string) (bool, error) {
+	var ok bool
+	err := s.pool.QueryRow(ctx, `select exists (select 1 from chunk_embeddings where model = $1)`, model).Scan(&ok)
+	return ok, err
+}

@@ -133,3 +133,17 @@ func TestCandidatesVanishingBeforeLoad(t *testing.T) {
 		t.Fatalf("one vanished: %+v %v", hits, err)
 	}
 }
+
+// A model with no vectors over existing chunks is an error, not a quietly
+// full-text-only answer; an empty store is just an empty answer.
+func TestQueryRefusesAModelWithNoVectors(t *testing.T) {
+	d := deps(t)
+	d.Embedder = stub.Embedder{Dimension: testdb.SeedDim, ModelName: "other-model"}
+	if _, err := Query(context.Background(), d, "dolt", model.Filter{}, 6); err == nil || !strings.Contains(err.Error(), "hm sync") {
+		t.Fatalf("err %v", err)
+	}
+	empty := Deps{Store: testdb.New(t), Embedder: d.Embedder, Reranker: stub.Reranker{}}
+	if hits, err := Query(context.Background(), empty, "dolt", model.Filter{}, 6); err != nil || len(hits) != 0 {
+		t.Fatalf("empty store: %v %v", hits, err)
+	}
+}

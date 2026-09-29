@@ -46,6 +46,9 @@ func (d Docs) List(_ context.Context, root config.Root) ([]source.Listing, error
 	var out []source.Listing
 	err := filepath.WalkDir(root.Path, func(p string, e fs.DirEntry, err error) error {
 		if err != nil {
+			if p == root.Path {
+				return err // no root means no listing, not an empty one
+			}
 			return nil // unreadable subtree: skip, never abort the rig
 		}
 		if e.IsDir() {
@@ -90,28 +93,39 @@ func (d Docs) Fetch(_ context.Context, root config.Root, rel string) (model.Docu
 	body := string(b)
 	mtime := st.ModTime().UTC()
 	title := path.Base(rel)
+	// Units are byte-for-byte slices of body: chunk.Window finds a child by
+	// substring match against the body, so a unit carrying text the body does
+	// not contain windows the head of the body instead of its section. A
+	// section unit starts at its own heading line; the H1 title line opens
+	// the document and belongs to no unit. Document context (the title) is
+	// added at embed time, not here.
 	var units []model.Unit
-	cur := model.Unit{Provenance: model.Provenance{}}
-	flush := func() {
-		if strings.TrimSpace(cur.Text) != "" {
-			units = append(units, cur)
+	start, heading := 0, ""
+	flush := func(end int) {
+		if strings.TrimSpace(body[start:end]) != "" {
+			units = append(units, model.Unit{Text: body[start:end], Provenance: model.Provenance{Heading: heading}})
 		}
 	}
-	for _, line := range strings.Split(body, "\n") {
+	for off := 0; off < len(body); {
+		end := strings.IndexByte(body[off:], '\n')
+		if end < 0 {
+			end = len(body)
+		} else {
+			end += off + 1
+		}
+		line := strings.TrimRight(body[off:end], "\r\n")
 		switch {
 		case strings.HasPrefix(line, "# ") && title == path.Base(rel):
+			flush(off)
 			title = strings.TrimSpace(line[2:])
-			flush()
-			cur = model.Unit{Provenance: model.Provenance{Heading: title}}
+			start, heading = end, title
 		case strings.HasPrefix(line, "## ") || strings.HasPrefix(line, "### "):
-			flush()
-			h := strings.TrimSpace(strings.TrimLeft(line, "#"))
-			cur = model.Unit{Text: title + " / " + h + "\n", Provenance: model.Provenance{Heading: h}}
-		default:
-			cur.Text += line + "\n"
+			flush(off)
+			start, heading = off, strings.TrimSpace(strings.TrimLeft(line, "#"))
 		}
+		off = end
 	}
-	flush()
+	flush(len(body))
 	if len(units) == 0 {
 		units = []model.Unit{{Text: body, Provenance: model.Provenance{Heading: title}}}
 	}

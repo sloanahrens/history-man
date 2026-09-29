@@ -50,6 +50,11 @@ func (s *Store) PutEmbeddings(ctx context.Context, model string, dim int, ids []
 		return err
 	}
 	defer tx.Rollback(ctx)
+	for i, v := range vecs {
+		if len(v) != dim {
+			return fmt.Errorf("put embeddings: chunk %d has a %d-dim vector, model %s is %d-dim", ids[i], len(v), model, dim)
+		}
+	}
 	for i, id := range ids {
 		if _, err := tx.Exec(ctx, `insert into chunk_embeddings (chunk_id, model, dim, embedding) values ($1,$2,$3,$4)
 			on conflict (chunk_id, model) do update set embedding=excluded.embedding, dim=excluded.dim`,

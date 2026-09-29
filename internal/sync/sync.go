@@ -37,6 +37,10 @@ type RigReport struct {
 	Tombstoned  int    `json:"tombstoned"`
 	FetchFailed int    `json:"fetch_failed"`
 	Err         string `json:"error,omitempty"`
+	// storeErr marks Err as a database failure rather than a source one. A
+	// source may fail for one rig and the run carries on; the database is
+	// shared, so its failure fails the run.
+	storeErr bool
 }
 
 type Report struct {
@@ -57,14 +61,15 @@ func kindOf(src string) model.Kind {
 // Run syncs every selected (source, rig) and then embeds pending chunks. A
 // failure in one rig is reported in its RigReport and the run continues.
 // Run returns an error — exit 2 at the CLI — when the options name no known
-// rig or source, when a source failed on every rig it ran against, or when
-// embedding hit a database error. The Report is filled in either way.
+// rig or source, when a source failed on every rig it ran against, on any
+// database error, or when the embedder rejected every chunk it was given.
+// The Report is filled in either way.
 func Run(ctx context.Context, d Deps, o Options) (Report, error) {
 	var rep Report
 	if err := validate(d, o); err != nil {
 		return rep, err
 	}
-	var whole []string
+	var whole, storeErrs []string
 	for _, src := range d.Sources {
 		if o.Source != "" && src.Name() != o.Source {
 			continue
@@ -84,6 +89,9 @@ func Run(ctx context.Context, d Deps, o Options) (Report, error) {
 				}
 				fmt.Fprintf(d.Log, "sync %s/%s: %s\n", src.Name(), root.Name, rr.Err)
 			}
+			if rr.storeErr {
+				storeErrs = append(storeErrs, fmt.Sprintf("%s/%s: %s", src.Name(), root.Name, rr.Err))
+			}
 			rep.Rigs = append(rep.Rigs, rr)
 		}
 		if ran > 0 && failed == ran {
@@ -94,6 +102,14 @@ func Run(ctx context.Context, d Deps, o Options) (Report, error) {
 	rep.Embedded, rep.EmbedFailed = emb, failed
 	if err != nil {
 		return rep, fmt.Errorf("embed pending: %w", err)
+	}
+	if len(storeErrs) > 0 {
+		return rep, fmt.Errorf("database: %s", storeErrs[0])
+	}
+	// One rejected chunk is a stale count; an embedder that rejected every
+	// chunk it was given (and more than one) is a provider that is down.
+	if failed > 1 && emb == 0 {
+		return rep, fmt.Errorf("embedder %s failed all %d pending chunks", d.Embedder.Model(), failed)
 	}
 	if len(whole) > 0 {
 		return rep, fmt.Errorf("%s", whole[0])
@@ -134,13 +150,11 @@ func syncOne(ctx context.Context, d Deps, src source.Source, root config.Root) R
 	rr.Listed = len(listing)
 	cur, err := d.Store.GetCursor(ctx, src.Name(), root.Name)
 	if err != nil {
-		rr.Err = err.Error()
-		return rr
+		return rr.failStore("read cursor", err)
 	}
 	live, err := d.Store.SourceIDs(ctx, kind, root.Name)
 	if err != nil {
-		rr.Err = err.Error()
-		return rr
+		return rr.failStore("list stored ids", err)
 	}
 	// An empty listing over live documents is far likelier to be a broken
 	// source (a moved root, a bd that answers []) than a rig whose every
@@ -171,11 +185,11 @@ func syncOne(ctx context.Context, d Deps, src source.Source, root config.Root) R
 			continue
 		}
 		rr.Fetched++
-		doc.Rig = root.Name
 		_, changed, err := d.Store.UpsertDocument(ctx, doc, chunk.Split(doc.Units))
 		if err != nil {
-			rr.Err = fmt.Sprintf("store %s: %v", l.ID, err)
-			return rr // cursor not written: this run's positions are not durable
+			// The cursor is not written, so this run's stored ids are fetched
+			// again next run; the upserts are idempotent by hash.
+			return rr.failStore("store "+l.ID, err)
 		}
 		if changed {
 			rr.Changed++
@@ -187,15 +201,19 @@ func syncOne(ctx context.Context, d Deps, src source.Source, root config.Root) R
 			continue
 		}
 		if err := d.Store.Tombstone(ctx, kind, root.Name, id); err != nil {
-			rr.Err = fmt.Sprintf("tombstone %s: %v", id, err)
-			return rr
+			return rr.failStore("tombstone "+id, err)
 		}
 		rr.Tombstoned++
 	}
 	next.RanAt = time.Now().UTC()
 	if err := d.Store.PutCursor(ctx, src.Name(), root.Name, next); err != nil {
-		rr.Err = err.Error()
+		return rr.failStore("write cursor", err)
 	}
+	return rr
+}
+
+func (rr RigReport) failStore(what string, err error) RigReport {
+	rr.Err, rr.storeErr = what+": "+err.Error(), true
 	return rr
 }
 

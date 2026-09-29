@@ -115,3 +115,23 @@ func TestSyncCLIExit2OnBadFlagsAndUnreachableDB(t *testing.T) {
 		t.Fatalf("unreachable db: exit %d, stderr %q (must be 2, password redacted)", code, stderr)
 	}
 }
+
+func TestSyncCLIUnknownRigIsExit2(t *testing.T) {
+	town(t, testdb.DSN(t))
+	if code, _, stderr := runSync(t, "--rig", "nosuch"); code != 2 || !bytes.Contains([]byte(stderr), []byte(`unknown rig "nosuch"`)) {
+		t.Fatalf("exit %d stderr %q", code, stderr)
+	}
+}
+
+func TestSyncCLITextOutput(t *testing.T) {
+	town(t, testdb.DSN(t))
+	var out, errb bytes.Buffer
+	if code := Run([]string{"sync"}, &out, &errb); code != 0 {
+		t.Fatalf("exit %d: %s", code, errb.String())
+	}
+	for _, want := range []string{"beads  gt", "docs   gt", "changed=1", "embedded="} {
+		if !bytes.Contains(out.Bytes(), []byte(want)) {
+			t.Fatalf("text output lacks %q:\n%s", want, out.String())
+		}
+	}
+}

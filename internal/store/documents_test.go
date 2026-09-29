@@ -105,6 +105,9 @@ func TestChunksMissingEmbeddingPagesAndCarriesTitle(t *testing.T) {
 	if err := s.PutEmbeddings(ctx, "m1", 2, []int64{1, 2}, [][]float32{{1, 0}}); err == nil {
 		t.Fatal("ids/vecs length mismatch must error")
 	}
+	if err := s.PutEmbeddings(ctx, "m1", 2, []int64{page[1].ID}, [][]float32{{1, 0, 0}}); err == nil {
+		t.Fatal("a vector of the wrong dimension must error")
+	}
 }
 
 func TestCursorRoundTrip(t *testing.T) {

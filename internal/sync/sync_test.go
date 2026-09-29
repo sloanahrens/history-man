@@ -273,3 +273,37 @@ func (r *recordingEmbedder) Embed(ctx context.Context, texts []string) ([][]floa
 	r.texts = append(r.texts, texts...)
 	return r.Embedder.Embed(ctx, texts)
 }
+
+type downEmbedder struct{ stub.Embedder }
+
+func (downEmbedder) Embed(context.Context, []string) ([][]float32, error) {
+	return nil, errors.New("connection refused")
+}
+
+// A provider that rejects everything is down, not stale: exit 2.
+func TestEmbedderDownIsAnError(t *testing.T) {
+	e := newEnv(t)
+	e.deps.Embedder = downEmbedder{stub.Embedder{Dimension: 8, ModelName: "stub"}}
+	write(t, e.repo, "docs/a.md", "# A\n\n## One\n\nx\n\n## Two\n\ny\n")
+	r, err := e.run(t, hmsync.Options{Source: "docs"})
+	if err == nil || r.EmbedFailed < 2 {
+		t.Fatalf("err %v report %+v", err, r)
+	}
+	if report(r, "docs", "gt").Changed != 1 {
+		t.Fatalf("documents must still be stored: %+v", r)
+	}
+}
+
+// A source may fail for one rig and the run carries on; the database is
+// shared, so a database failure on any rig fails the run.
+func TestDatabaseErrorOnAnyRigIsAnError(t *testing.T) {
+	e := newEnv(t, "gt", "om")
+	write(t, e.bdDir, "list.json", `[]`)
+	if _, err := e.s.Pool().Exec(context.Background(), `drop table sync_cursors`); err != nil {
+		t.Fatal(err)
+	}
+	r, err := e.run(t, hmsync.Options{Source: "beads"})
+	if err == nil || !strings.Contains(err.Error(), "database") {
+		t.Fatalf("err %v report %+v", err, r)
+	}
+}

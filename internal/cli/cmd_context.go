@@ -152,5 +152,10 @@ func rangeMessages(ctx context.Context, dir, rng string) (msgs, shas []string, e
 			msgs = append(msgs, msg)
 		}
 	}
+	if len(shas) == 0 {
+		// A wrong base would otherwise mean no messages and no own-commit
+		// exclusion, silently.
+		return nil, nil, fmt.Errorf("--range %s holds no commits", rng)
+	}
 	return msgs, shas, nil
 }

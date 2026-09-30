@@ -189,7 +189,9 @@ func Context(ctx context.Context, d Deps, in ContextInput, limit int) (ContextRe
 	perKind := map[model.Kind]int{}
 	take := func(h model.Hit) {
 		key := hitKey(h)
-		if seen[key] || h.Kind == model.KindCommit && seen[string(model.KindCommit)+"\x00"+h.ID] || perKind[h.Kind] >= MaxPerKind || len(res.Hits) >= limit {
+		// A commit document's id is its full sha (the commits source's %H),
+		// the same form --range reports.
+		if seen[key] || (h.Kind == model.KindCommit && seen[string(model.KindCommit)+"\x00"+h.ID]) || perKind[h.Kind] >= MaxPerKind || len(res.Hits) >= limit {
 			return
 		}
 		seen[key] = true

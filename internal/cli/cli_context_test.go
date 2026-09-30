@@ -106,6 +106,7 @@ func TestContextCLIExit2(t *testing.T) {
 		"bad prior findings":   {ctxPatch, []string{"--diff", "-", "--prior-findings", bad}},
 		"range without repo":   {ctxPatch, []string{"--diff", "-", "-C", t.TempDir(), "--range", "HEAD~1..HEAD"}},
 		"-C without --range":   {ctxPatch, []string{"--diff", "-", "-C", t.TempDir()}},
+		"empty range":          {ctxPatch, []string{"--diff", "-", "--range", "HEAD..HEAD"}},
 		"limit below 1":        {ctxPatch, []string{"--diff", "-", "--limit", "0"}},
 		"negative --max-chars": {ctxPatch, []string{"--diff", "-", "--max-chars", "-1"}},
 	} {

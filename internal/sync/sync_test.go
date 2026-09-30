@@ -429,4 +429,18 @@ func TestCommitSourceSecondSyncFetchesNothingAndRewriteTombstones(t *testing.T) 
 	if ids := live(t, e.s, model.KindCommit, "gt"); len(ids) != 2 || ids[old] != "" {
 		t.Fatalf("live commits %v; %s must be gone", ids, old)
 	}
+
+	// A commit that reaches the clone after the last sync but carries an
+	// older committer date (made offline, cherry-picked, rebased) is still
+	// fetched: the cursor diffs per id, it is not a time high-water mark.
+	cmd := exec.Command("git", "-C", e.repo, "-c", "user.name=T", "-c", "user.email=t@example.com",
+		"commit", "-q", "--allow-empty", "-m", "backdated")
+	cmd.Env = append(os.Environ(), "GIT_COMMITTER_DATE=2001-01-01T00:00:00Z", "GIT_AUTHOR_DATE=2001-01-01T00:00:00Z")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	r, err = e.run(t, hmsync.Options{})
+	if c := report(r, "commits", "gt"); err != nil || c.Fetched != 1 || c.Changed != 1 {
+		t.Fatalf("a backdated late commit must be fetched: %+v %v", c, err)
+	}
 }

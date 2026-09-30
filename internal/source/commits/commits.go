@@ -87,9 +87,22 @@ func (c *Commits) run(ctx context.Context, root config.Root, args ...string) ([]
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("git %s in %s: %w: %s", args[len(args)-1], root.Path, err, strings.TrimSpace(errb.String()))
+		return nil, fmt.Errorf("git %s in %s: %w: %s", subcommand(args), root.Path, err, strings.TrimSpace(errb.String()))
 	}
 	return out.Bytes(), nil
+}
+
+// subcommand names the git command in args for error messages, past any
+// leading "-c key=value" options.
+func subcommand(args []string) string {
+	for i := 0; i < len(args); i++ {
+		if args[i] == "-c" {
+			i++
+			continue
+		}
+		return args[i]
+	}
+	return "?"
 }
 
 func (c *Commits) ref(ctx context.Context, root config.Root) (string, error) {

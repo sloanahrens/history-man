@@ -330,3 +330,12 @@ func TestBeadIDs(t *testing.T) {
 		t.Fatalf("%v; want %v", got, want)
 	}
 }
+
+func TestSubcommandSkipsConfigOptions(t *testing.T) {
+	if got := subcommand([]string{"-c", "log.showSignature=false", "log", "--no-merges", "abc123"}); got != "log" {
+		t.Fatalf("%q", got)
+	}
+	if got := subcommand([]string{"rev-parse", "--verify"}); got != "rev-parse" {
+		t.Fatalf("%q", got)
+	}
+}

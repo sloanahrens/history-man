@@ -22,3 +22,34 @@
 {"query": "gastown database grows to a gigabyte before garbage collection runs", "expected": ["gastown:gt-kfzqa"], "filters": {"status": ["open"]}}
 {"query": "witness patrol stops cycling for hours after await-signal", "expected": ["gastown:gt-dnb81"]}
 {"query": "agent memories dumped into every session prime waste tokens", "expected": ["gastown:gt-hp7t"]}
+# Added 2026-09-29 (cases 21-50): sampled beads/docs across rigs, questions written from content before running hm.
+{"query": "pre-verification reports green without actually running the tests", "expected": ["om:om-p2w"]}
+{"query": "gt ready shows an empty queue when one of its sources errors", "expected": ["gastown:gt-b3zk"]}
+{"query": "a dog ran grep recursively over the whole town and nothing blocked it", "expected": ["gastown:gt-6e2l"]}
+{"query": "gt done test verification can never pass for the huge cmd package", "expected": ["gastown:gt-xpko"]}
+{"query": "screening deepseek flash and pro with the polecat harness and its preamble cost", "expected": [".claude:claude-cfv.5"]}
+{"query": "patrol scan nukes a dead polecat instead of restarting it and reassigned polecats look like zombies forever", "expected": ["gastown:gt-skwt"]}
+{"query": "sling leaves an orphaned worktree when it returns early after spawning a polecat", "expected": ["gastown:gt-7evi4"]}
+{"query": "cleanliness check ignores staged changes so a reused polecat inherits a revert", "expected": ["gastown:gt-ycvx"]}
+{"query": "which step dominates sling dispatch latency", "expected": [".claude:claude-742.6"]}
+{"query": "copy an om review note onto a landed commit by patch id", "expected": ["gastown:gt-aivi"]}
+{"query": "make test does not cover the embedded dolt packages", "expected": ["beads:be-z7s"], "filters": {"rig": ["beads"]}}
+{"query": "a config file that fails to parse gets silently replaced with defaults", "expected": ["gastown:gt-fcxe9.10"], "filters": {"status": ["closed"]}}
+{"query": "replying to a recovered bead mail sends the template instead of my message", "expected": ["gastown:gt-8sex"]}
+{"query": "done recorded a commit sha that was never pushed to origin", "expected": ["gastown:gt-1suv"]}
+{"query": "mail drain hangs on a confirmation prompt when there is no terminal", "expected": ["gastown:gt-niopd"]}
+{"query": "re-slinging a bead deletes the earlier merge request and strands the pushed work", "expected": ["gastown:gt-1q46"]}
+{"query": "compact finds zero wisps from the deacon directory while hundreds are open", "expected": ["gastown:gt-erwmg"]}
+{"query": "refinery sleeps polling its own background gate instead of running it in the foreground", "expected": ["gastown:gt-fd5i"]}
+{"query": "tests fail with project identity mismatch after the forked bd was installed", "expected": ["gastown:gt-aptf"]}
+{"query": "merge queue says ready for an MR that om asked to change", "expected": ["gastown:gt-jxgu"]}
+{"query": "share one dolt server across the whole test run instead of one per package", "expected": ["gastown:gt-4xfy"]}
+{"query": "polecat step wisps pile up and are never garbage collected", "expected": ["gastown:gt-vee"]}
+{"query": "catalogue of every way the refinery has failed", "expected": [".claude:docs/research/refinery-redesign/failure-inventory.md"]}
+{"query": "what has to be true before the parked rigs come back", "expected": [".claude:claude-cfv.9"]}
+{"query": "patrol scan hangs forever discovering completions", "expected": ["gastown:gt-ftt"]}
+{"query": "convoy ignores blockers that live in another rig", "expected": ["gastown:gt-j02xy"]}
+{"query": "the installed om gate script is older than what merged to main", "expected": ["om:om-rym"], "filters": {"rig": ["om"]}}
+{"query": "witness patrol reports never record which steps ran", "expected": ["gastown:gt-c9g2k"]}
+{"query": "history-man glossary of terms like tombstone and provenance", "expected": ["hm:CONTEXT.md"]}
+{"query": "reaper excludes agent beads by an issue type that no row has", "expected": ["gastown:gt-6csp"]}

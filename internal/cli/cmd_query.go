@@ -148,8 +148,11 @@ func printHits(w io.Writer, hits []model.Hit) error {
 			via = " [" + h.Via + "]"
 		}
 		score := fmt.Sprintf("%.2f", h.Score)
-		if h.Via == query.ViaDep {
+		switch h.Via {
+		case query.ViaDep:
 			score = "dep " // placed by the dependency graph, not scored
+		case query.ViaRef:
+			score = "ref " // named by the change, pinned, not scored
 		}
 		fmt.Fprintf(w, "#%d %s %s %s/%s — %s%s\n", h.Rank, score, h.Kind, h.Rig, h.ID, h.Title, via)
 		if p := where(h); p != "" {

@@ -48,6 +48,7 @@ type ContextInput struct {
 	Beads         []string // bead ids named explicitly (--bead)
 	Branch        string   // e.g. polecat/<worker>/<bead>+<nonce>
 	Messages      []string // commit messages of the change
+	Commits       []string // the change's own commit shas: never returned as history
 	PriorFindings []PriorFinding
 	MaxChars      int // body cap per hit in bytes (never splitting a rune); 0 means DefaultMaxChars
 }
@@ -180,10 +181,15 @@ func Context(ctx context.Context, d Deps, in ContextInput, limit int) (ContextRe
 	sort.SliceStable(found, func(i, j int) bool { return found[i].Score > found[j].Score })
 
 	seen := map[string]bool{}
+	for _, sha := range in.Commits {
+		// Once a change lands, its own commits are in the store; they are
+		// the change, not its history.
+		seen[string(model.KindCommit)+"\x00"+sha] = true
+	}
 	perKind := map[model.Kind]int{}
 	take := func(h model.Hit) {
 		key := hitKey(h)
-		if seen[key] || perKind[h.Kind] >= MaxPerKind || len(res.Hits) >= limit {
+		if seen[key] || h.Kind == model.KindCommit && seen[string(model.KindCommit)+"\x00"+h.ID] || perKind[h.Kind] >= MaxPerKind || len(res.Hits) >= limit {
 			return
 		}
 		seen[key] = true

@@ -273,3 +273,23 @@ func embedPending(t *testing.T, d Deps) {
 		}
 	}
 }
+
+// A landed change's own commits are in the store; they are never returned
+// as its history.
+func TestContextExcludesTheChangesOwnCommits(t *testing.T) {
+	d := contextDeps(t)
+	res, err := Context(context.Background(), d, ContextInput{Patch: []byte(modifyPatch), Commits: []string{"c1", "c2"}}, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := byID(res.Hits)
+	if _, ok := got["c1"]; ok {
+		t.Fatalf("own commit c1 returned: %+v", res.Hits)
+	}
+	if _, ok := got["c2"]; ok {
+		t.Fatalf("own commit c2 returned: %+v", res.Hits)
+	}
+	if _, ok := got["c3"]; !ok {
+		t.Fatalf("other commits still count: %+v", res.Hits)
+	}
+}

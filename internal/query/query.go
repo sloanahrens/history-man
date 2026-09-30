@@ -138,25 +138,32 @@ func rerankAndCut(ctx context.Context, d Deps, text string, fused []store.Scored
 		key float64
 	}
 	kept := make([]ranked, 0, len(hits))
-	seen := map[string]bool{}
 	for i := range hits {
 		hits[i].Score = scores[i] // shown and cut by MinScore as the reranker gave it
 		if scores[i] < d.MinScore {
 			continue
 		}
-		// The same document stored twice (a doc copied between repos) takes
-		// one slot, not two.
-		dup := hits[i].Title + "\x00" + hits[i].Body
-		if seen[dup] {
-			continue
+		f, ok := fusedOf[hits[i].ChunkID()]
+		if !ok {
+			return nil, fmt.Errorf("rerank: chunk %d has no fused score", hits[i].ChunkID())
 		}
-		seen[dup] = true
-		kept = append(kept, ranked{hits[i], sortKey(scores[i], fusedOf[hits[i].ChunkID()], maxFused)})
+		kept = append(kept, ranked{hits[i], sortKey(scores[i], f, maxFused)})
 	}
 	sort.SliceStable(kept, func(i, j int) bool { return kept[i].key > kept[j].key })
-	out := make([]model.Hit, len(kept))
-	for i := range kept {
-		out[i] = kept[i].h
+	// A doc copied between repos (same path, same text) takes one slot: the
+	// best-ranked copy. Only docs: two beads or verdicts with the same text
+	// are still two records with their own provenance.
+	out := make([]model.Hit, 0, len(kept))
+	seen := map[string]bool{}
+	for _, r := range kept {
+		if r.h.Kind == model.KindDoc {
+			k := r.h.Provenance.Path + "\x00" + r.h.Body
+			if seen[k] {
+				continue
+			}
+			seen[k] = true
+		}
+		out = append(out, r.h)
 	}
 	return cutAndRank(out, limit), nil
 }

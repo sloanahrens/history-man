@@ -187,23 +187,37 @@ func TestRerankBlendBreaksNearCertainGaps(t *testing.T) {
 	if !(sortKey(0.9, 0.2, 1.0) > sortKey(0.01, 1.0, 1.0)) {
 		t.Fatal("a clear reranker preference must still win over retrieval rank")
 	}
-	if sortKey(1, 0, 0) != sortKey(1, 0, 0) || math.IsInf(sortKey(1, 1, 1), 0) || math.IsInf(sortKey(0, 1, 1), 0) {
-		t.Fatal("scores of exactly 0 or 1 must stay finite")
+	for _, k := range []float64{sortKey(1, 1, 1), sortKey(0, 1, 1), sortKey(1, 0, 0)} {
+		if math.IsInf(k, 0) || math.IsNaN(k) {
+			t.Fatal("scores of exactly 0 or 1 must stay finite")
+		}
 	}
 }
 
-// The same document stored in two repos takes one slot.
-func TestIdenticalDocumentsTakeOneSlot(t *testing.T) {
+// A doc copied between repos takes one slot, the best-ranked copy's; beads
+// with identical text stay separate records.
+func TestCopiedDocsTakeOneSlotBeadsDoNot(t *testing.T) {
 	d := Deps{Reranker: stub.Reranker{}, MinScore: 0}
-	fused := []store.Scored{{ChunkID: 1, DocID: 10, Score: 0.03}, {ChunkID: 2, DocID: 20, Score: 0.02}, {ChunkID: 3, DocID: 30, Score: 0.01}}
-	mk := func(id, rig, body string, cid int64) model.Hit {
-		h := model.Hit{ID: id, Rig: rig, Title: "Design", Body: body}
+	fused := []store.Scored{{ChunkID: 1, DocID: 10, Score: 0.01}, {ChunkID: 2, DocID: 20, Score: 0.03},
+		{ChunkID: 3, DocID: 30, Score: 0.02}, {ChunkID: 4, DocID: 40, Score: 0.02}}
+	mk := func(kind model.Kind, id, rig, body string, cid int64) model.Hit {
+		h := model.Hit{Kind: kind, ID: id, Rig: rig, Title: "Design", Body: body, Provenance: model.Provenance{Path: id}}
 		h.SetIDs(cid*10, cid, "design text")
 		return h
 	}
-	loaded := map[int64]model.Hit{1: mk("docs/d.md", "hm", "same body", 1), 2: mk("docs/d.md", ".claude", "same body", 2), 3: mk("docs/e.md", "hm", "other body", 3)}
+	loaded := map[int64]model.Hit{
+		1: mk(model.KindDoc, "docs/d.md", "hm", "same body", 1),
+		2: mk(model.KindDoc, "docs/d.md", ".claude", "same body", 2), // best fused: this copy survives
+		3: mk(model.KindBead, "gt-1", "gt", "templated", 3),
+		4: mk(model.KindBead, "gt-2", "gt", "templated", 4),
+	}
 	hits, err := rerankAndCut(context.Background(), d, "design", fused, loaded, 6)
-	if err != nil || len(hits) != 2 || hits[0].Rig != "hm" {
+	if err != nil || len(hits) != 3 {
 		t.Fatalf("%+v %v", hits, err)
+	}
+	for _, h := range hits {
+		if h.Kind == model.KindDoc && h.Rig != ".claude" {
+			t.Fatalf("the best-ranked copy must survive: %+v", hits)
+		}
 	}
 }

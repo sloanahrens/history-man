@@ -156,7 +156,8 @@ commit that restates its bead. Hits now sort by logit + 4 × relative fused retr
 score, from 60 candidates per retriever instead of 30. Query recall 0.905 → **0.937**,
 the same at every blend weight from 3 to 8. Change recall 0.545 → 0.682 at weight 4, but
 it moves with the weight (one of 11 cases flipping), so treat it as noise. Query time
-0.83 s → 1.2 s. 100 candidates reached 0.952 at 1.8 s; not taken.
+0.83 s → 1.2 s. 100 candidates reached 0.952 at 1.8 s; not taken. A hit's `score` is
+still the reranker's own, so it no longer strictly falls with `rank`; order by `rank`.
 
 The golden file is a manual benchmark over the real town, not a test fixture: it cannot
 run in CI, and its ids assume that town. It stays strict so the number compares models,

@@ -335,7 +335,11 @@ func title(n note) string {
 		}
 	}
 	if top < 0 {
-		return fmt.Sprintf("om %s %s — %s (%d findings)", n.Verdict, score, who, len(n.Findings))
+		plural := "findings"
+		if len(n.Findings) == 1 {
+			plural = "finding"
+		}
+		return fmt.Sprintf("om %s %s — %s (%d %s)", n.Verdict, score, who, len(n.Findings), plural)
 	}
 	subject := n.Findings[top].Title
 	if more := len(n.Findings) - 1; more > 0 {

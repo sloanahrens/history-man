@@ -416,6 +416,8 @@ func TestTitleLeadsWithTheMostSevereFinding(t *testing.T) {
 			"om request_changes 0.4: big (+2 more) — gastown rust"},
 		{[]finding{{Severity: "major", Title: "only one"}}, "om request_changes 0.4: only one — gastown rust"},
 		{[]finding{{Severity: "", Title: ""}, {Severity: "info", Title: "named"}}, "om request_changes 0.4: named (+1 more) — gastown rust"},
+		{[]finding{{Severity: "major"}}, "om request_changes 0.4 — gastown rust (1 finding)"},
+		{[]finding{{Severity: "major"}, {Severity: "minor"}}, "om request_changes 0.4 — gastown rust (2 findings)"},
 	} {
 		n := note{Rig: "gastown", Worker: "rust", Verdict: "request_changes", Score: 0.4, Findings: tc.findings}
 		if got := title(n); got != tc.want {

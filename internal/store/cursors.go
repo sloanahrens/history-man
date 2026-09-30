@@ -15,7 +15,7 @@ import (
 type Cursor struct {
 	IDs      map[string]time.Time `json:"ids"`
 	Failed   []string             `json:"failed,omitempty"`
-	Pipeline string               `json:"pipeline,omitempty"` // sync.PipelineVersion that wrote it
+	Pipeline string               `json:"pipeline,omitempty"` // sync.PipelineVersion that wrote it, plus "."+Version() for a versioned source
 	RanAt    time.Time            `json:"-"`
 }
 

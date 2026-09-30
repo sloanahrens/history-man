@@ -196,7 +196,9 @@ func (v *Verdicts) load(ctx context.Context, root config.Root) (map[string]*verd
 		for id, cs := range groups {
 			byID[id] = choose(cs, reach)
 		}
-		v.addBeads(ctx, root, byID)
+		if err := v.addBeads(ctx, root, byID); err != nil {
+			return nil, err
+		}
 	}
 	v.mu.Lock()
 	if v.cache == nil {
@@ -330,11 +332,12 @@ func (*Verdicts) Version() string { return "3" }
 // addBeads records, on each verdict, the bead ids its reviewed head's and
 // landed commit's messages name (a land commit names its polecat branch's
 // bead). One cat-file for every commit; one git no longer has is skipped.
-// A failed read leaves beads empty: they narrow hm context's bead search,
-// and a verdict without them is still found by path and text.
-func (v *Verdicts) addBeads(ctx context.Context, root config.Root, byID map[string]*verdict) {
+// A failed read fails the listing: sync fetches a verdict again only when
+// its reviewed_at moves, so a verdict stored without its beads would stay
+// that way; failing keeps the previous cursor and the next run retries.
+func (v *Verdicts) addBeads(ctx context.Context, root config.Root, byID map[string]*verdict) error {
 	if len(v.Prefixes) == 0 || len(byID) == 0 {
-		return
+		return nil
 	}
 	var shas []string
 	seen := map[string]bool{}
@@ -349,8 +352,7 @@ func (v *Verdicts) addBeads(ctx context.Context, root config.Root, byID map[stri
 	sort.Strings(shas)
 	objs, err := v.catFile(ctx, root, shas)
 	if err != nil {
-		v.logf("verdicts %s: reading commit messages for bead ids: %v\n", root.Name, err)
-		return
+		return fmt.Errorf("reading commit messages for bead ids: %w", err)
 	}
 	prefixes := beadref.Set(v.Prefixes)
 	for _, vd := range byID {
@@ -362,6 +364,7 @@ func (v *Verdicts) addBeads(ctx context.Context, root config.Root, byID map[stri
 		}
 		vd.beads = beadref.IDs(text.String(), prefixes)
 	}
+	return nil
 }
 
 // title leads with the most severe finding's title (the first of equals),

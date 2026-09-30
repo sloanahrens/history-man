@@ -448,3 +448,45 @@ func TestVerdictBeadsComeFromItsCommits(t *testing.T) {
 		t.Fatalf("beads %v", d.Metadata.Beads)
 	}
 }
+
+// Beads also come from the reviewed head alone (no landed commit); with no
+// prefixes configured there is no second cat-file; a cat-file failure on
+// the commit read fails the listing rather than storing verdicts without
+// their beads.
+func TestVerdictBeadsFromHeadAndFailure(t *testing.T) {
+	r := newRepo(t)
+	r.commit("base")
+	head := r.orphan("polecat work (gt-7head)")
+	r.publish()
+	var n map[string]any
+	if err := json.Unmarshal([]byte(fixture(t, "single.json")), &n); err != nil {
+		t.Fatal(err)
+	}
+	n["head_sha"] = head
+	b, _ := json.Marshal(n)
+	r.note(head, string(b))
+	v := &Verdicts{Prefixes: []string{"gt"}}
+	ls, err := v.List(context.Background(), r.root())
+	if err != nil || len(ls) != 1 {
+		t.Fatalf("%v %v", ls, err)
+	}
+	d, err := v.Fetch(context.Background(), r.root(), ls[0].ID)
+	if err != nil || !slices.Equal(d.Metadata.Beads, []string{"gt-7head"}) {
+		t.Fatalf("beads %v %v", d.Metadata.Beads, err)
+	}
+
+	// Fail only the second cat-file (the commit read).
+	dir := t.TempDir()
+	wrapper := filepath.Join(dir, "git")
+	script := "#!/bin/sh\ncase \"$*\" in *cat-file*) n=$(cat " + dir + "/n 2>/dev/null || echo 0); n=$((n+1)); echo $n > " + dir + "/n; [ $n -ge 2 ] && exit 3;; esac\nexec git \"$@\"\n"
+	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (&Verdicts{Git: wrapper, Prefixes: []string{"gt"}}).List(context.Background(), r.root()); err == nil {
+		t.Fatal("a failed commit read must fail the listing")
+	}
+	os.Remove(filepath.Join(dir, "n"))
+	if _, err := (&Verdicts{Git: wrapper}).List(context.Background(), r.root()); err != nil {
+		t.Fatalf("no prefixes, no commit read: %v", err)
+	}
+}

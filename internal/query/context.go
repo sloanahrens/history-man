@@ -20,6 +20,7 @@ const (
 	ViaRef  = "ref"  // a bead the change names (branch, messages, --bead): pinned first
 	ViaPath = "path" // a verdict or commit on a path the change touches
 	ViaBead = "bead" // a verdict or commit that mentions a bead the change names
+	ViaMR   = "mr"   // an earlier verdict of an MR the change names (a review follow-up)
 	// ViaSemantic ("semantic") is shared with related: similar by text.
 )
 
@@ -28,6 +29,8 @@ const (
 	MaxPerKind = 3
 	// MaxRefs is how many named beads are pinned.
 	MaxRefs = 2
+	// MaxMRVerdicts is how many verdicts of named MRs are pinned, newest first.
+	MaxMRVerdicts = 2
 	// DefaultMaxChars caps each hit's body; a reviewer prompt holds six.
 	DefaultMaxChars = 2000
 	// maxQueryText caps the built query; the embedder and reranker see it.
@@ -63,6 +66,7 @@ type ContextQuery struct {
 	Text          string   `json:"text"`
 	Paths         []string `json:"paths"`
 	Beads         []string `json:"beads"`
+	MRs           []string `json:"mrs"` // merge-request ids the change names (e.g. gt-wisp-sch5)
 	FindingTitles []string `json:"finding_titles"`
 	PatchID       string   `json:"patch_id"`
 }
@@ -135,7 +139,27 @@ func Context(ctx context.Context, d Deps, in ContextInput, limit int) (ContextRe
 	parts = append(parts, p.symbols...)
 	text := capRunes(strings.Join(nonEmpty(parts), " "), maxQueryText)
 
-	res.Query = ContextQuery{Text: text, Paths: orEmpty(p.paths), Beads: orEmpty(beads), FindingTitles: orEmpty(findings), PatchID: pid}
+	// MR ids a follow-up names ("addresses gt-wisp-sch5"): that MR's earlier
+	// verdicts are exactly the review being answered.
+	var mrs []string
+	var mrVerdicts []model.Document
+	for _, id := range mrCandidates(append([]string{in.Branch}, messages...)) {
+		docs, err := d.Store.VerdictsByMR(ctx, id)
+		if err != nil {
+			return res, err
+		}
+		if len(docs) == 0 {
+			continue
+		}
+		mrs = append(mrs, id)
+		for _, v := range docs {
+			if len(mrVerdicts) < MaxMRVerdicts && (pid == "" || v.Metadata.PatchID != pid) {
+				mrVerdicts = append(mrVerdicts, v)
+			}
+		}
+	}
+
+	res.Query = ContextQuery{Text: text, Paths: orEmpty(p.paths), Beads: orEmpty(beads), MRs: orEmpty(mrs), FindingTitles: orEmpty(findings), PatchID: pid}
 
 	var exclude []string
 	if pid != "" {
@@ -203,6 +227,10 @@ func Context(ctx context.Context, d Deps, in ContextInput, limit int) (ContextRe
 	for _, r := range refs {
 		take(model.Hit{Kind: r.Kind, Rig: r.Rig, ID: r.SourceID, Title: r.Title, Body: r.Body,
 			Provenance: r.Provenance, Via: ViaRef})
+	}
+	for _, v := range mrVerdicts {
+		take(model.Hit{Kind: v.Kind, Rig: v.Rig, ID: v.SourceID, Title: v.Title, Body: v.Body,
+			Provenance: v.Provenance, Via: ViaMR})
 	}
 	for _, h := range found {
 		take(h)
@@ -291,6 +319,24 @@ func symbolOf(s string) string {
 		return m[1]
 	}
 	return ""
+}
+
+var mrIDRe = regexp.MustCompile(`\b[a-z]{2,10}-wisp-[a-z0-9]{2,8}\b`)
+
+// mrCandidates returns the distinct merge-request ids (wisp ids) in texts,
+// in order; callers keep those some verdict carries.
+func mrCandidates(texts []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, s := range texts {
+		for _, m := range mrIDRe.FindAllString(s, -1) {
+			if !seen[m] && len(out) < maxCandidates {
+				seen[m] = true
+				out = append(out, m)
+			}
+		}
+	}
+	return out
 }
 
 // beadCandidates returns the distinct bead-shaped ids in branches then

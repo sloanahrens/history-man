@@ -161,6 +161,27 @@ func (s *Store) DocumentsByBead(ctx context.Context, id string) ([]model.Documen
 	return out, rows.Err()
 }
 
+// VerdictsByMR loads an MR's live verdicts, newest review first. An MR id
+// no verdict carries is an empty result.
+func (s *Store) VerdictsByMR(ctx context.Context, mr string) ([]model.Document, error) {
+	rows, err := s.pool.Query(ctx, `select `+documentCols+` from documents
+		where kind='verdict' and provenance->>'mr' = $1 and deleted_at is null
+		order by metadata->>'updated_at' desc nulls last, source_id`, mr)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []model.Document{}
+	for rows.Next() {
+		d, err := scanDocument(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
 // RigsOfBead lists the rigs holding a bead with this id, live ones first,
 // then by name. Bead ids carry a rig prefix, so more than one is rare.
 func (s *Store) RigsOfBead(ctx context.Context, id string) ([]string, error) {

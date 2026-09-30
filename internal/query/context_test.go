@@ -293,3 +293,32 @@ func TestContextExcludesTheChangesOwnCommits(t *testing.T) {
 		t.Fatalf("other commits still count: %+v", res.Hits)
 	}
 }
+
+// A message naming the MR it answers pins that MR's earlier verdicts (via
+// mr), except a verdict on this same patch.
+func TestContextPinsVerdictsOfANamedMR(t *testing.T) {
+	d := contextDeps(t)
+	ctx := context.Background()
+	for _, v := range []struct{ id, pid string }{{"gt-wisp-sch5:earlier", "p-earlier"}, {"gt-wisp-sch5:same", patchIDOf(t, modifyPatch)}} {
+		doc := model.Document{Kind: model.KindVerdict, Rig: "gt", SourceID: v.id, Title: "om request_changes 0.4: unrelated words",
+			Body: "unrelated words", ContentHash: v.id, Metadata: model.Metadata{PatchID: v.pid}, Provenance: model.Provenance{Rig: "gt", MR: "gt-wisp-sch5"}}
+		if _, _, err := d.Store.UpsertDocument(ctx, doc, []model.Chunk{{Ordinal: 0, Text: doc.Body}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	embedPending(t, d)
+	res, err := Context(ctx, d, ContextInput{Patch: []byte(modifyPatch), Messages: []string{"fix review findings\n\nAddresses gt-wisp-sch5."}}, 6)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := byID(res.Hits)
+	if h, ok := got["gt-wisp-sch5:earlier"]; !ok || h.Via != ViaMR {
+		t.Fatalf("want the MR's earlier verdict via mr: %+v", res.Hits)
+	}
+	if _, ok := got["gt-wisp-sch5:same"]; ok {
+		t.Fatal("a verdict on this same patch is never pinned")
+	}
+	if len(res.Query.MRs) != 1 || res.Query.MRs[0] != "gt-wisp-sch5" {
+		t.Fatalf("query %+v", res.Query)
+	}
+}

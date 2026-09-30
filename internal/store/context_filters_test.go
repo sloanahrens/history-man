@@ -127,3 +127,33 @@ func chunkIDs(sc []store.Scored) []int64 {
 	}
 	return out
 }
+
+// VerdictsByMR loads an MR's live verdicts, newest review first.
+func TestVerdictsByMR(t *testing.T) {
+	s := testdb.New(t)
+	ctx := context.Background()
+	put := func(id, mr, at string) {
+		t.Helper()
+		d := model.Document{Kind: model.KindVerdict, Rig: "gt", SourceID: id, Title: "v " + id, Body: "b", ContentHash: id,
+			Metadata: model.Metadata{UpdatedAt: at}, Provenance: model.Provenance{Rig: "gt", MR: mr}}
+		if _, _, err := s.UpsertDocument(ctx, d, []model.Chunk{{Ordinal: 0, Text: "b"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("gt-wisp-a:old", "gt-wisp-a", "2026-09-01T00:00:00Z")
+	put("gt-wisp-a:new", "gt-wisp-a", "2026-09-02T00:00:00Z")
+	put("gt-wisp-b:x", "gt-wisp-b", "2026-09-03T00:00:00Z")
+	docs, err := s.VerdictsByMR(ctx, "gt-wisp-a")
+	if err != nil || len(docs) != 2 || docs[0].SourceID != "gt-wisp-a:new" || docs[1].SourceID != "gt-wisp-a:old" {
+		t.Fatalf("%+v %v", docs, err)
+	}
+	if err := s.Tombstone(ctx, model.KindVerdict, "gt", "gt-wisp-a:new"); err != nil {
+		t.Fatal(err)
+	}
+	if docs, _ = s.VerdictsByMR(ctx, "gt-wisp-a"); len(docs) != 1 {
+		t.Fatalf("tombstoned verdicts are not returned: %+v", docs)
+	}
+	if docs, err = s.VerdictsByMR(ctx, "gt-wisp-none"); err != nil || len(docs) != 0 {
+		t.Fatalf("%+v %v", docs, err)
+	}
+}

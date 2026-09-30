@@ -115,9 +115,14 @@ func TestHalfvecIndexServesHighDimensionalModels(t *testing.T) {
 	if err != nil || len(got) != 2 || got[0].ChunkID != rows[0].ID {
 		t.Fatalf("%+v %v", got, err)
 	}
-	tx, _ := s.Pool().Begin(ctx)
+	tx, err := s.Pool().Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer tx.Rollback(ctx)
-	tx.Exec(ctx, `set local enable_seqscan = off`)
+	if _, err := tx.Exec(ctx, `set local enable_seqscan = off`); err != nil {
+		t.Fatal(err)
+	}
 	plan, err := tx.Query(ctx, "explain "+store.VectorQuery("big", dim), pgvector.NewVector(a), 2)
 	if err != nil {
 		t.Fatal(err)
@@ -125,7 +130,9 @@ func TestHalfvecIndexServesHighDimensionalModels(t *testing.T) {
 	var lines []string
 	for plan.Next() {
 		var l string
-		plan.Scan(&l)
+		if err := plan.Scan(&l); err != nil {
+			t.Fatal(err)
+		}
 		lines = append(lines, l)
 	}
 	plan.Close()

@@ -103,7 +103,8 @@ func vectorQuery(mdl, typ string, dim int, cond string) string {
 // is below hm's 60 candidates: on the live 2560-d index it kept 0.964 of the
 // exact top 60 on average and 0.717 at worst, and one golden answer at exact
 // rank 38 appeared only from ef_search 1000. That costs ~30 ms against ~10 ms
-// at 40 and ~290 ms for an exact scan; the reranker costs ~500 ms.
+// at 40 and ~290 ms for an exact scan; the reranker costs ~500 ms. It must
+// stay well above query.Candidates, or the recall loss comes back silently.
 const efSearch = 1000
 
 // VectorTopK returns the k chunks nearest vec for model that pass f.
@@ -139,7 +140,10 @@ func (s *Store) VectorTopK(ctx context.Context, mdl string, vec []float32, f mod
 // TextTopK returns the k chunks that best match text in full-text search
 // and pass f. Any of the text's words may match: queries are questions and
 // hm context's text is a whole change, so demanding every word matched
-// nothing for 46 of 63 golden queries. Hyphenated words stay phrases.
+// nothing for 46 of 63 golden queries. Hyphenated words stay phrases. The
+// OR is a text rewrite of plainto_tsquery's output, which only ever joins
+// quoted lexemes (or <-> phrases) with ' & ', so the replace cannot touch a
+// lexeme; websearch_to_tsquery's '!' negation would have become OR NOT.
 // ts_rank_cd's normalization 1 divides by log length, so a long doc's many
 // incidental matches do not outrank a short one's few: the expected answer
 // reached the top 60 for 47 of 65 golden answers, against 41 unnormalized

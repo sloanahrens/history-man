@@ -185,6 +185,9 @@ only the `bd` CLI's JSON.
 2. Embed the query with the configured model.
 3. Vector top-30 (cosine, current model, filtered) and tsvector top-30
    (`websearch_to_tsquery('english', text)`, `ts_rank_cd`, filtered).
+   *As built (2026-09-30): vector top-60 at `ef_search` 1000; full-text top-20 matching any
+   word (`plainto_tsquery` with its ANDs turned to ORs, `ts_rank_cd` normalization 1), so
+   websearch phrase and `-term` syntax is not supported. See README Baseline.*
 4. Reciprocal rank fusion, k = 60; dedupe to one entry per document keeping the best child.
 5. Rerank the fused parents (capped text) against the query with the configured reranker.
 6. Drop hits whose rerank score is below `min_score` (default 0.05; config key

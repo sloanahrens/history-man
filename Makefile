@@ -31,9 +31,11 @@ clean:
 # rejects any longer than the physical batch (default 512 tokens); hm query
 # sends title + matched passage, well under 4096.
 # -c/--cache-ram: memory. The default context is the model's full 40960 tokens
-# and llama-server keeps an 8 GiB prompt cache; together ~16-20 GB resident. A
+# and llama-server keeps an 8 GiB prompt cache; together 11-16 GB resident for
+# the 0.6B model (20 GB for the 4B). A
 # rerank pair is at most 4096 tokens, and no two queries share a prompt, so a
-# 16384-token context and no prompt cache lose nothing.
+# 16384-token context and no prompt cache lose nothing. Tested on llama.cpp build
+# 10809; builds without --cache-ram reject it (upgrade: brew upgrade llama.cpp).
 rerank-serve:
 	@test -f "$(RERANK_MODEL)" || { \
 		echo "rerank model not found: $(RERANK_MODEL)" >&2; \

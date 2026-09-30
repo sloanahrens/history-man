@@ -34,8 +34,9 @@ with `-ngl 99 -b 4096 -ub 4096 -c 16384 --cache-ram 0` in the foreground. The ba
 matter: llama-server scores each (query, passage) pair as one sequence and rejects any
 longer than its physical batch (default 512 tokens) with HTTP 500. `-c` and `--cache-ram`
 are memory: by default llama-server sizes its KV cache to the model's 40960-token context
-and keeps an 8 GiB prompt cache that reranking never reuses, ~11-14 GB resident; with them,
-~4 GB and the same scores. hm sends the matched passage — title
+and keeps an 8 GiB prompt cache that reranking never reuses, 11-16 GB resident for the
+0.6B model; with them, ~4 GB and the same scores. Tested on llama.cpp build 10809 (brew
+0.4.0); a build without `--cache-ram` refuses to start, so `brew upgrade llama.cpp`. hm sends the matched passage — title
 plus child, ≤ 2400 bytes — never a whole parent. The first start after a reboot
 compiles Metal shaders through macOS's `MTLCompilerService` and can take minutes under
 load; later starts take seconds. llama.cpp ships no service, so run it in a second

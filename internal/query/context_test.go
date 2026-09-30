@@ -322,3 +322,41 @@ func TestContextPinsVerdictsOfANamedMR(t *testing.T) {
 		t.Fatalf("query %+v", res.Query)
 	}
 }
+
+// Pins are the newest verdicts across every named MR, not the first MR's;
+// a pinned hit keeps its typed provenance.
+func TestContextMRPinsAreNewestAcrossMRs(t *testing.T) {
+	d := contextDeps(t)
+	ctx := context.Background()
+	for _, v := range []struct{ id, mr, at string }{
+		{"gt-wisp-old1:a", "gt-wisp-old1", "2026-09-01T00:00:00Z"},
+		{"gt-wisp-old1:b", "gt-wisp-old1", "2026-09-02T00:00:00Z"},
+		{"gt-wisp-new2:c", "gt-wisp-new2", "2026-09-20T00:00:00Z"},
+	} {
+		doc := model.Document{Kind: model.KindVerdict, Rig: "gt", SourceID: v.id, Title: "om request_changes 0.4: x", Body: "x",
+			ContentHash: v.id, Metadata: model.Metadata{UpdatedAt: v.at}, Provenance: model.Provenance{Rig: "gt", MR: v.mr, ReviewedSHA: "abc"}}
+		if _, _, err := d.Store.UpsertDocument(ctx, doc, []model.Chunk{{Ordinal: 0, Text: "x"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	embedPending(t, d)
+	res, err := Context(ctx, d, ContextInput{Patch: []byte(modifyPatch), Branch: "polecat/x/gt-wisp-old1", Messages: []string{"answers gt-wisp-new2 and gt-wisp-nope"}}, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pinned []string
+	for _, h := range res.Hits {
+		if h.Via == ViaMR {
+			pinned = append(pinned, h.ID)
+			if h.Provenance.MR == "" || h.Provenance.ReviewedSHA != "abc" {
+				t.Fatalf("pinned hit lost its provenance: %+v", h)
+			}
+		}
+	}
+	if !reflect.DeepEqual(pinned, []string{"gt-wisp-new2:c", "gt-wisp-old1:b"}) {
+		t.Fatalf("pinned %v", pinned)
+	}
+	if !reflect.DeepEqual(res.Query.MRs, []string{"gt-wisp-new2", "gt-wisp-old1"}) {
+		t.Fatalf("mrs %v (only MRs that got a pin; gt-wisp-nope has no verdict)", res.Query.MRs)
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -66,7 +67,7 @@ type ContextQuery struct {
 	Text          string   `json:"text"`
 	Paths         []string `json:"paths"`
 	Beads         []string `json:"beads"`
-	MRs           []string `json:"mrs"` // merge-request ids the change names (e.g. gt-wisp-sch5)
+	MRs           []string `json:"mrs"` // named merge-request ids (e.g. gt-wisp-sch5) whose verdicts were pinned
 	FindingTitles []string `json:"finding_titles"`
 	PatchID       string   `json:"patch_id"`
 }
@@ -141,21 +142,29 @@ func Context(ctx context.Context, d Deps, in ContextInput, limit int) (ContextRe
 
 	// MR ids a follow-up names ("addresses gt-wisp-sch5"): that MR's earlier
 	// verdicts are exactly the review being answered.
-	var mrs []string
-	var mrVerdicts []model.Document
+	// The newest verdicts across every named MR are pinned, never one on
+	// this same patch; mrs lists the MRs that got a pin.
+	var pool []model.Document
 	for _, id := range mrCandidates(append([]string{in.Branch}, messages...)) {
 		docs, err := d.Store.VerdictsByMR(ctx, id)
 		if err != nil {
 			return res, err
 		}
-		if len(docs) == 0 {
-			continue
-		}
-		mrs = append(mrs, id)
 		for _, v := range docs {
-			if len(mrVerdicts) < MaxMRVerdicts && (pid == "" || v.Metadata.PatchID != pid) {
-				mrVerdicts = append(mrVerdicts, v)
+			if pid == "" || v.Metadata.PatchID != pid {
+				pool = append(pool, v)
 			}
+		}
+	}
+	sort.SliceStable(pool, func(i, j int) bool { return pool[i].Metadata.UpdatedAt > pool[j].Metadata.UpdatedAt })
+	if len(pool) > MaxMRVerdicts {
+		pool = pool[:MaxMRVerdicts]
+	}
+	mrVerdicts := pool
+	var mrs []string
+	for _, v := range mrVerdicts {
+		if !slices.Contains(mrs, v.Provenance.MR) {
+			mrs = append(mrs, v.Provenance.MR)
 		}
 	}
 

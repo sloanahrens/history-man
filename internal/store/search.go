@@ -99,6 +99,13 @@ func vectorQuery(mdl, typ string, dim int, cond string) string {
 	select cid, did, 1 - dist from nearest order by dist, cid`, dim, quoteLiteral(mdl), cond, typ)
 }
 
+// efSearch is the HNSW search breadth, pgvector's maximum. The default of 40
+// is below hm's 60 candidates: on the live 2560-d index it kept 0.964 of the
+// exact top 60 on average and 0.717 at worst, and one golden answer at exact
+// rank 38 appeared only from ef_search 1000. That costs ~30 ms against ~10 ms
+// at 40 and ~290 ms for an exact scan; the reranker costs ~500 ms.
+const efSearch = 1000
+
 // VectorTopK returns the k chunks nearest vec for model that pass f.
 //
 // HNSW yields a fixed candidate set (ef_search) and filters after, so a
@@ -119,6 +126,9 @@ func (s *Store) VectorTopK(ctx context.Context, mdl string, vec []float32, f mod
 	if _, err := tx.Exec(ctx, `set local hnsw.iterative_scan = relaxed_order`); err != nil {
 		return nil, err
 	}
+	if _, err := tx.Exec(ctx, fmt.Sprintf(`set local hnsw.ef_search = %d`, efSearch)); err != nil {
+		return nil, err
+	}
 	rows, err := tx.Query(ctx, vectorQuery(mdl, typ, len(vec), cond), append([]any{pgvector.NewVector(vec), k}, args...)...)
 	if err != nil {
 		return nil, err
@@ -127,12 +137,19 @@ func (s *Store) VectorTopK(ctx context.Context, mdl string, vec []float32, f mod
 }
 
 // TextTopK returns the k chunks that best match text in full-text search
-// and pass f.
+// and pass f. Any of the text's words may match: queries are questions and
+// hm context's text is a whole change, so demanding every word matched
+// nothing for 46 of 63 golden queries. Hyphenated words stay phrases.
+// ts_rank_cd's normalization 1 divides by log length, so a long doc's many
+// incidental matches do not outrank a short one's few: the expected answer
+// reached the top 60 for 47 of 65 golden answers, against 41 unnormalized
+// and 12 with every word required.
 func (s *Store) TextTopK(ctx context.Context, text string, f model.Filter, k int) ([]Scored, error) {
 	cond, args := where(f, 3)
-	q := fmt.Sprintf(`select c.id, d.id, ts_rank_cd(c.tsv, q) as score
-		from chunks c join documents d on d.id = c.document_id, websearch_to_tsquery('english', $1) q
-		where c.tsv @@ q and %s order by score desc, c.id limit $2`, cond)
+	q := fmt.Sprintf(`select c.id, d.id, ts_rank_cd(c.tsv, x.q, 1) as score
+		from chunks c join documents d on d.id = c.document_id,
+			(select replace(plainto_tsquery('english', $1)::text, ' & ', ' | ')::tsquery as q) x
+		where c.tsv @@ x.q and %s order by score desc, c.id limit $2`, cond)
 	rows, err := s.pool.Query(ctx, q, append([]any{text, k}, args...)...)
 	if err != nil {
 		return nil, err

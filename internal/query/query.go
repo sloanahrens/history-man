@@ -23,7 +23,13 @@ const (
 	// ever saw it. A bigger pool only helps with RerankBlend; without it,
 	// more candidates are more confident near-duplicate mistakes.
 	Candidates = 60
-	RRFK       = 60
+	// TextCandidates is full-text search's share of the pool. Any word of
+	// the query may match, so its tail is noise; past 20 it lifted long,
+	// wordy beads over the answer through RerankBlend. hm eval (74 cases,
+	// 2026-09-30, with ef_search 1000): query recall 0.937 at 60 text
+	// candidates, 0.952 at 20, 0.952 at 10 with change recall 0.682 -> 0.591.
+	TextCandidates = 20
+	RRFK           = 60
 	// RerankBlend weighs retrieval agreement into the final order: hits sort
 	// by logit(rerank score) + RerankBlend * fused/maxFused. The reranker's
 	// score is a sigmoid, so 0.99 vs 0.9996 is logit 4.6 vs 7.9 and its order
@@ -81,7 +87,7 @@ func Query(ctx context.Context, d Deps, text string, f model.Filter, limit int) 
 	if err != nil {
 		return nil, fmt.Errorf("vector search: %w", err)
 	}
-	byText, err := d.Store.TextTopK(ctx, text, f, Candidates)
+	byText, err := d.Store.TextTopK(ctx, text, f, TextCandidates)
 	if err != nil {
 		return nil, fmt.Errorf("text search: %w", err)
 	}

@@ -159,6 +159,15 @@ it moves with the weight (one of 11 cases flipping), so treat it as noise. Query
 0.83 s → 1.2 s. 100 candidates reached 0.952 at 1.8 s; not taken. A hit's `score` is
 still the reranker's own, so it no longer strictly falls with `rank`; order by `rank`.
 
+Then retrieval itself (2026-09-30). Full-text search required every query word, so 46 of
+63 golden queries matched nothing and "hybrid" was vector-only; it now takes any word,
+ranked with length normalization, and the expected answer reaches its top 60 for 47 of
+65 answers instead of 12. Only its top 20 enter fusion: at 60, long wordy beads rode the
+blend over the answer. Vector search ran at pgvector's default `ef_search` of 40 for 60
+candidates and kept 0.964 of the exact top 60 (worst query 0.717); it now runs at 1000
+(~30 ms). Query recall 0.937 → **0.952**, change 0.682, all **0.912**; warm query time
+1.95 s → 1.3 s, since fewer candidates reach the reranker.
+
 The golden file is a manual benchmark over the real town, not a test fixture: it cannot
 run in CI, and its ids assume that town. It stays strict so the number compares models,
 not judgement calls; re-run `hm eval` after any model or pipeline change.

@@ -54,6 +54,25 @@ func TestTextAndVectorTopKHonourFilters(t *testing.T) {
 	}
 }
 
+// Questions carry words no chunk has; full-text search must still rank the
+// chunks that match most of the rest, not demand every word.
+func TestTextTopKRanksPartialMatches(t *testing.T) {
+	s := testdb.New(t)
+	testdb.Seed(t, s)
+	ctx := context.Background()
+	txt, err := s.TextTopK(ctx, "why does the dolt server hang on push during backups?", model.Filter{}, 10)
+	if err != nil || len(txt) != 2 {
+		t.Fatalf("want gt-1 and gt-3: %v %v", txt, err)
+	}
+	hits, err := s.LoadHits(ctx, []int64{txt[0].ChunkID})
+	if err != nil || hits[txt[0].ChunkID].ID != "gt-1" {
+		t.Fatalf("most-matching chunk must rank first: %+v %v", hits, err)
+	}
+	if txt, err := s.TextTopK(ctx, "when did the", model.Filter{}, 10); err != nil || len(txt) != 0 {
+		t.Fatalf("stopwords only: %v %v", txt, err)
+	}
+}
+
 // With the model's index built, the vector query must be answerable from it:
 // the SQL has to repeat the index expression and predicate exactly.
 func TestVectorQueryUsesThePartialIndex(t *testing.T) {

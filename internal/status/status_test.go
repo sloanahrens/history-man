@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -129,4 +132,54 @@ func TestUnmigratedDBIsUnhealthy(t *testing.T) {
 	if err != nil || r.DB != DBUnmigrated || r.SchemaVersion != 0 || r.Healthy {
 		t.Fatalf("%+v %v", r, err)
 	}
+}
+
+// hm never fetches, so a rig clone nobody has fetched lately means commit
+// history (and verdict reachability) lags origin: a warning, not a problem.
+func TestUnfetchedCloneIsAWarning(t *testing.T) {
+	now := time.Date(2026, 9, 30, 12, 0, 0, 0, time.UTC)
+	root := func(name string, fetched time.Time) config.Root {
+		p := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(p, ".git"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if !fetched.IsZero() {
+			f := filepath.Join(p, ".git", "FETCH_HEAD")
+			if err := os.WriteFile(f, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chtimes(f, fetched, fetched); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return config.Root{Name: name, Path: p, IsRig: true}
+	}
+	roots := []config.Root{
+		root("fresh", now.Add(-2*time.Hour)),
+		root("old", now.Add(-72*time.Hour)),
+		root("never", time.Time{}),
+	}
+	w := fetchWarnings(roots, now)
+	if len(w) != 1 || !strings.Contains(w[0], "old") || !strings.Contains(w[0], "72h") {
+		t.Fatalf("warnings %q", w)
+	}
+	in := input(nil)
+	in.DBErr, in.Roots, in.Sources = errors.New("down"), roots, []string{"commits"}
+	r, err := Collect(context.Background(), in, now)
+	if err != nil || !containsWarning(r.Warnings, "old") {
+		t.Fatalf("%+v %v", r.Warnings, err)
+	}
+	in.Sources = []string{"beads"}
+	if r, _ = Collect(context.Background(), in, now); containsWarning(r.Warnings, "old") {
+		t.Fatal("no commits source, no fetch warning")
+	}
+}
+
+func containsWarning(ws []string, s string) bool {
+	for _, w := range ws {
+		if strings.Contains(w, s) {
+			return true
+		}
+	}
+	return false
 }

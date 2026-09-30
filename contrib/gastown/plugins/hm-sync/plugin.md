@@ -1,6 +1,6 @@
 +++
 name = "hm-sync"
-description = "Incremental history-man sync of beads and docs from every rig"
+description = "Incremental history-man sync of beads, docs, om verdicts and commits from every rig"
 version = 1
 
 [gate]
@@ -32,8 +32,11 @@ reports that sync does not need (the reranker, say) appear in the receipt
 without failing the run. So does one rig failing while others sync: that is
 deliberate (the next run retries it), and hm status shows it as failing.
 
-The first sync of a town is long (every bead fetched and embedded); run it
-by hand (`hm sync`) before enabling the plugin, whose timeout is 10m.
+The first sync of a town is long (every bead, doc, verdict and commit
+fetched and embedded; about an hour for ~2000 beads with the default 4B
+embedder, and ~15 minutes more for a first pass over ~2000 commits and ~600
+verdicts). Run it by hand (`hm sync`) before enabling the plugin, whose
+timeout is 10m; incremental runs take seconds to a few minutes.
 
 `run.sh` finds `hm` via `$HM_BIN`, then `PATH`, then `~/go/bin/hm` (where
 `make install` puts it; the daemon's PATH may not include it).

@@ -7,6 +7,8 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"sort"
 	"time"
 
@@ -82,7 +84,7 @@ func Collect(ctx context.Context, in Input, now time.Time) (Report, error) {
 	if in.Store == nil {
 		r.DB, r.DBError = DBUnreachable, fmt.Sprint(in.DBErr)
 		r.Sources = rows(in, nil, now)
-		return r.judge(), nil
+		return r.judge().withFetch(in, now), nil
 	}
 	r.DB = DBOK
 	if r.SchemaVersion, err = in.Store.SchemaVersion(ctx); err != nil {
@@ -93,7 +95,7 @@ func Collect(ctx context.Context, in Input, now time.Time) (Report, error) {
 		// not exist yet.
 		r.DB = DBUnmigrated
 		r.Sources = rows(in, nil, now)
-		return r.judge(), nil
+		return r.judge().withFetch(in, now), nil
 	}
 	stats, err := in.Store.SourceStats(ctx)
 	if err != nil {
@@ -112,7 +114,42 @@ func Collect(ctx context.Context, in Input, now time.Time) (Report, error) {
 	if r.IndexPresent, err = in.Store.HasIndex(ctx, in.Model); err != nil {
 		return r, err
 	}
-	return r.judge(), nil
+	return r.judge().withFetch(in, now), nil
+}
+
+// FetchMaxAge is how long a rig clone may go unfetched before status warns.
+const FetchMaxAge = 24 * time.Hour
+
+// withFetch adds fetchWarnings when the commits source is configured.
+func (r Report) withFetch(in Input, now time.Time) Report {
+	for _, s := range in.Sources {
+		if s == "commits" {
+			r.Warnings = append(r.Warnings, fetchWarnings(in.Roots, now)...)
+		}
+	}
+	return r
+}
+
+// fetchWarnings names each rig clone last fetched more than FetchMaxAge
+// ago. hm reads commits from the clone's origin ref and never fetches, so
+// such a clone's history lags origin. A clone never fetched, or one whose
+// .git is not a directory (a worktree), is not judged.
+func fetchWarnings(roots []config.Root, now time.Time) []string {
+	var w []string
+	for _, root := range roots {
+		if !root.IsRig {
+			continue
+		}
+		fi, err := os.Stat(filepath.Join(root.Path, ".git", "FETCH_HEAD"))
+		if err != nil {
+			continue
+		}
+		if age := now.Sub(fi.ModTime()); age > FetchMaxAge {
+			w = append(w, fmt.Sprintf("commits/%s: clone last fetched %s ago; hm never fetches, so its commit history lags origin",
+				root.Name, age.Round(time.Hour)))
+		}
+	}
+	return w
 }
 
 // rows lists every configured (source, rig) — so one never synced is

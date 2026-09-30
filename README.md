@@ -1,13 +1,14 @@
 # history-man (hm)
 
-Town-wide personal knowledge base over beads and docs (M2 adds om verdicts and commit
-messages). Sync pulls each source through its own tool (`bd`, the filesystem), chunks
+Town-wide personal knowledge base over beads, docs, om review verdicts and commit
+messages. Sync pulls each source through its own tool (`bd`, the filesystem), chunks
 and embeds it locally, and stores it in Postgres + pgvector. `hm query` returns
 reranked parents with typed provenance. The CLI is the contract; om, the gastown sync
 plugin, and a later MCP server are callers.
 
 - Design: `docs/specs/2026-09-11-history-man-design.md`
-- Plan: `docs/specs/2026-09-11-history-man-plan.md` (one task = one rig bead)
+- Plans: `docs/specs/2026-09-11-history-man-plan.md` (M1),
+  `docs/specs/2026-09-29-history-man-m2-plan.md` (M2; one task = one rig bead)
 - Decisions: `docs/adr/` · Vocabulary: `CONTEXT.md`
 
 ## Install
@@ -90,7 +91,16 @@ A hit is a whole parent (windowed to 8000 bytes around the match) with typed pro
  "child_provenance": {"field": "acceptance"}}
 ```
 
-Docs carry `{"repo", "path", "commit"}` and a child `{"heading"}`.
+Docs carry `{"repo", "path", "commit"}` and a child `{"heading"}`. Verdicts carry
+`{"rig", "mr", "reviewed_sha", "commit"}` (`commit`: a landed commit carrying the note,
+when reachable) and a child `{"finding_id"}`; `mr` is usually a wisp id that is gone
+after merge, so lean on `reviewed_sha` and `commit`. Commits carry `{"repo", "sha",
+"paths"}`.
+
+**Sources and freshness.** Verdicts come from `refs/notes/om` in `<town>/<rig>/.repo.git`
+(the refinery's store; `mayor/rig` only fetches main), commits from each rig clone's
+`origin/HEAD`. hm reads both and never fetches: commit history is as fresh as the town's
+last fetch, and `hm status` warns when a clone has gone a day unfetched.
 
 | Command | What it does |
 |---|---|
@@ -98,9 +108,10 @@ Docs carry `{"repo", "path", "commit"}` and a child `{"heading"}`.
 | `hm sync [--rig r] [--source beads\|docs]` | incremental sync: list, fetch changed, chunk, upsert, tombstone what the listing no longer holds, embed. One rig's source failing is reported and the run continues; a database error, or a source failing on every rig, is exit 2 |
 | `hm reindex` | embed pending chunks for the current model, then build its HNSW index |
 | `hm query [filters] <text>` | hybrid vector + full-text top-30, reciprocal rank fusion, rerank, top `--limit` (6) parents with provenance. Filters (repeatable): `--rig --kind --status --label --path --type`; also `--priority n`, `--since/--until` (RFC3339 or YYYY-MM-DD), `--min-score`, `--include-deleted` |
+| `hm context --diff <file\|-> [--bead id] [--branch b] [-C dir --range base..head] [--prior-findings f] [--limit 6] [--max-chars 2000]` | related history for a change under review: the beads it names (pinned, `via: ref`), verdicts and commits on the paths it touches (`path`) or mentioning its beads (`bead`), then similar text (`semantic`); at most three per kind. JSON is `{"query": {...}, "hits": [...]}`. Verdicts on the same patch id and the range's own commits are excluded. om calls it (om-sfm) |
 | `hm related [--rig r] [--limit n] <bead-id>` | work near a bead, tagged `dep+semantic`, `semantic`, or `dep` (a 1-hop dependency that did not score) |
 | `hm status` | database and schema, per (source, rig) last sync / failing / stale, stale-model chunks, index, runtimes; `problems[]` (unhealthy, exit 1) and `warnings[]` |
-| `hm eval [--golden eval/golden.jsonl] [--k 6]` | recall@k per golden query and the mean; no threshold, exit 0 |
+| `hm eval [--golden eval/golden.jsonl] [--k 6]` | recall@k per golden case, per type (`query`, `change`) and overall; no threshold, exit 0. A change case `{"change": "<rig>:<base>..<head>", "expected": [...]}` replays a real range through `hm context` |
 
 ## Baseline
 

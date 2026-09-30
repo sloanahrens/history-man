@@ -61,7 +61,7 @@ Packages: `cmd/hm`, `internal/cli`, `internal/config`, `internal/source/{beads,d
 |---|---|---|---|
 | `bead` | `bd` per rig | `(rig, id)` | field boundaries: description, acceptance, notes sections (`##`), each comment |
 | `doc` | filesystem: `docs/**`, `CONTEXT.md`, `docs/adr` of each rig's `mayor/rig` and `~/.claude` | `(repo, path)` | `##`/`###` headings |
-| `verdict` (M2) | git note `refs/notes/om` on the reviewed head + receipt bead | `(rig, mr, reviewed_sha)` | one per finding |
+| `verdict` (M2) | git note `refs/notes/om` in `<town>/<rig>/.repo.git` (receipts dropped: label-only wisps, see M2 plan F2) | `(rig, mr, reviewed_sha)` | one per finding |
 | `commit` (M2) | `git log` per repo | `(repo, sha)` | none — single chunk |
 
 Excluded: hq mail and wisps (except receipts), raw town events, diffs, session
@@ -326,7 +326,7 @@ Milestones, each independently shippable:
   `eval`, `up`, `down`; Ollama embed + llama-server reranker (spike resolved); hm-sync plugin +
   `deploy.sh`; CI on the self-hosted runner; ADR 0001 and `CONTEXT.md` seeded.
 - **M2 — reviewer memory**: verdict (`refs/notes/om` + receipt beads) and commit sources;
-  `hm context --diff`; om's call-site wired behind config.
+  `hm context --diff`; om's call-site wired behind config. *(Revised 2026-09-29: receipts are not ingested, hm never fetches; see `docs/specs/2026-09-29-history-man-m2-plan.md` §Decisions.)*
 - **M3 — surfaces**: MCP server as a thin wrapper over the CLI; `--answer` synthesis
   through `Generator` with citations.
 

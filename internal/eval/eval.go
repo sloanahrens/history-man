@@ -142,6 +142,11 @@ type CaseResult struct {
 	Got      []string `json:"got"` // "rig:id" of each hit, best first
 	Hits     int      `json:"hits"`
 	Recall   float64  `json:"recall"`
+	// Cost to the agent asking: tool calls made, distinct results returned,
+	// and bytes of output it has to read to find the answer.
+	Calls     int `json:"calls"`
+	Results   int `json:"results"`
+	ReadBytes int `json:"read_bytes"`
 }
 
 type Result struct {
@@ -153,66 +158,96 @@ type Result struct {
 
 // TypeRun is the mean over one type of case.
 type TypeRun struct {
-	N          int     `json:"n"`
-	MeanRecall float64 `json:"mean_recall"`
+	N             int     `json:"n"`
+	MeanRecall    float64 `json:"mean_recall"`
+	MeanCalls     float64 `json:"mean_calls"`
+	MeanReadBytes float64 `json:"mean_read_bytes"`
 }
 
 // Run queries each case and scores recall@k = |expected ∩ top-k ids| /
 // |expected|. A change case runs hm context over the change read by rc.
 // Any error stops the run: a failed query is not a miss.
 func Run(ctx context.Context, d query.Deps, cases []Case, k int, rc ChangeReader) (Result, error) {
-	r := Result{K: k, Cases: []CaseResult{}, ByType: map[string]TypeRun{}}
-	var sum float64
-	sums := map[string]float64{}
+	var out []CaseResult
+	types := map[int]string{}
 	for _, c := range cases {
-		cr := CaseResult{Query: c.Query, Line: c.Line, Expected: c.Expected, Got: []string{}}
-		typ := "query"
+		cr := CaseResult{Query: c.Query, Line: c.Line, Expected: c.Expected, Calls: 1}
+		types[c.Line] = "query"
 		var hits []model.Hit
 		if c.Change != nil {
-			typ, cr.Change = "change", c.Change.String()
+			types[c.Line], cr.Change = "change", c.Change.String()
 			if rc == nil {
-				return r, fmt.Errorf("line %d %s: no change reader", c.Line, c.Change)
+				return Result{}, fmt.Errorf("line %d %s: no change reader", c.Line, c.Change)
 			}
 			patch, msgs, shas, err := rc(ctx, *c.Change)
 			if err != nil {
-				return r, fmt.Errorf("line %d %s: %w", c.Line, c.Change, err)
+				return Result{}, fmt.Errorf("line %d %s: %w", c.Line, c.Change, err)
 			}
 			res, err := query.Context(ctx, d, query.ContextInput{Patch: patch, Messages: msgs, Commits: shas, Beads: c.Beads}, k)
 			if err != nil {
-				return r, fmt.Errorf("line %d %s: %w", c.Line, c.Change, err)
+				return Result{}, fmt.Errorf("line %d %s: %w", c.Line, c.Change, err)
 			}
 			hits = res.Hits
 		} else {
 			var err error
 			if hits, err = query.Query(ctx, d, c.Query, c.Filters, k); err != nil {
-				return r, fmt.Errorf("line %d %q: %w", c.Line, c.Query, err)
+				return Result{}, fmt.Errorf("line %d %q: %w", c.Line, c.Query, err)
 			}
 		}
-		got := map[string]bool{}
-		for _, h := range hits {
-			q := h.Rig + ":" + h.ID
-			cr.Got = append(cr.Got, q)
-			got[q], got[h.ID] = true, true
+		// What `hm query --json` prints is what the agent reads.
+		b, err := json.Marshal(hits)
+		if err != nil {
+			return Result{}, err
 		}
-		for _, id := range c.Expected {
-			if got[id] {
-				cr.Hits++
-			}
+		cr.ReadBytes, cr.Results = len(b), len(hits)
+		got := make([]string, len(hits))
+		for i, h := range hits {
+			got[i] = h.Rig + ":" + h.ID
 		}
-		cr.Recall = float64(cr.Hits) / float64(len(c.Expected))
-		sum += cr.Recall
-		sums[typ] += cr.Recall
-		tr := r.ByType[typ]
+		out = append(out, score(cr, got))
+	}
+	return summarize(k, out, func(c CaseResult) string { return types[c.Line] }), nil
+}
+
+// score fills cr's Got and recall from got, "rig:id" best first. An
+// expected id matches qualified or bare.
+func score(cr CaseResult, got []string) CaseResult {
+	cr.Got = append([]string{}, got...)
+	have := map[string]bool{}
+	for _, q := range got {
+		_, id, _ := strings.Cut(q, ":")
+		have[q], have[id] = true, true
+	}
+	for _, id := range cr.Expected {
+		if have[id] {
+			cr.Hits++
+		}
+	}
+	cr.Recall = float64(cr.Hits) / float64(len(cr.Expected))
+	return cr
+}
+
+// summarize means recall and cost over all cases and per type.
+func summarize(k int, cases []CaseResult, typeOf func(CaseResult) string) Result {
+	r := Result{K: k, Cases: []CaseResult{}, ByType: map[string]TypeRun{}}
+	var sum float64
+	for _, c := range cases {
+		r.Cases = append(r.Cases, c)
+		sum += c.Recall
+		tr := r.ByType[typeOf(c)]
 		tr.N++
-		r.ByType[typ] = tr
-		r.Cases = append(r.Cases, cr)
+		tr.MeanRecall += c.Recall
+		tr.MeanCalls += float64(c.Calls)
+		tr.MeanReadBytes += float64(c.ReadBytes)
+		r.ByType[typeOf(c)] = tr
 	}
 	if len(cases) > 0 {
 		r.MeanRecall = sum / float64(len(cases))
 	}
 	for typ, tr := range r.ByType {
-		tr.MeanRecall = sums[typ] / float64(tr.N)
+		n := float64(tr.N)
+		tr.MeanRecall, tr.MeanCalls, tr.MeanReadBytes = tr.MeanRecall/n, tr.MeanCalls/n, tr.MeanReadBytes/n
 		r.ByType[typ] = tr
 	}
-	return r, nil
+	return r
 }

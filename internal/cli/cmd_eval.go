@@ -1,25 +1,33 @@
 package cli
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
+	"os"
+	"os/exec"
+	"strings"
 
+	"github.com/sloanahrens/history-man/internal/config"
 	"github.com/sloanahrens/history-man/internal/eval"
 	"github.com/sloanahrens/history-man/internal/query"
 )
 
 func init() { Register("eval", cmdEval) }
 
-// cmdEval: hm eval [--golden eval/golden.jsonl] [--k 6]. Exit 0 whatever
-// the recall (there is no threshold); 2 when the file is unreadable or
-// malformed, or a query fails.
+// cmdEval: hm eval [--golden eval/golden.jsonl] [--k 6] [--baseline bd].
+// Exit 0 whatever the recall (there is no threshold); 2 when the file is
+// unreadable or malformed, or a query fails. --baseline bd scores the query
+// cases through keyword `bd search` instead of hm (see eval.Baseline).
 func cmdEval(ctx context.Context, args []string, out *Output) error {
 	fs := flag.NewFlagSet("eval", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	golden := fs.String("golden", "eval/golden.jsonl", "golden JSONL file")
 	k := fs.Int("k", 6, "recall at this many hits")
+	baseline := fs.String("baseline", "", `score a baseline instead of hm: "bd" (keyword bd search)`)
 	if err := fs.Parse(args); err != nil {
 		return ExitError{2, err}
 	}
@@ -37,18 +45,26 @@ func cmdEval(ctx context.Context, args []string, out *Output) error {
 		// A mean over nothing would read as a real 0.00.
 		return ExitError{2, fmt.Errorf("%s holds no cases", *golden)}
 	}
-	d, err := loadDeps(ctx)
-	if err != nil {
-		return err
-	}
-	defer d.store.Close()
-	rr, err := d.reranker()
-	if err != nil {
-		return err
-	}
-	res, err := eval.Run(ctx, query.Deps{Store: d.store, Embedder: d.embedder, Reranker: rr, MinScore: d.cfg.MinScore, QueryPrefix: d.cfg.Embed.QueryPrefix}, cases, *k, readChange(d.roots))
-	if err != nil {
-		return ExitError{2, err}
+	var res eval.Result
+	switch *baseline {
+	case "":
+		if res, err = runEval(ctx, cases, *k); err != nil {
+			return err
+		}
+	case "bd":
+		cfg, err := config.Load("")
+		if err != nil {
+			return ExitError{2, err}
+		}
+		roots, err := cfg.Roots()
+		if err != nil {
+			return ExitError{2, err}
+		}
+		if res, err = eval.Baseline(ctx, cases, *k, bdSearch(roots)); err != nil {
+			return ExitError{2, err}
+		}
+	default:
+		return ExitError{2, fmt.Errorf("--baseline %q: the only baseline is bd", *baseline)}
 	}
 	if out.JSON {
 		return out.Print(res)
@@ -66,9 +82,69 @@ func cmdEval(ctx context.Context, args []string, out *Output) error {
 	}
 	for _, typ := range []string{"query", "change"} {
 		if tr, ok := res.ByType[typ]; ok {
-			fmt.Fprintf(out.W, "%s: mean recall@%d = %.2f (n=%d)\n", typ, res.K, tr.MeanRecall, tr.N)
+			fmt.Fprintf(out.W, "%s: mean recall@%d = %.2f (n=%d; %.1f calls, %.0f bytes read per case)\n", typ, res.K, tr.MeanRecall, tr.N, tr.MeanCalls, tr.MeanReadBytes)
 		}
 	}
 	_, err = fmt.Fprintf(out.W, "mean recall@%d = %.2f (n=%d)\n", res.K, res.MeanRecall, len(res.Cases))
 	return err
+}
+
+func runEval(ctx context.Context, cases []eval.Case, k int) (eval.Result, error) {
+	d, err := loadDeps(ctx)
+	if err != nil {
+		return eval.Result{}, err
+	}
+	defer d.store.Close()
+	rr, err := d.reranker()
+	if err != nil {
+		return eval.Result{}, err
+	}
+	res, err := eval.Run(ctx, query.Deps{Store: d.store, Embedder: d.embedder, Reranker: rr, MinScore: d.cfg.MinScore, QueryPrefix: d.cfg.Embed.QueryPrefix}, cases, k, readChange(d.roots))
+	if err != nil {
+		return eval.Result{}, ExitError{2, err}
+	}
+	return res, nil
+}
+
+// bdSearch runs `bd -C <rig> search|list <args> --json -n 0` (all matches, as an
+// agent would page through them) in the named root.
+func bdSearch(roots []config.Root) eval.BDSearch {
+	bin := os.Getenv("HM_BD")
+	if bin == "" {
+		bin = "bd"
+	}
+	return func(ctx context.Context, rig string, args ...string) ([]string, int, error) {
+		for _, r := range roots {
+			if r.Name != rig {
+				continue
+			}
+			// bd search needs a query; a description-only match is bd list,
+			// which an agent would run --brief (the filter still reads the text).
+			argv := append([]string{"-C", r.Path, "search"}, args...)
+			if len(args) > 0 && args[0] == "--desc-contains" {
+				argv = append([]string{"-C", r.Path, "list", "--brief"}, args...)
+			}
+			cmd := exec.CommandContext(ctx, bin, append(argv, "--json", "-n", "0")...)
+			var errb bytes.Buffer
+			cmd.Stderr = &errb
+			raw, err := cmd.Output()
+			if err != nil {
+				return nil, 0, fmt.Errorf("%w: %s", err, strings.TrimSpace(errb.String()))
+			}
+			var issues []struct {
+				ID string `json:"id"`
+			}
+			if len(bytes.TrimSpace(raw)) > 0 {
+				if err := json.Unmarshal(raw, &issues); err != nil {
+					return nil, 0, fmt.Errorf("bd search output: %w", err)
+				}
+			}
+			ids := make([]string, len(issues))
+			for i, iss := range issues {
+				ids[i] = iss.ID
+			}
+			return ids, len(raw), nil
+		}
+		return nil, 0, fmt.Errorf("unknown rig %q", rig)
+	}
 }

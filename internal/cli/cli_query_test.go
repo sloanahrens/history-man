@@ -220,7 +220,7 @@ func TestEvalCLIChangeCase(t *testing.T) {
 	write(`{"change":"gt:` + rng + `","expected":["gt:gt-2"]}` + "\n")
 	var out, errb bytes.Buffer
 	if code := Run([]string{"eval", "--golden", p}, &out, &errb); code != 0 ||
-		!strings.Contains(out.String(), "change gt:"+rng) || !strings.Contains(out.String(), "change: mean recall@6 = 1.00 (n=1)") {
+		!strings.Contains(out.String(), "change gt:"+rng) || !strings.Contains(out.String(), "change: mean recall@6 = 1.00 (n=1;") {
 		t.Fatalf("exit %d\n%s%s", code, out.String(), errb.String())
 	}
 	var res struct {

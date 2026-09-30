@@ -99,6 +99,18 @@ func Load(path string) (Config, error) {
 	if err := json.Unmarshal(b, &c); err != nil {
 		return c, err
 	}
+	// The default query prefix is Qwen3-Embedding's instruction. A config
+	// that names another embed model without saying query_prefix must not
+	// inherit it: another model would embed the instruction as query text.
+	var raw struct {
+		Embed map[string]json.RawMessage `json:"embed"`
+	}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return c, err
+	}
+	if _, set := raw.Embed["query_prefix"]; !set && !strings.HasPrefix(c.Embed.Model, "qwen3-embedding") {
+		c.Embed.QueryPrefix = ""
+	}
 	c.TownRoot = expand(c.TownRoot)
 	for i, r := range c.ExtraRepos {
 		c.ExtraRepos[i] = expand(r)

@@ -72,3 +72,24 @@ func TestRootsFromRigsJSON(t *testing.T) {
 		}
 	}
 }
+
+func TestQueryPrefixDefaultsOnlyForQwen3Embedding(t *testing.T) {
+	for name, tc := range map[string]struct {
+		json, want string
+	}{
+		"no file section":       {`{}`, QwenQueryPrefix},
+		"other qwen3 size":      {`{"embed":{"model":"qwen3-embedding:4b"}}`, QwenQueryPrefix},
+		"another model":         {`{"embed":{"model":"nomic-embed-text"}}`, ""},
+		"explicit empty":        {`{"embed":{"query_prefix":""}}`, ""},
+		"explicit, other model": {`{"embed":{"model":"bge-m3","query_prefix":"query: "}}`, "query: "},
+	} {
+		p := filepath.Join(t.TempDir(), "c.json")
+		if err := os.WriteFile(p, []byte(tc.json), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		c, err := Load(p)
+		if err != nil || c.Embed.QueryPrefix != tc.want {
+			t.Errorf("%s: prefix %q err %v; want %q", name, c.Embed.QueryPrefix, err, tc.want)
+		}
+	}
+}

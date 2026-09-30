@@ -60,12 +60,15 @@ shown. `hm` never reads the file's absence as an error.
 ```
 
 Rigs come from `<town_root>/rigs.json`; each is read at `<town_root>/<rig>/mayor/rig`.
-`embed.query_prefix` is prepended to queries (never to stored chunks) before embedding;
-it is Qwen3-Embedding's instruction and lifted recall@6 from 0.890 to 0.940. Set it to
-`""` when switching to an embedder not trained with one. `extra_repos` adds non-rig roots. `HM_BD` overrides the `bd` binary. Vectors are stored
+`extra_repos` adds non-rig roots. `HM_BD` overrides the `bd` binary. Vectors are stored
 per embed model, so changing `embed.model` needs an `hm sync` (to embed) and
 `hm reindex` (to index); until the sync, `hm query` exits 2 naming the fix rather than
 answering from full-text search alone.
+
+`embed.query_prefix` is prepended to queries, never to stored chunks, before embedding.
+The default is Qwen3-Embedding's instruction, which lifted recall@6 from 0.890 to 0.940;
+it applies only while `embed.model` is a `qwen3-embedding` model, unless you set
+`query_prefix` yourself (`""` turns it off).
 
 ## Commands
 

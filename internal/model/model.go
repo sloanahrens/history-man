@@ -39,6 +39,7 @@ type Metadata struct {
 	Paths     []string `json:"paths,omitempty"`
 	Deps      []string `json:"deps,omitempty"`       // bead ids this bead depends on (beads only)
 	Beads     []string `json:"beads,omitempty"`      // bead ids a commit or verdict names
+	PatchID   string   `json:"patch_id,omitempty"`   // verdicts: the reviewed diff's git patch-id
 	UpdatedAt string   `json:"updated_at,omitempty"` // RFC3339
 }
 

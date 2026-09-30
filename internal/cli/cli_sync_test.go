@@ -87,7 +87,7 @@ func TestSyncCLIIngestsBeadsDocsAndCommits(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d, stderr %s", code, stderr)
 	}
-	if len(got.Rigs) != 3 || got.Rigs[0].Changed != 1 || got.Rigs[1].Changed != 1 || got.Rigs[2].Source != "commits" || got.Rigs[2].Changed != 1 || got.Embedded < 3 {
+	if len(got.Rigs) != 4 || got.Rigs[0].Changed != 1 || got.Rigs[1].Changed != 1 || got.Rigs[2].Source != "commits" || got.Rigs[2].Changed != 1 || got.Rigs[3].Source != "verdicts" || got.Rigs[3].Error != "" || got.Embedded < 3 {
 		t.Fatalf("%+v", got)
 	}
 	if code, got, _ := runSync(t); code != 0 || got.Embedded != 0 {
@@ -102,7 +102,7 @@ func TestSyncCLIExit2WhenBDFailsEverywhereButReportsDocs(t *testing.T) {
 	if code != 2 {
 		t.Fatalf("exit %d; want 2 (stderr %s)", code, stderr)
 	}
-	if len(got.Rigs) != 3 || got.Rigs[0].Error == "" || got.Rigs[1].Changed != 1 || got.Rigs[2].Changed != 1 {
+	if len(got.Rigs) != 4 || got.Rigs[0].Error == "" || got.Rigs[1].Changed != 1 || got.Rigs[2].Changed != 1 {
 		t.Fatalf("report must still be printed: %+v", got)
 	}
 }
@@ -142,7 +142,7 @@ func TestSyncCLIUnknownRigIsExit2(t *testing.T) {
 func TestSyncCLIUnknownSourceIsExit2(t *testing.T) {
 	town(t, testdb.DSN(t))
 	code, _, stderr := runSync(t, "--source", "nope")
-	if code != 2 || !strings.Contains(stderr, `unknown source "nope"`) || !strings.Contains(stderr, "beads, docs, commits") {
+	if code != 2 || !strings.Contains(stderr, `unknown source "nope"`) || !strings.Contains(stderr, "beads, docs, commits, verdicts") {
 		t.Fatalf("exit %d stderr %q", code, stderr)
 	}
 }

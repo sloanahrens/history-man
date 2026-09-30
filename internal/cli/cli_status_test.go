@@ -18,7 +18,7 @@ func TestStatusCLIExit0AfterSync(t *testing.T) {
 	}
 	var r status.Report
 	code, stderr := runJSON(t, &r, "status")
-	if code != 0 || !r.Healthy || r.DB != status.DBOK || len(r.Sources) != 3 || r.Chunks == 0 || r.StaleModelChunks != 0 {
+	if code != 0 || !r.Healthy || r.DB != status.DBOK || len(r.Sources) != 4 || r.Chunks == 0 || r.StaleModelChunks != 0 {
 		t.Fatalf("exit %d %+v %s", code, r, stderr)
 	}
 }

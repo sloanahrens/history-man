@@ -14,6 +14,7 @@ import (
 	"github.com/sloanahrens/history-man/internal/source/beads"
 	"github.com/sloanahrens/history-man/internal/source/commits"
 	"github.com/sloanahrens/history-man/internal/source/docs"
+	"github.com/sloanahrens/history-man/internal/source/verdicts"
 	"github.com/sloanahrens/history-man/internal/store"
 )
 
@@ -56,6 +57,7 @@ func sourcesFor(cfg config.Config) []source.Source {
 		beads.Beads{BD: os.Getenv("HM_BD")},
 		docs.Docs{Globs: cfg.DocGlobs},
 		&commits.Commits{Prefixes: beadPrefixes(cfg)},
+		&verdicts.Verdicts{Log: os.Stderr},
 	}
 }
 

@@ -352,7 +352,7 @@ func (f *fixedSource) List(context.Context, config.Root) ([]source.Listing, erro
 	return out, nil
 }
 func (f *fixedSource) Fetch(_ context.Context, root config.Root, id string) (model.Document, error) {
-	return model.Document{Kind: f.kind, Rig: root.Name, SourceID: id, Title: f.items[id],
+	return model.Document{Kind: f.kind, Rig: root.Name, SourceID: id, Title: f.items[id], ContentHash: f.items[id],
 		Units: []model.Unit{{Text: f.items[id] + " body"}}}, nil
 }
 
@@ -481,5 +481,16 @@ func TestSourceVersionRefetchesOnlyThatSource(t *testing.T) {
 	}
 	if b := report(r, "beads", "gt"); b.Fetched != 0 {
 		t.Fatalf("other sources keep their cursor: %+v", b)
+	}
+
+	// A bump whose render really changed re-chunks what changed.
+	src.items["v1"] = "one, rendered anew"
+	src.version = "3"
+	e.deps.Sources[len(e.deps.Sources)-1] = src
+	if r, err = e.run(t, hmsync.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if f := report(r, "fixed", "gt"); f.Fetched != 2 || f.Changed != 1 {
+		t.Fatalf("only the document whose render changed is re-chunked: %+v", f)
 	}
 }

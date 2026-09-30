@@ -53,7 +53,7 @@ func Render(iss Issue) model.Document {
 	units = append(units, model.Unit{Text: b.String(), Provenance: model.Provenance{Field: "title"}})
 	b.WriteString("\n\n")
 	add := func(field, heading, text string) {
-		text = strings.TrimSpace(dropBookkeeping(text))
+		text = strings.TrimSpace(text)
 		if text == "" {
 			return
 		}
@@ -67,7 +67,9 @@ func Render(iss Issue) model.Document {
 		// document title is already at hand.
 		units = append(units, model.Unit{Text: text, Provenance: model.Provenance{Field: field}})
 	}
-	add("description", "Description", iss.Description)
+	// Bookkeeping is written into the description only; a comment quoting
+	// such a line is discussion and keeps it.
+	add("description", "Description", dropBookkeeping(iss.Description))
 	add("acceptance", "Acceptance", iss.AcceptanceCriteria)
 	for _, sec := range noteSections(iss.Notes) {
 		field, heading := "notes:"+sec.name, "Notes: "+sec.name

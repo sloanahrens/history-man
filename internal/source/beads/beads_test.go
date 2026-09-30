@@ -292,3 +292,11 @@ func TestRenderAllBoilerplateDescriptionIsEmpty(t *testing.T) {
 		t.Fatalf("%s", d.Body)
 	}
 }
+
+func TestRenderKeepsBookkeepingQuotedInComments(t *testing.T) {
+	d := Render(Issue{ID: "gt-1", Title: "t", Description: "real text",
+		Comments: []Comment{{Author: "a", CreatedAt: "2026-09-30", Text: "the scan read\nactive_mr: gt-123\nfrom the agent bead"}}})
+	if !strings.Contains(d.Body, "active_mr: gt-123") {
+		t.Fatalf("a quoted line in a comment must stay:\n%s", d.Body)
+	}
+}

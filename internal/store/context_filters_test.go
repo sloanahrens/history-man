@@ -157,3 +157,23 @@ func TestVerdictsByMR(t *testing.T) {
 		t.Fatalf("%+v %v", docs, err)
 	}
 }
+
+// TryLock is a session-level lock: a second holder is refused until the
+// first releases it.
+func TestTryLock(t *testing.T) {
+	s := testdb.New(t)
+	ctx := context.Background()
+	release, ok, err := s.TryLock(ctx, store.SyncLock)
+	if err != nil || !ok {
+		t.Fatalf("first: %v %v", ok, err)
+	}
+	if _, ok2, err := s.TryLock(ctx, store.SyncLock); err != nil || ok2 {
+		t.Fatalf("second while held: %v %v", ok2, err)
+	}
+	release()
+	release2, ok3, err := s.TryLock(ctx, store.SyncLock)
+	if err != nil || !ok3 {
+		t.Fatalf("after release: %v %v", ok3, err)
+	}
+	release2()
+}

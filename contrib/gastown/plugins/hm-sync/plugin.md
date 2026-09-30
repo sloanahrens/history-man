@@ -38,5 +38,11 @@ embedder, and ~15 minutes more for a first pass over ~2000 commits and ~600
 verdicts). Run it by hand (`hm sync`) before enabling the plugin, whose
 timeout is 10m; incremental runs take seconds to a few minutes.
 
+**Bounded and exclusive.** `run.sh` passes `--budget 8m`: a sync with more work
+than that stops cleanly, reports `budget_reached`, and the next run continues from
+its cursor, so a run always ends before the daemon's 10m kill (which stops
+`run.sh` but not `hm`). `hm sync` and `hm reindex` share a lock: a run that finds
+another going prints `skipped` and exits 0.
+
 `run.sh` finds `hm` via `$HM_BIN`, then `PATH`, then `~/go/bin/hm` (where
 `make install` puts it; the daemon's PATH may not include it).

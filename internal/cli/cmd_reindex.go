@@ -35,6 +35,11 @@ func cmdReindex(ctx context.Context, args []string, out *Output) error {
 		return err
 	}
 	defer d.store.Close()
+	release, skipped, err := syncLock(ctx, d, out)
+	if err != nil || skipped {
+		return err
+	}
+	defer release()
 	rep := reindexReport{Model: d.embedder.Model()}
 	rep.Embedded, rep.EmbedFailed, err = hmsync.EmbedPending(ctx, hmsync.Deps{Store: d.store, Embedder: d.embedder, Log: os.Stderr})
 	if err != nil {

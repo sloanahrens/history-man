@@ -16,7 +16,11 @@ if [ -z "$HM" ] || [ ! -x "$HM" ]; then
   exit 2
 fi
 
-"$HM" sync --json
+# The daemon kills this script at the plugin's 10m timeout but not hm, which
+# then runs on as an orphan beside the next run. --budget ends the sync
+# cleanly first (the next run continues from the cursor), leaving time for
+# the status below; hm's own lock skips a run while another is going.
+"$HM" sync --json --budget 8m
 rc=$?
 if [ "$rc" -ne 0 ]; then
   echo "hm-sync: hm sync exit $rc (2 = Postgres unreachable -> 'hm up'; embedder down -> start Ollama; bd failing on every rig)" >&2

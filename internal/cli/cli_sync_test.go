@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sloanahrens/history-man/internal/store"
 	"github.com/sloanahrens/history-man/internal/store/testdb"
 )
 
@@ -157,5 +159,46 @@ func TestSyncCLITextOutput(t *testing.T) {
 		if !bytes.Contains(out.Bytes(), []byte(want)) {
 			t.Fatalf("text output lacks %q:\n%s", want, out.String())
 		}
+	}
+}
+
+// A sync that finds another running skips at once, exit 0, and says so:
+// overlapping runs only duplicate each other's fetching and embedding.
+func TestSyncCLISkipsWhileAnotherRuns(t *testing.T) {
+	dsn := testdb.DSN(t)
+	town(t, dsn)
+	s, err := store.Open(context.Background(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	release, ok, err := s.TryLock(context.Background(), store.SyncLock)
+	if err != nil || !ok {
+		t.Fatalf("%v %v", ok, err)
+	}
+	var out, errb bytes.Buffer
+	if code := Run([]string{"sync", "--json"}, &out, &errb); code != 0 || !strings.Contains(out.String(), `"skipped"`) {
+		t.Fatalf("exit %d stdout %s stderr %s", code, out.String(), errb.String())
+	}
+	out.Reset()
+	if code := Run([]string{"reindex", "--json"}, &out, &errb); code != 0 || !strings.Contains(out.String(), `"skipped"`) {
+		t.Fatalf("reindex: exit %d stdout %s", code, out.String())
+	}
+	release()
+	if code, got, stderr := runSync(t); code != 0 || len(got.Rigs) == 0 {
+		t.Fatalf("after release: exit %d %+v %s", code, got, stderr)
+	}
+}
+
+func TestSyncCLIBudget(t *testing.T) {
+	town(t, testdb.DSN(t))
+	for _, bad := range []string{"0s", "-1m", "soon"} {
+		if code, _, _ := runSync(t, "--budget", bad); code != 2 {
+			t.Fatalf("--budget %s: exit %d, want 2", bad, code)
+		}
+	}
+	var out, errb bytes.Buffer
+	if code := Run([]string{"sync", "--json", "--budget", "1ns"}, &out, &errb); code != 0 || !strings.Contains(out.String(), `"budget_reached": true`) {
+		t.Fatalf("exit %d %s %s", code, out.String(), errb.String())
 	}
 }

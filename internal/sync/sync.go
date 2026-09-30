@@ -23,6 +23,11 @@ type Deps struct {
 	Sources  []source.Source
 	Roots    []config.Root
 	Log      io.Writer
+	// Deadline, when set, is when the run stops taking on work: no more
+	// fetches or embed batches, the cursor left so the next run continues.
+	// The plugin sets it inside the daemon's timeout, so a run finishes
+	// rather than being killed mid-write.
+	Deadline time.Time
 }
 
 // Options narrows a run; empty fields mean all.
@@ -41,13 +46,20 @@ type RigReport struct {
 	// source may fail for one rig and the run carries on; the database is
 	// shared, so its failure fails the run.
 	storeErr bool
+	budget   bool // stopped fetching at the deadline
 }
 
 type Report struct {
 	Rigs        []RigReport `json:"rigs"`
 	Embedded    int         `json:"embedded"`
 	EmbedFailed int         `json:"embed_failed"`
+	// BudgetReached says the run stopped at its Deadline with work left;
+	// the next run continues from the cursor. Not an error.
+	BudgetReached bool `json:"budget_reached,omitempty"`
 }
+
+// past reports whether the run's deadline has passed.
+func (d Deps) past() bool { return !d.Deadline.IsZero() && time.Now().After(d.Deadline) }
 
 const embedBatch = 32
 
@@ -72,6 +84,7 @@ func Run(ctx context.Context, d Deps, o Options) (Report, error) {
 		return rep, err
 	}
 	var whole, storeErrs []string
+sources:
 	for _, src := range d.Sources {
 		if o.Source != "" && src.Name() != o.Source {
 			continue
@@ -82,7 +95,12 @@ func Run(ctx context.Context, d Deps, o Options) (Report, error) {
 			if o.Rig != "" && root.Name != o.Rig {
 				continue
 			}
+			if d.past() {
+				rep.BudgetReached = true
+				break sources
+			}
 			rr := syncOne(ctx, d, src, root)
+			rep.BudgetReached = rep.BudgetReached || rr.budget
 			// Status judges on the latest attempt, failed ones included.
 			// Recording can only fail with the database, which the run
 			// already reports.
@@ -110,6 +128,7 @@ func Run(ctx context.Context, d Deps, o Options) (Report, error) {
 	// through should not wait a whole interval for their vectors.
 	emb, failed, err := EmbedPending(ctx, d)
 	rep.Embedded, rep.EmbedFailed = emb, failed
+	rep.BudgetReached = rep.BudgetReached || d.past()
 	if len(storeErrs) > 0 {
 		return rep, fmt.Errorf("database: %s", storeErrs[0])
 	}
@@ -186,6 +205,15 @@ func syncOne(ctx context.Context, d Deps, src source.Source, root config.Root) R
 			next.IDs[l.ID] = prev
 			continue
 		}
+		if d.past() {
+			// Out of time: keep the previous position so the next run
+			// fetches it; like a failed fetch, the stored document stays.
+			rr.budget = true
+			if prev, ok := cur.IDs[l.ID]; ok {
+				next.IDs[l.ID] = prev
+			}
+			continue
+		}
 		doc, err := src.Fetch(ctx, root, l.ID)
 		if err != nil {
 			// Keep the previous position (or none), so the id is fetched again
@@ -256,6 +284,9 @@ func embedPending(ctx context.Context, d Deps) (done, failed int, err error) {
 	model := d.Embedder.Model()
 	var after int64
 	for {
+		if d.past() {
+			return done, failed, nil // the next run embeds the rest
+		}
 		rows, err := d.Store.ChunksMissingEmbedding(ctx, model, after, embedBatch)
 		if err != nil {
 			return done, failed, err

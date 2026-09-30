@@ -494,3 +494,24 @@ func TestSourceVersionRefetchesOnlyThatSource(t *testing.T) {
 		t.Fatalf("only the document whose render changed is re-chunked: %+v", f)
 	}
 }
+
+// A run past its deadline fetches and embeds nothing more, says so, and
+// leaves the cursor so the next run does the work.
+func TestDeadlineStopsTheRunCleanly(t *testing.T) {
+	e := newEnv(t)
+	write(t, e.bdDir, "list.json", `[{"id":"gt-1","updated_at":"`+t1+`"}]`)
+	write(t, e.bdDir, "show_gt-1.json", show("gt-1", "Dolt hang", "push hung", t1))
+	e.deps.Deadline = time.Now().Add(-time.Second)
+	r, err := e.run(t, hmsync.Options{})
+	if err != nil || !r.BudgetReached || r.Embedded != 0 {
+		t.Fatalf("past deadline: %+v %v", r, err)
+	}
+	if b := report(r, "beads", "gt"); b.Fetched != 0 {
+		t.Fatalf("nothing fetched past the deadline: %+v", r)
+	}
+	e.deps.Deadline = time.Time{}
+	r, err = e.run(t, hmsync.Options{})
+	if err != nil || r.BudgetReached || report(r, "beads", "gt").Fetched != 1 || r.Embedded == 0 {
+		t.Fatalf("the next run does the work: %+v %v", r, err)
+	}
+}

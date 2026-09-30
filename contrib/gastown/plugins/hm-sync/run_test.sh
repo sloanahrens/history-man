@@ -22,12 +22,12 @@ run() { : > "$FAKE_HM_LOG"; HM_BIN="$tmp/bin/hm" "$here/run.sh" >/dev/null 2>&1;
 # healthy: sync then status, exit 0
 run; rc=$?
 [ "$rc" -eq 0 ] || fail "healthy run exit $rc"
-[ "$(sed -n 1p "$FAKE_HM_LOG")" = "sync --json" ] && [ "$(sed -n 2p "$FAKE_HM_LOG")" = "status --json" ] || fail "want sync then status, got: $(cat "$FAKE_HM_LOG")"
+[ "$(sed -n 1p "$FAKE_HM_LOG")" = "sync --json --budget 8m" ] && [ "$(sed -n 2p "$FAKE_HM_LOG")" = "status --json" ] || fail "want sync then status, got: $(cat "$FAKE_HM_LOG")"
 
 # unhealthy/stale status must NOT stop the sync, nor fail the run
 FAKE_STATUS_EXIT=1 run; rc=$?
 [ "$rc" -eq 0 ] || fail "status exit 1 after a good sync must not fail the run (got $rc)"
-grep -q '^sync --json' "$FAKE_HM_LOG" || fail "must sync even when status is unhealthy"
+grep -q '^sync --json --budget 8m' "$FAKE_HM_LOG" || fail "must sync even when status is unhealthy"
 
 # sync failure propagates (Postgres down, embedder down, bd down everywhere)
 FAKE_SYNC_EXIT=2 run; rc=$?

@@ -19,7 +19,7 @@
 {"query": "beads test suite takes hours and leaves orphan dolt servers behind", "expected": [".claude:claude-z0g"]}
 {"query": "why keep embeddings in postgres rather than sqlite", "expected": ["hm:docs/adr/0001-pgvector-over-sqlite.md"]}
 {"query": "the reranker server never starts listening on the mac", "expected": ["hm:hm-0ax", "hm:docs/spikes/2026-09-rerank-runtime.md"]}
-{"query": "gastown database grows to a gigabyte before garbage collection runs", "expected": ["gastown:gt-kfzqa"], "filters": {"status": ["open"]}}
+{"query": "gastown database grows to a gigabyte before garbage collection runs", "expected": ["gastown:gt-kfzqa"]}
 {"query": "witness patrol stops cycling for hours after await-signal", "expected": ["gastown:gt-dnb81"]}
 {"query": "agent memories dumped into every session prime waste tokens", "expected": ["gastown:gt-hp7t"]}
 # Added 2026-09-29 (cases 21-50): sampled beads/docs across rigs, questions written from content before running hm.

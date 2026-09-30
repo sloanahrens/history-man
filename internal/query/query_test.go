@@ -3,6 +3,7 @@ package query
 import (
 	"context"
 	"errors"
+	"math"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -175,4 +176,34 @@ type recordingEmbedder struct {
 func (r *recordingEmbedder) Embed(ctx context.Context, texts []string) ([][]float32, error) {
 	r.texts = append(r.texts, texts...)
 	return r.Embedder.Embed(ctx, texts)
+}
+
+// Retrieval agreement outvotes a small reranker gap: two near-certain hits
+// order by their fused rank, but a clear reranker preference still wins.
+func TestRerankBlendBreaksNearCertainGaps(t *testing.T) {
+	if !(sortKey(0.995, 1.0, 1.0) > sortKey(0.999, 0.2, 1.0)) {
+		t.Fatal("a near-certain hit retrieval ranks first must beat a slightly surer one it ranks last")
+	}
+	if !(sortKey(0.9, 0.2, 1.0) > sortKey(0.01, 1.0, 1.0)) {
+		t.Fatal("a clear reranker preference must still win over retrieval rank")
+	}
+	if sortKey(1, 0, 0) != sortKey(1, 0, 0) || math.IsInf(sortKey(1, 1, 1), 0) || math.IsInf(sortKey(0, 1, 1), 0) {
+		t.Fatal("scores of exactly 0 or 1 must stay finite")
+	}
+}
+
+// The same document stored in two repos takes one slot.
+func TestIdenticalDocumentsTakeOneSlot(t *testing.T) {
+	d := Deps{Reranker: stub.Reranker{}, MinScore: 0}
+	fused := []store.Scored{{ChunkID: 1, DocID: 10, Score: 0.03}, {ChunkID: 2, DocID: 20, Score: 0.02}, {ChunkID: 3, DocID: 30, Score: 0.01}}
+	mk := func(id, rig, body string, cid int64) model.Hit {
+		h := model.Hit{ID: id, Rig: rig, Title: "Design", Body: body}
+		h.SetIDs(cid*10, cid, "design text")
+		return h
+	}
+	loaded := map[int64]model.Hit{1: mk("docs/d.md", "hm", "same body", 1), 2: mk("docs/d.md", ".claude", "same body", 2), 3: mk("docs/e.md", "hm", "other body", 3)}
+	hits, err := rerankAndCut(context.Background(), d, "design", fused, loaded, 6)
+	if err != nil || len(hits) != 2 || hits[0].Rig != "hm" {
+		t.Fatalf("%+v %v", hits, err)
+	}
 }

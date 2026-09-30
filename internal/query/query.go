@@ -5,6 +5,7 @@ package query
 import (
 	"context"
 	"fmt"
+	"math"
 	"sort"
 
 	"github.com/sloanahrens/history-man/internal/chunk"
@@ -16,8 +17,20 @@ import (
 )
 
 const (
-	Candidates = 30
+	// Candidates is each retriever's top-K. 60, not 30: once commits and
+	// verdicts joined the store, near-duplicates of an answer (a commit
+	// restating its bead) crowded it out of a 30-pool before the reranker
+	// ever saw it. A bigger pool only helps with RerankBlend; without it,
+	// more candidates are more confident near-duplicate mistakes.
+	Candidates = 60
 	RRFK       = 60
+	// RerankBlend weighs retrieval agreement into the final order: hits sort
+	// by logit(rerank score) + RerankBlend * fused/maxFused. The reranker's
+	// score is a sigmoid, so 0.99 vs 0.9996 is logit 4.6 vs 7.9 and its order
+	// is its own confidence; the blend lets vector and full-text agreement
+	// outvote a small logit gap. hm eval (74 cases, 2026-09-30): query
+	// recall 0.905 -> 0.937 at every weight from 3 to 8 with 60 candidates.
+	RerankBlend = 4.0
 	// RerankMaxChars caps what the reranker reads per hit. A child is at
 	// most ~1.8 KB; the cap only bites on a very long title.
 	RerankMaxChars = 2400
@@ -114,21 +127,59 @@ func rerankAndCut(ctx context.Context, d Deps, text string, fused []store.Scored
 	if len(scores) != len(hits) {
 		return nil, fmt.Errorf("rerank: %d scores for %d passages", len(scores), len(hits))
 	}
-	kept := make([]model.Hit, 0, len(hits))
-	for i := range hits {
-		hits[i].Score = scores[i]
-		if scores[i] >= d.MinScore {
-			kept = append(kept, hits[i])
-		}
+	fusedOf := make(map[int64]float64, len(fused))
+	maxFused := 0.0
+	for _, s := range fused {
+		fusedOf[s.ChunkID] = s.Score
+		maxFused = math.Max(maxFused, s.Score)
 	}
-	sort.SliceStable(kept, func(i, j int) bool { return kept[i].Score > kept[j].Score })
+	type ranked struct {
+		h   model.Hit
+		key float64
+	}
+	kept := make([]ranked, 0, len(hits))
+	seen := map[string]bool{}
+	for i := range hits {
+		hits[i].Score = scores[i] // shown and cut by MinScore as the reranker gave it
+		if scores[i] < d.MinScore {
+			continue
+		}
+		// The same document stored twice (a doc copied between repos) takes
+		// one slot, not two.
+		dup := hits[i].Title + "\x00" + hits[i].Body
+		if seen[dup] {
+			continue
+		}
+		seen[dup] = true
+		kept = append(kept, ranked{hits[i], sortKey(scores[i], fusedOf[hits[i].ChunkID()], maxFused)})
+	}
+	sort.SliceStable(kept, func(i, j int) bool { return kept[i].key > kept[j].key })
+	out := make([]model.Hit, len(kept))
+	for i := range kept {
+		out[i] = kept[i].h
+	}
+	return cutAndRank(out, limit), nil
+}
+
+// sortKey is the final order: the reranker's logit plus RerankBlend times
+// the hit's fused retrieval score relative to the best one.
+func sortKey(score, fused, maxFused float64) float64 {
+	p := math.Min(math.Max(score, 1e-9), 1-1e-9)
+	key := math.Log(p / (1 - p))
+	if maxFused > 0 {
+		key += RerankBlend * fused / maxFused
+	}
+	return key
+}
+
+func cutAndRank(kept []model.Hit, limit int) []model.Hit {
 	if len(kept) > limit {
 		kept = kept[:limit]
 	}
 	for i := range kept {
 		kept[i].Rank = i + 1
 	}
-	return kept, nil
+	return kept
 }
 
 // capRunes cuts s to at most n bytes without splitting a rune.

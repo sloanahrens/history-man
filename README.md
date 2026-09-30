@@ -107,7 +107,7 @@ last fetch, and `hm status` warns when a clone has gone a day unfetched.
 | `hm up` / `hm down` | start (and migrate) / stop Postgres; `up` reports each runtime as `{status: ok\|unreachable\|skipped, …}` |
 | `hm sync [--rig r] [--source beads\|docs]` | incremental sync: list, fetch changed, chunk, upsert, tombstone what the listing no longer holds, embed. One rig's source failing is reported and the run continues; a database error, or a source failing on every rig, is exit 2 |
 | `hm reindex` | embed pending chunks for the current model, then build its HNSW index |
-| `hm query [filters] <text>` | hybrid vector + full-text top-30, reciprocal rank fusion, rerank, top `--limit` (6) parents with provenance. Filters (repeatable): `--rig --kind --status --label --path --type`; also `--priority n`, `--since/--until` (RFC3339 or YYYY-MM-DD), `--min-score`, `--include-deleted` |
+| `hm query [filters] <text>` | hybrid vector + full-text top-60, reciprocal rank fusion, rerank, then order by the reranker's logit plus retrieval agreement; top `--limit` (6) parents with provenance, identical documents in two repos collapsed. Filters (repeatable): `--rig --kind --status --label --path --type`; also `--priority n`, `--since/--until` (RFC3339 or YYYY-MM-DD), `--min-score`, `--include-deleted` |
 | `hm context --diff <file\|-> [--bead id] [--branch b] [-C dir --range base..head] [--prior-findings f] [--limit 6] [--max-chars 2000]` | related history for a change under review: the beads it names (pinned, `via: ref`), verdicts and commits on the paths it touches (`path`) or mentioning its beads (`bead`), then similar text (`semantic`); at most three per kind. JSON is `{"query": {...}, "hits": [...]}`. Verdicts on the same patch id and the range's own commits are excluded. om calls it (om-sfm) |
 | `hm related [--rig r] [--limit n] <bead-id>` | work near a bead, tagged `dep+semantic`, `semantic`, or `dep` (a 1-hop dependency that did not score) |
 | `hm status` | database and schema, per (source, rig) last sync / failing / stale, stale-model chunks, index, runtimes; `problems[]` (unhealthy, exit 1) and `warnings[]` |
@@ -148,9 +148,15 @@ after the first commits and verdicts sync (1846 commits, 586 verdicts):
 
 Since then: verdict titles lead with their most severe finding (new query cases 9/13), and
 an MR a follow-up names pins that MR's verdicts (change 0.45 → 0.55). At `0ffaaeb`:
-query 0.90, change 0.55, all 0.85. The open gap is reranker saturation (hm-1g5.12): on
-busy topics dozens of candidates score 0.99+, so their order is noise and a commit that
-restates a bead can push the bead out of the top 6.
+query 0.90, change 0.55, all 0.85.
+
+Then ranking (hm-1g5.12): the reranker's 0.99+ scores are confident, not tied (0.99 vs
+0.9996 is logit 4.6 vs 7.9), and it is confidently wrong on near-duplicates, such as a
+commit that restates its bead. Hits now sort by logit + 4 × relative fused retrieval
+score, from 60 candidates per retriever instead of 30. Query recall 0.905 → **0.937**,
+the same at every blend weight from 3 to 8. Change recall 0.545 → 0.682 at weight 4, but
+it moves with the weight (one of 11 cases flipping), so treat it as noise. Query time
+0.83 s → 1.2 s. 100 candidates reached 0.952 at 1.8 s; not taken.
 
 The golden file is a manual benchmark over the real town, not a test fixture: it cannot
 run in CI, and its ids assume that town. It stays strict so the number compares models,

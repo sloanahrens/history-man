@@ -11,7 +11,7 @@ func TestDefaults(t *testing.T) {
 	if c.DatabaseURL != "postgres://hm:hm@localhost:5433/hm" {
 		t.Fatalf("db url %q", c.DatabaseURL)
 	}
-	if c.Embed.Model != "qwen3-embedding:0.6b" || c.Embed.Dim != 1024 {
+	if c.Embed.Model != "qwen3-embedding:4b-q8_0" || c.Embed.Dim != 2560 {
 		t.Fatalf("embed %+v", c.Embed)
 	}
 	if c.Rerank.Provider != "llamacpp" || c.Rerank.URL != "http://localhost:8012" || c.SyncInterval.String() != "15m0s" || c.MinScore != 0.05 {

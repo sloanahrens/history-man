@@ -30,6 +30,10 @@ clean:
 # -b/-ub: llama-server scores each (query, document) pair as one sequence and
 # rejects any longer than the physical batch (default 512 tokens); hm query
 # sends title + matched passage, well under 4096.
+# -c/--cache-ram: memory. The default context is the model's full 40960 tokens
+# and llama-server keeps an 8 GiB prompt cache; together ~16-20 GB resident. A
+# rerank pair is at most 4096 tokens, and no two queries share a prompt, so a
+# 16384-token context and no prompt cache lose nothing.
 rerank-serve:
 	@test -f "$(RERANK_MODEL)" || { \
 		echo "rerank model not found: $(RERANK_MODEL)" >&2; \
@@ -37,4 +41,4 @@ rerank-serve:
 		echo "  curl -sL -o '$(RERANK_MODEL)' '$(RERANK_GGUF_URL)'" >&2; \
 		exit 1; \
 	}
-	llama-server --reranking -m "$(RERANK_MODEL)" --host 127.0.0.1 --port $(RERANK_PORT) -ngl 99 -b 4096 -ub 4096
+	llama-server --reranking -m "$(RERANK_MODEL)" --host 127.0.0.1 --port $(RERANK_PORT) -ngl 99 -b 4096 -ub 4096 -c 16384 --cache-ram 0

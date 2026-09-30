@@ -58,7 +58,7 @@ func Default() Config {
 		TownRoot:    expand("~/gt"),
 		ExtraRepos:  []string{expand("~/.claude")},
 		DocGlobs:    []string{"docs/**/*.md", "CONTEXT.md"},
-		Embed: Provider{Provider: "ollama", Model: "qwen3-embedding:0.6b", URL: "http://localhost:11434", Dim: 1024,
+		Embed: Provider{Provider: "ollama", Model: "qwen3-embedding:4b-q8_0", URL: "http://localhost:11434", Dim: 2560,
 			// Qwen3-Embedding's documented query instruction. hm eval: recall@6
 			// 0.890 -> 0.940 over the 50-case golden file (2026-09-29).
 			QueryPrefix: QwenQueryPrefix},

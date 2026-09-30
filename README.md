@@ -14,7 +14,7 @@ plugin, and a later MCP server are callers.
 
 ```bash
 brew install ollama && brew services start ollama
-ollama pull qwen3-embedding:0.6b          # embeddings — 1024-dim, POST /api/embed
+ollama pull qwen3-embedding:4b-q8_0       # embeddings — 2560-dim, POST /api/embed
 brew install llama.cpp                    # llama-server — the reranker runtime
 mkdir -p ~/.cache/hm/models && curl -sL -o ~/.cache/hm/models/Qwen3-Reranker-0.6B-ggml-Q8_0.gguf \
   https://huggingface.co/ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF/resolve/main/qwen3-reranker-0.6b-q8_0.gguf
@@ -30,9 +30,12 @@ It is a long-lived service: gastown's container gate ignores it (it matches only
 dolt/testcontainers/ryuk containers).
 
 **Reranker.** `make rerank-serve` runs `llama-server --reranking` on the ggml-org GGUF
-with `-ngl 99 -b 4096 -ub 4096` in the foreground. The batch flags matter: llama-server
-scores each (query, passage) pair as one sequence and rejects any longer than its
-physical batch (default 512 tokens) with HTTP 500. hm sends the matched passage — title
+with `-ngl 99 -b 4096 -ub 4096 -c 16384 --cache-ram 0` in the foreground. The batch flags
+matter: llama-server scores each (query, passage) pair as one sequence and rejects any
+longer than its physical batch (default 512 tokens) with HTTP 500. `-c` and `--cache-ram`
+are memory: by default llama-server sizes its KV cache to the model's 40960-token context
+and keeps an 8 GiB prompt cache that reranking never reuses, ~11-14 GB resident; with them,
+~4 GB and the same scores. hm sends the matched passage — title
 plus child, ≤ 2400 bytes — never a whole parent. The first start after a reboot
 compiles Metal shaders through macOS's `MTLCompilerService` and can take minutes under
 load; later starts take seconds. llama.cpp ships no service, so run it in a second
@@ -51,7 +54,7 @@ shown. `hm` never reads the file's absence as an error.
   "extra_repos": ["~/.claude"],
   "exclude_rigs": [],
   "doc_globs": ["docs/**/*.md", "CONTEXT.md"],
-  "embed":  {"provider": "ollama",   "model": "qwen3-embedding:0.6b", "url": "http://localhost:11434", "dim": 1024,
+  "embed":  {"provider": "ollama",   "model": "qwen3-embedding:4b-q8_0", "url": "http://localhost:11434", "dim": 2560,
              "query_prefix": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:"},
   "rerank": {"provider": "llamacpp", "model": "qwen3-reranker-0.6b",  "url": "http://localhost:8012"},
   "sync_interval": "15m",
@@ -66,7 +69,8 @@ per embed model, so changing `embed.model` needs an `hm sync` (to embed) and
 answering from full-text search alone.
 
 `embed.query_prefix` is prepended to queries, never to stored chunks, before embedding.
-The default is Qwen3-Embedding's instruction, which lifted recall@6 from 0.890 to 0.940;
+The default is Qwen3-Embedding's instruction, which lifted recall@6 from 0.890 to 0.940
+(measured with the 0.6B embedder);
 it applies only while `embed.model` is a `qwen3-embedding` model, unless you set
 `query_prefix` yourself (`""` turns it off).
 
@@ -99,19 +103,27 @@ Docs carry `{"repo", "path", "commit"}` and a child `{"heading"}`.
 
 ## Baseline
 
-`hm eval` over `eval/golden.jsonl` (20 hand-written queries against the first full-town
-sync, 2026-09-29: 2011 beads, 367 docs, 21303 chunks; qwen3-embedding:0.6b +
-Qwen3-Reranker-0.6B Q8_0): **mean recall@6 = 0.825** (16 full hits, one half, three
-misses), ~0.4 s per query. The misses are mostly near-duplicate beads, not bad ranking:
+`hm eval` over `eval/golden.jsonl`: 50 hand-written queries against the first full-town
+sync (2026-09-29: 2011 beads, 367 docs, 21337 chunks), all with the query prefix. Query
+time is the mean of three warm queries on an otherwise idle M-series Mac.
 
-- "local ollama polecats run with no hooks or guards at all": gt-hstv (the same bug,
-  filed separately) ranks first; expected gt-be0z is not in the top 6.
-- "messages to the refinery pile up and are never delivered": gt-afa7 and gt-dekkl, the
-  same nudge-queue symptom, rank above the expected gt-9le0e.
-- "rejecting a merge request reopens work that already merged": a genuine miss; other
-  merge-queue beads (gt-ntqf, gt-2usm) outrank the expected gt-pvwy.
-- "tests are slow because macOS scans every new executable" (half): the exec-tax research
-  doc is found; the bead claude-quq is outranked by the test-rewrite plan docs.
+| Embedder | Reranker | recall@6 | query |
+|---|---|---|---|
+| qwen3-embedding:0.6b | Qwen3-Reranker-0.6B Q8_0 | 0.94 | 0.55 s |
+| qwen3-embedding:0.6b | Qwen3-Reranker-4B Q8_0 | 0.96 | 2.5 s |
+| **qwen3-embedding:4b-q8_0** | **Qwen3-Reranker-0.6B Q8_0** | **1.00** | **0.56 s** |
+| qwen3-embedding:4b-q8_0 | Qwen3-Reranker-4B Q8_0 | 1.00 | 2.5 s |
+
+The defaults are the bold row. The larger embedder is what fixed the three misses
+(paraphrased queries whose answer never reached the reranker's 30 candidates); a larger
+reranker then adds nothing but latency. Costs of the 4B embedder: sync embeds ~325 chunks
+a minute (a full re-embed takes about an hour; an incremental sync, seconds), Ollama holds
+it at ~8 GB while loaded, and it needs `halfvec` indexing (pgvector's `vector` HNSW stops
+at 2000 dimensions).
+
+Most of the residual misses before the switch were near-duplicate beads, not bad ranking.
+At 1.00 the golden file no longer separates models; M2 adds harder cases (verdicts,
+commits, diff-driven context).
 
 The golden file is a manual benchmark over the real town, not a test fixture: it cannot
 run in CI, and its ids assume that town. It stays strict so the number compares models,

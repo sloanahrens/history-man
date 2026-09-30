@@ -9,7 +9,6 @@ import (
 
 	"github.com/sloanahrens/history-man/internal/model"
 	"github.com/sloanahrens/history-man/internal/provider/stub"
-	"github.com/sloanahrens/history-man/internal/store"
 	"github.com/sloanahrens/history-man/internal/store/testdb"
 	hmsync "github.com/sloanahrens/history-man/internal/sync"
 )
@@ -194,4 +193,83 @@ func TestContextEmptyPatchIsAnErrorAndNoTermsIsEmpty(t *testing.T) {
 	}
 }
 
-var _ = store.ErrNotFound
+// A verdict that names the bead the change implements is found via bead
+// even when it touches none of the change's paths. (A verdict, not a commit:
+// the path-matched commits already fill the per-kind cap.)
+func TestContextFindsHistoryThatMentionsTheBead(t *testing.T) {
+	d := contextDeps(t)
+	ctx := context.Background()
+	doc := model.Document{Kind: model.KindVerdict, Rig: "gt", SourceID: "cb", Title: "witness: retry push after hang",
+		Body: "witness: retry push after hang", ContentHash: "cb",
+		Metadata: model.Metadata{Paths: []string{"internal/witness/x.go"}, Beads: []string{"gt-1"}}}
+	if _, _, err := d.Store.UpsertDocument(ctx, doc, []model.Chunk{{Ordinal: 0, Text: doc.Body}}); err != nil {
+		t.Fatal(err)
+	}
+	embedPending(t, d)
+	res, err := Context(ctx, d, ContextInput{Patch: []byte(modifyPatch), Beads: []string{"gt-1"}}, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h, ok := byID(res.Hits)["cb"]; !ok || h.Via != ViaBead {
+		var got []string
+		for _, h := range res.Hits {
+			got = append(got, h.ID+"/"+h.Via)
+		}
+		t.Fatalf("want cb via bead; got %v, query %+v", got, res.Query)
+	}
+}
+
+// A document both searches find keeps the more specific label, whichever
+// search scored it higher.
+func TestContextPathLabelWinsOverSemantic(t *testing.T) {
+	d := contextDeps(t)
+	res, err := Context(context.Background(), d, ContextInput{Patch: []byte(modifyPatch)}, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range res.Hits {
+		if strings.HasPrefix(h.ID, "c") && h.Via != ViaPath {
+			t.Fatalf("commit %s touches the path but is labelled %q", h.ID, h.Via)
+		}
+	}
+}
+
+func TestContextProviderFailureIsAnError(t *testing.T) {
+	d := contextDeps(t)
+	d.Embedder = failingEmbedder{testdb.SeedEmbedder()}
+	if _, err := Context(context.Background(), d, ContextInput{Patch: []byte(modifyPatch)}, 6); err == nil {
+		t.Fatal("an embedder failure must be an error")
+	}
+	d = contextDeps(t)
+	d.Reranker = failingReranker{scores: -1}
+	if _, err := Context(context.Background(), d, ContextInput{Patch: []byte(modifyPatch)}, 6); err == nil {
+		t.Fatal("a reranker failure must be an error")
+	}
+}
+
+func TestPatchIDOfANonDiffIsEmptyNotAnError(t *testing.T) {
+	for _, in := range []string{"not a diff at all\n", "just\nsome\nprose\n"} {
+		if id, err := patchID(context.Background(), []byte(in)); err != nil || id != "" {
+			t.Fatalf("%q: id %q err %v", in, id, err)
+		}
+	}
+	t.Setenv("PATH", t.TempDir())
+	if _, err := patchID(context.Background(), []byte(modifyPatch)); err == nil {
+		t.Fatal("no git at all is an error")
+	}
+}
+
+func embedPending(t *testing.T, d Deps) {
+	t.Helper()
+	ctx := context.Background()
+	rows, err := d.Store.ChunksMissingEmbedding(ctx, testdb.SeedModel, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rows {
+		v, _ := d.Embedder.Embed(ctx, []string{hmsync.EmbedText(r.Title, r.Text)})
+		if err := d.Store.PutEmbeddings(ctx, testdb.SeedModel, testdb.SeedDim, []int64{r.ID}, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

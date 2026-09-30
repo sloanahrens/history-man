@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"path"
@@ -18,6 +19,7 @@ import (
 const (
 	ViaRef  = "ref"  // a bead the change names (branch, messages, --bead): pinned first
 	ViaPath = "path" // a verdict or commit on a path the change touches
+	ViaBead = "bead" // a verdict or commit that mentions a bead the change names
 	// ViaSemantic ("semantic") is shared with related: similar by text.
 )
 
@@ -47,11 +49,15 @@ type ContextInput struct {
 	Branch        string   // e.g. polecat/<worker>/<bead>+<nonce>
 	Messages      []string // commit messages of the change
 	PriorFindings []PriorFinding
-	MaxChars      int // body cap per hit; 0 means DefaultMaxChars
+	MaxChars      int // body cap per hit in bytes (never splitting a rune); 0 means DefaultMaxChars
 }
 
 // ContextQuery is what Context searched for, reported so a caller can see
 // why the hits came back.
+//
+// Beads are every named id the store holds (all of them filter the bead
+// search; at most MaxRefs are pinned). An empty PatchID means git could not
+// read the patch as a diff, so no verdict was excluded as the same patch.
 type ContextQuery struct {
 	Text          string   `json:"text"`
 	Paths         []string `json:"paths"`
@@ -134,36 +140,49 @@ func Context(ctx context.Context, d Deps, in ContextInput, limit int) (ContextRe
 	if pid != "" {
 		exclude = []string{pid}
 	}
+	// Each search labels its hits; a document found by more than one keeps
+	// its best score and the most specific label (path, then bead, then
+	// semantic), whichever search scored it higher.
+	history := []string{string(model.KindVerdict), string(model.KindCommit)}
+	searches := []struct {
+		via string
+		f   model.Filter
+		run bool
+	}{
+		{ViaPath, model.Filter{Kinds: history, Paths: p.paths, ExcludePatchIDs: exclude}, len(p.paths) > 0},
+		{ViaBead, model.Filter{Kinds: history, Beads: beads, ExcludePatchIDs: exclude}, len(beads) > 0},
+		{ViaSemantic, model.Filter{ExcludePatchIDs: exclude}, true},
+	}
+	byKey := map[string]int{}
 	var found []model.Hit
-	if text != "" && len(p.paths) > 0 {
-		hits, err := Query(ctx, d, text, model.Filter{Kinds: []string{string(model.KindVerdict), string(model.KindCommit)},
-			Paths: p.paths, ExcludePatchIDs: exclude}, limit)
+	for _, s := range searches {
+		if text == "" || !s.run {
+			continue
+		}
+		hits, err := Query(ctx, d, text, s.f, limit)
 		if err != nil {
 			return res, err
 		}
 		for _, h := range hits {
-			h.Via = ViaPath
-			found = append(found, h)
+			k := hitKey(h)
+			i, ok := byKey[k]
+			if !ok {
+				h.Via = s.via
+				byKey[k] = len(found)
+				found = append(found, h)
+				continue
+			}
+			if h.Score > found[i].Score {
+				found[i].Score = h.Score
+			}
 		}
 	}
-	if text != "" {
-		hits, err := Query(ctx, d, text, model.Filter{ExcludePatchIDs: exclude}, limit)
-		if err != nil {
-			return res, err
-		}
-		for _, h := range hits {
-			h.Via = ViaSemantic
-			found = append(found, h)
-		}
-	}
-	// Best score first; on a tie a path hit beats the same document found
-	// semantically (the stable sort keeps path hits, appended first, ahead).
 	sort.SliceStable(found, func(i, j int) bool { return found[i].Score > found[j].Score })
 
 	seen := map[string]bool{}
 	perKind := map[model.Kind]int{}
 	take := func(h model.Hit) {
-		key := string(h.Kind) + "\x00" + h.Rig + "\x00" + h.ID
+		key := hitKey(h)
 		if seen[key] || perKind[h.Kind] >= MaxPerKind || len(res.Hits) >= limit {
 			return
 		}
@@ -182,6 +201,8 @@ func Context(ctx context.Context, d Deps, in ContextInput, limit int) (ContextRe
 	}
 	return res, nil
 }
+
+func hitKey(h model.Hit) string { return string(h.Kind) + "\x00" + h.Rig + "\x00" + h.ID }
 
 // patch is what parsePatch extracts from a diff.
 type patch struct {
@@ -281,12 +302,17 @@ func beadCandidates(branches, texts []string) []string {
 }
 
 // patchID is git patch-id --stable over the patch, as om computes it for a
-// review (git diff base..head | git patch-id --stable). A patch git cannot
-// read yields "" (nothing excluded), not an error.
+// review (git diff base..head | git patch-id --stable). A patch git reads
+// but finds no diff in, or rejects, yields "" (nothing excluded; the query
+// reports it); git itself missing or killed is an error.
 func patchID(ctx context.Context, b []byte) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", "patch-id", "--stable")
 	cmd.Stdin = bytes.NewReader(b)
 	out, err := cmd.Output()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() > 0 {
+		return "", nil
+	}
 	if err != nil {
 		return "", fmt.Errorf("git patch-id: %w", err)
 	}

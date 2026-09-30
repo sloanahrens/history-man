@@ -146,10 +146,11 @@ after the first commits and verdicts sync (1846 commits, 586 verdicts):
 | change | 11 | 0.45 |
 | all | 74 | 0.84 |
 
-Known gaps behind the misses: a verdict's title carries no subject ("om request_changes
-0.55 — gastown turquoise (3 findings)"), so it matches on its finding lines alone; and a
-fix commit that names the MR it answers (`gt-wisp-sch5`) is not linked to that MR's
-verdicts.
+Since then: verdict titles lead with their most severe finding (new query cases 9/13), and
+an MR a follow-up names pins that MR's verdicts (change 0.45 → 0.55). At `0ffaaeb`:
+query 0.90, change 0.55, all 0.85. The open gap is reranker saturation (hm-1g5.12): on
+busy topics dozens of candidates score 0.99+, so their order is noise and a commit that
+restates a bead can push the bead out of the top 6.
 
 The golden file is a manual benchmark over the real town, not a test fixture: it cannot
 run in CI, and its ids assume that town. It stays strict so the number compares models,

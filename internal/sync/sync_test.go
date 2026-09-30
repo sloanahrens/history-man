@@ -444,3 +444,40 @@ func TestCommitSourceSecondSyncFetchesNothingAndRewriteTombstones(t *testing.T) 
 		t.Fatalf("a backdated late commit must be fetched: %+v %v", c, err)
 	}
 }
+
+// versionedSource is a fixedSource whose renderer has its own version.
+type versionedSource struct {
+	*fixedSource
+	version string
+}
+
+func (v versionedSource) Version() string { return v.version }
+
+// Bumping one source's Version re-fetches and re-renders that source's
+// documents only; others keep their cursor.
+func TestSourceVersionRefetchesOnlyThatSource(t *testing.T) {
+	e := newEnv(t)
+	write(t, e.bdDir, "list.json", `[{"id":"gt-1","updated_at":"`+t1+`"}]`)
+	write(t, e.bdDir, "show_gt-1.json", show("gt-1", "Dolt hang", "push hung", t1))
+	src := versionedSource{&fixedSource{kind: model.KindVerdict, items: map[string]string{"v1": "one", "v2": "two"}}, "1"}
+	e.deps.Sources = append(e.deps.Sources, src)
+	if _, err := e.run(t, hmsync.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := e.run(t, hmsync.Options{})
+	if report(r, "fixed", "gt").Fetched != 0 {
+		t.Fatalf("unchanged version must not refetch: %+v", r)
+	}
+	src.version = "2"
+	e.deps.Sources[len(e.deps.Sources)-1] = src
+	r, err := e.run(t, hmsync.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f := report(r, "fixed", "gt"); f.Fetched != 2 || f.Changed != 2 {
+		t.Fatalf("a new source version re-renders every document: %+v", f)
+	}
+	if b := report(r, "beads", "gt"); b.Fetched != 0 {
+		t.Fatalf("other sources keep their cursor: %+v", b)
+	}
+}

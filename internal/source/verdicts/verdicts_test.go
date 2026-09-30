@@ -190,7 +190,7 @@ func TestFindingUnitsAndRendering(t *testing.T) {
 	if d.Kind != model.KindVerdict || d.Rig != "gastown" || d.SourceID != attemptsID {
 		t.Fatalf("%+v", d)
 	}
-	if d.Title != "om approve 0.68 — gastown jade (4 findings)" {
+	if d.Title != "om approve 0.68: Hand-rolled PATH search drops exec.ErrDot and runs programs from the cwd (+3 more) — gastown jade" {
 		t.Fatalf("title %q", d.Title)
 	}
 	if len(d.Units) != 5 {
@@ -246,7 +246,7 @@ func TestLegacyNoteWithDetailAndNoMR(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.Title != "om approve 0.6 — gastown (4 findings)" {
+	if d.Title != "om approve 0.6: goBuildWholeModule ignores its worktree parameter (+3 more) — gastown" {
 		t.Fatalf("title %q", d.Title)
 	}
 	if !strings.Contains(d.Units[1].Text, "[major] internal/cmd/done_test_verify.go:245 — goBuildWholeModule ignores its worktree parameter — The function takes") {
@@ -403,4 +403,23 @@ func writeScript(t *testing.T, body string) string {
 		t.Fatal(err)
 	}
 	return p
+}
+
+// The title leads with the most severe finding (first of equals), so a
+// verdict is findable by its subject, not only by its finding lines.
+func TestTitleLeadsWithTheMostSevereFinding(t *testing.T) {
+	for _, tc := range []struct {
+		findings []finding
+		want     string
+	}{
+		{[]finding{{Severity: "minor", Title: "small"}, {Severity: "critical", Title: "big"}, {Severity: "critical", Title: "also big"}},
+			"om request_changes 0.4: big (+2 more) — gastown rust"},
+		{[]finding{{Severity: "major", Title: "only one"}}, "om request_changes 0.4: only one — gastown rust"},
+		{[]finding{{Severity: "", Title: ""}, {Severity: "info", Title: "named"}}, "om request_changes 0.4: named (+1 more) — gastown rust"},
+	} {
+		n := note{Rig: "gastown", Worker: "rust", Verdict: "request_changes", Score: 0.4, Findings: tc.findings}
+		if got := title(n); got != tc.want {
+			t.Fatalf("got %q, want %q", got, tc.want)
+		}
+	}
 }

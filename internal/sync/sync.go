@@ -171,11 +171,15 @@ func syncOne(ctx context.Context, d Deps, src source.Source, root config.Root) R
 		return rr
 	}
 
-	if cur.Pipeline != PipelineVersion {
+	pipeline := PipelineVersion
+	if v, ok := src.(source.Versioned); ok {
+		pipeline += "." + v.Version()
+	}
+	if cur.Pipeline != pipeline {
 		cur.IDs = map[string]time.Time{} // written by another pipeline: fetch everything
 	}
 	listed := make(map[string]bool, len(listing))
-	next := store.Cursor{IDs: map[string]time.Time{}, Pipeline: PipelineVersion}
+	next := store.Cursor{IDs: map[string]time.Time{}, Pipeline: pipeline}
 	for _, l := range listing {
 		listed[l.ID] = true
 		if prev, ok := cur.IDs[l.ID]; ok && !l.UpdatedAt.After(prev) {
@@ -195,7 +199,7 @@ func syncOne(ctx context.Context, d Deps, src source.Source, root config.Root) R
 			continue
 		}
 		rr.Fetched++
-		doc.ContentHash = "p" + PipelineVersion + ":" + doc.ContentHash
+		doc.ContentHash = "p" + pipeline + ":" + doc.ContentHash
 		_, changed, err := d.Store.UpsertDocument(ctx, doc, chunk.Split(doc.Units))
 		if err != nil {
 			// The cursor is not written, so this run's stored ids are fetched

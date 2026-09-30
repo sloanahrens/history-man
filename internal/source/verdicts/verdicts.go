@@ -317,19 +317,42 @@ func short(sha string) string {
 	return sha
 }
 
+// Version is the verdict renderer's version, folded into sync's hashes and
+// cursor for this source only; bump it when render changes.
+// 2: titles lead with the most severe finding.
+func (*Verdicts) Version() string { return "2" }
+
+// title leads with the most severe finding's title (the first of equals),
+// so a verdict is findable by its subject rather than only by its finding
+// lines: "om request_changes 0.4: <finding> (+2 more) — gastown rust".
+func title(n note) string {
+	score := strconv.FormatFloat(n.Score, 'f', -1, 64)
+	who := strings.TrimSpace(n.Rig + " " + n.Worker)
+	top := -1
+	for i, f := range n.Findings {
+		if f.Title != "" && (top < 0 || severityRank[f.Severity] > severityRank[n.Findings[top].Severity]) {
+			top = i
+		}
+	}
+	if top < 0 {
+		return fmt.Sprintf("om %s %s — %s (%d findings)", n.Verdict, score, who, len(n.Findings))
+	}
+	subject := n.Findings[top].Title
+	if more := len(n.Findings) - 1; more > 0 {
+		subject += fmt.Sprintf(" (+%d more)", more)
+	}
+	return fmt.Sprintf("om %s %s: %s — %s", n.Verdict, score, subject, who)
+}
+
 func render(root config.Root, id string, vd *verdict) model.Document {
 	n := vd.note
 	rig := n.Rig
 	if rig == "" {
 		rig = root.Name
 	}
+	n.Rig = rig
 	score := strconv.FormatFloat(n.Score, 'f', -1, 64)
-	plural := "findings"
-	if len(n.Findings) == 1 {
-		plural = "finding"
-	}
-	who := strings.TrimSpace(rig + " " + n.Worker)
-	title := fmt.Sprintf("om %s %s — %s (%d %s)", n.Verdict, score, who, len(n.Findings), plural)
+	title := title(n)
 
 	hdr := []string{"om " + n.Verdict + " " + score}
 	if n.Worker != "" {

@@ -15,6 +15,13 @@ type Listing struct {
 	UpdatedAt time.Time
 }
 
+// Versioned is a Source whose rendering has its own version. Sync folds it
+// into that source's content hashes and cursor, so bumping it re-renders
+// that source's documents and no others'.
+type Versioned interface {
+	Version() string
+}
+
 type Source interface {
 	Name() string
 	// Kind is the kind of every document the source produces. Sync diffs the

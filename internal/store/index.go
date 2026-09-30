@@ -11,6 +11,28 @@ import (
 
 var unsafeIdent = regexp.MustCompile(`[^a-z0-9_]+`)
 
+// Index dimension limits of pgvector 0.8 HNSW: vector up to 2000 dims,
+// halfvec up to 4000. Vectors are stored full precision whatever their
+// size; only the index and the search cast to halfvec above 2000.
+const (
+	maxVectorIndexDim  = 2000
+	maxHalfvecIndexDim = 4000
+)
+
+// vectorType is the pgvector type a dim-dimensional model is indexed and
+// searched as, or an error when no HNSW index can hold it.
+func vectorType(dim int) (string, error) {
+	switch {
+	case dim <= 0:
+		return "", fmt.Errorf("dimension %d", dim)
+	case dim <= maxVectorIndexDim:
+		return "vector", nil
+	case dim <= maxHalfvecIndexDim:
+		return "halfvec", nil
+	}
+	return "", fmt.Errorf("%d dimensions exceed pgvector's HNSW limit (%d as halfvec); configure the embedder for fewer (Qwen3-Embedding accepts any size from 32)", dim, maxHalfvecIndexDim)
+}
+
 // indexName is chunk_embeddings_hnsw_<readable model>_<hash>. The hash keeps
 // names distinct for models that sanitise alike ("a:b" vs "a_b"), and the
 // readable part is cut so the whole fits Postgres's 63-byte identifiers,
@@ -40,8 +62,9 @@ func (s *Store) HasIndex(ctx context.Context, model string) (bool, error) {
 // if no valid one exists. It builds concurrently so a running sync can keep
 // writing embeddings.
 func (s *Store) EnsureIndex(ctx context.Context, model string, dim int) (created bool, err error) {
-	if dim <= 0 {
-		return false, fmt.Errorf("ensure index for %s: dimension %d", model, dim)
+	typ, err := vectorType(dim)
+	if err != nil {
+		return false, fmt.Errorf("ensure index for %s: %w", model, err)
 	}
 	// Two reindex runs must not both see "no index": one would drop the
 	// other's build in progress. A session lock on a dedicated connection
@@ -70,9 +93,10 @@ func (s *Store) EnsureIndex(ctx context.Context, model string, dim int) (created
 		return false, err
 	}
 	// CREATE INDEX takes no parameters: the name is built from a hash and
-	// [a-z0-9_], the dimension is an int, and the model is quoted.
-	q := fmt.Sprintf(`create index concurrently %s on chunk_embeddings using hnsw ((embedding::vector(%d)) vector_cosine_ops) where model = %s`,
-		name, dim, quoteLiteral(model))
+	// [a-z0-9_], the type is one of two constants, the dimension is an int,
+	// and the model is quoted.
+	q := fmt.Sprintf(`create index concurrently %s on chunk_embeddings using hnsw ((embedding::%[2]s(%[3]d)) %[2]s_cosine_ops) where model = %[4]s`,
+		name, typ, dim, quoteLiteral(model))
 	if _, err := conn.Exec(ctx, q); err != nil {
 		return false, fmt.Errorf("create index for %s: %w", model, err)
 	}

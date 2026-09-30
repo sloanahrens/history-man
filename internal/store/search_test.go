@@ -88,3 +88,55 @@ func TestVectorQueryUsesThePartialIndex(t *testing.T) {
 		t.Fatalf("vector query does not use the partial index:\n%s", joined)
 	}
 }
+
+// Above 2000 dims the index and the search are halfvec; the query must still
+// be answered from the partial index, and top-1 must still be exact-match.
+func TestHalfvecIndexServesHighDimensionalModels(t *testing.T) {
+	s := testdb.New(t)
+	ctx := context.Background()
+	const dim = 2560
+	doc := model.Document{Kind: model.KindBead, Rig: "gt", SourceID: "gt-1", Title: "t", Body: "b", ContentHash: "h"}
+	if _, _, err := s.UpsertDocument(ctx, doc, []model.Chunk{{Ordinal: 0, Text: "a"}, {Ordinal: 1, Text: "b"}}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.ChunksMissingEmbedding(ctx, "big", 0, 10)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("%v %v", rows, err)
+	}
+	a, b := make([]float32, dim), make([]float32, dim)
+	a[0], b[1] = 1, 1
+	if err := s.PutEmbeddings(ctx, "big", dim, []int64{rows[0].ID, rows[1].ID}, [][]float32{a, b}); err != nil {
+		t.Fatal(err)
+	}
+	if created, err := s.EnsureIndex(ctx, "big", dim); err != nil || !created {
+		t.Fatalf("halfvec index: %v %v", created, err)
+	}
+	got, err := s.VectorTopK(ctx, "big", a, model.Filter{}, 2)
+	if err != nil || len(got) != 2 || got[0].ChunkID != rows[0].ID {
+		t.Fatalf("%+v %v", got, err)
+	}
+	tx, _ := s.Pool().Begin(ctx)
+	defer tx.Rollback(ctx)
+	tx.Exec(ctx, `set local enable_seqscan = off`)
+	plan, err := tx.Query(ctx, "explain "+store.VectorQuery("big", dim), pgvector.NewVector(a), 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	for plan.Next() {
+		var l string
+		plan.Scan(&l)
+		lines = append(lines, l)
+	}
+	plan.Close()
+	if j := strings.Join(lines, "\n"); !strings.Contains(j, "chunk_embeddings_hnsw_big_") {
+		t.Fatalf("halfvec query does not use the index:\n%s", j)
+	}
+}
+
+func TestIndexRefusesDimensionsNoHNSWCanHold(t *testing.T) {
+	s := testdb.New(t)
+	if _, err := s.EnsureIndex(context.Background(), "huge", 4096); err == nil || !strings.Contains(err.Error(), "fewer") {
+		t.Fatalf("err %v", err)
+	}
+}

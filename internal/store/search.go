@@ -80,14 +80,15 @@ func scan(rows pgx.Rows) ([]Scored, error) {
 // vectorQuery is VectorTopK's SQL. The model is inlined as a quoted literal
 // rather than bound: pgx prepares statements, and a generic plan cannot
 // prove the partial index predicate `where model = '<literal>'` against a
-// parameter. The cast to vector(dim) matches the index expression.
-func vectorQuery(mdl string, dim int, cond string) string {
+// parameter. The cast to <typ>(dim) matches the index expression exactly
+// (see EnsureIndex), and the query vector is cast to the same type.
+func vectorQuery(mdl, typ string, dim int, cond string) string {
 	return fmt.Sprintf(`with nearest as materialized (
-		select c.id as cid, d.id as did, e.embedding::vector(%[1]d) <=> $1 as dist
+		select c.id as cid, d.id as did, e.embedding::%[4]s(%[1]d) <=> $1::%[4]s(%[1]d) as dist
 		from chunk_embeddings e join chunks c on c.id = e.chunk_id join documents d on d.id = c.document_id
 		where e.model = %[2]s and %[3]s
-		order by e.embedding::vector(%[1]d) <=> $1 limit $2)
-	select cid, did, 1 - dist from nearest order by dist, cid`, dim, quoteLiteral(mdl), cond)
+		order by e.embedding::%[4]s(%[1]d) <=> $1::%[4]s(%[1]d) limit $2)
+	select cid, did, 1 - dist from nearest order by dist, cid`, dim, quoteLiteral(mdl), cond, typ)
 }
 
 // VectorTopK returns the k chunks nearest vec for model that pass f.
@@ -97,6 +98,10 @@ func vectorQuery(mdl string, dim int, cond string) string {
 // the graph until k rows pass. relaxed_order lets results arrive slightly
 // out of order, which the materialized CTE's outer sort puts right.
 func (s *Store) VectorTopK(ctx context.Context, mdl string, vec []float32, f model.Filter, k int) ([]Scored, error) {
+	typ, err := vectorType(len(vec))
+	if err != nil {
+		return nil, err
+	}
 	cond, args := where(f, 3)
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -106,7 +111,7 @@ func (s *Store) VectorTopK(ctx context.Context, mdl string, vec []float32, f mod
 	if _, err := tx.Exec(ctx, `set local hnsw.iterative_scan = relaxed_order`); err != nil {
 		return nil, err
 	}
-	rows, err := tx.Query(ctx, vectorQuery(mdl, len(vec), cond), append([]any{pgvector.NewVector(vec), k}, args...)...)
+	rows, err := tx.Query(ctx, vectorQuery(mdl, typ, len(vec), cond), append([]any{pgvector.NewVector(vec), k}, args...)...)
 	if err != nil {
 		return nil, err
 	}

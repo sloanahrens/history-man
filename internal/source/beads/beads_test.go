@@ -252,3 +252,43 @@ func TestTitleOnlyBeadHasAHeaderUnit(t *testing.T) {
 		t.Fatalf("header unit %q must hold the title and be a slice of the body", d.Units[0].Text)
 	}
 }
+
+// Dispatch and agent-state bookkeeping lines are dropped from rendered text;
+// a landing record and commit links are history and stay.
+func TestRenderDropsDispatchBoilerplate(t *testing.T) {
+	desc := "attached_molecule: [deleted:gt-wisp-1k3]\n" +
+		"attached_formula: mol-polecat-work\n" +
+		"attached_at: 2026-09-30T07:48:31Z\n" +
+		`attached_vars: ["feature=Witness restarts a polecat","issue=gt-obbx2"]` + "\n" +
+		"dispatched_by: unknown\n" +
+		`formula_vars: ["feature=Witness restarts a polecat"]` + "\n" +
+		"convoy_id: hq-cv-123\n" +
+		"hook_bead: gt-x\nagent_state: idle\n" +
+		"\nThe witness restarts a finished polecat.\n\n" +
+		"LANDING RECORD\nlanded_commit: 32459949\nom_verdict: approve\n" +
+		"commit: 909063e — editorial: carry the finding detail"
+	d := Render(Issue{ID: "gt-obbx2", Title: "Witness restarts a polecat", Status: "closed", Description: desc})
+	for _, gone := range []string{"attached_", "formula_vars", "dispatched_by", "convoy_id", "hook_bead", "agent_state"} {
+		if strings.Contains(d.Body, gone) {
+			t.Fatalf("%q survived:\n%s", gone, d.Body)
+		}
+	}
+	for _, kept := range []string{"The witness restarts a finished polecat.", "landed_commit: 32459949", "om_verdict: approve", "commit: 909063e"} {
+		if !strings.Contains(d.Body, kept) {
+			t.Fatalf("%q dropped:\n%s", kept, d.Body)
+		}
+	}
+	for _, u := range d.Units {
+		if !strings.Contains(d.Body, u.Text) {
+			t.Fatalf("a unit is not a slice of the body: %q", u.Text)
+		}
+	}
+}
+
+// A description that is all bookkeeping leaves no description section.
+func TestRenderAllBoilerplateDescriptionIsEmpty(t *testing.T) {
+	d := Render(Issue{ID: "gt-1", Title: "t", Description: "attached_molecule: x\nattached_formula: y\n"})
+	if strings.Contains(d.Body, "## Description") {
+		t.Fatalf("%s", d.Body)
+	}
+}

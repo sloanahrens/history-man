@@ -20,6 +20,10 @@ type Beads struct{ BD string }
 func (b Beads) Name() string   { return "beads" }
 func (Beads) Kind() model.Kind { return model.KindBead }
 
+// Version is the bead renderer's version (see source.Versioned).
+// 2: dispatch and agent-state bookkeeping lines dropped.
+func (Beads) Version() string { return "2" }
+
 func (b Beads) bin() string {
 	if b.BD == "" {
 		return "bd"

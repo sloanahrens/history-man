@@ -53,7 +53,7 @@ func Render(iss Issue) model.Document {
 	units = append(units, model.Unit{Text: b.String(), Provenance: model.Provenance{Field: "title"}})
 	b.WriteString("\n\n")
 	add := func(field, heading, text string) {
-		text = strings.TrimSpace(text)
+		text = strings.TrimSpace(dropBookkeeping(text))
 		if text == "" {
 			return
 		}
@@ -139,4 +139,33 @@ func noteSections(notes string) []section {
 		out = append(out, cur)
 	}
 	return out
+}
+
+// bookkeeping are the key: value lines gastown writes into beads for its own
+// dispatch and agent state. They are not history (attached_vars repeats the
+// title twice), and in half the town's beads they would outweigh the words
+// that are. A landing record's fields and "commit:" links are history and
+// are not listed.
+var bookkeeping = map[string]bool{
+	"attached_molecule": true, "attached_formula": true, "attached_at": true,
+	"attached_vars": true, "attached_args": true, "formula_vars": true,
+	"dispatched_by": true, "convoy_id": true,
+	"role_type": true, "agent_state": true, "hook_bead": true, "active_mr": true,
+	"cleanup_status": true, "notification_level": true,
+}
+
+// dropBookkeeping removes bookkeeping lines from text.
+func dropBookkeeping(text string) string {
+	if !strings.Contains(text, ": ") {
+		return text
+	}
+	lines := strings.Split(text, "\n")
+	out := lines[:0]
+	for _, l := range lines {
+		if key, _, ok := strings.Cut(l, ": "); ok && bookkeeping[key] {
+			continue
+		}
+		out = append(out, l)
+	}
+	return strings.Join(out, "\n")
 }

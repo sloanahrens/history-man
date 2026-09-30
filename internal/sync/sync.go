@@ -199,7 +199,10 @@ func syncOne(ctx context.Context, d Deps, src source.Source, root config.Root) R
 			continue
 		}
 		rr.Fetched++
-		doc.ContentHash = "p" + pipeline + ":" + doc.ContentHash
+		// The hash carries the global pipeline version only: a source's own
+		// version forces the re-fetch (the cursor above), and only documents
+		// whose render actually changed get new chunks and new vectors.
+		doc.ContentHash = "p" + PipelineVersion + ":" + doc.ContentHash
 		_, changed, err := d.Store.UpsertDocument(ctx, doc, chunk.Split(doc.Units))
 		if err != nil {
 			// The cursor is not written, so this run's stored ids are fetched

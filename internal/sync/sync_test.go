@@ -474,8 +474,10 @@ func TestSourceVersionRefetchesOnlyThatSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f := report(r, "fixed", "gt"); f.Fetched != 2 || f.Changed != 2 {
-		t.Fatalf("a new source version re-renders every document: %+v", f)
+	// Re-fetched, but the render did not change, so nothing is re-chunked:
+	// the version forces a fetch; the content hash alone decides a change.
+	if f := report(r, "fixed", "gt"); f.Fetched != 2 || f.Changed != 0 {
+		t.Fatalf("a new source version re-fetches every document, re-chunking only changed ones: %+v", f)
 	}
 	if b := report(r, "beads", "gt"); b.Fetched != 0 {
 		t.Fatalf("other sources keep their cursor: %+v", b)

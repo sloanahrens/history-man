@@ -170,8 +170,12 @@ a fresh database per test; no model calls; also the plugin's shell tests) ·
 `make lint` (`go vet` + `gofmt`). In the town, run the suite under the container gate:
 `gt slot run --role hm/crew/<you> -- make test`. CI (self-hosted `hm-mac`) does the same.
 
-After changing rendering, unit splitting or the chunker, bump `sync.PipelineVersion`:
-the next sync then re-processes every document once.
+After changing one source's rendering, bump that source's `Version()` (beads, verdicts):
+the next sync re-fetches that source's documents, and only those whose text changed get new
+chunks and vectors. After changing unit splitting or the chunker, which touch every source,
+bump `sync.PipelineVersion`: the next sync re-processes every document once. Install the
+new `hm` before that sync, or the plugin's older `hm` and yours will undo each other's
+re-renders every run.
 
 ## Gastown
 

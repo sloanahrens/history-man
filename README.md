@@ -149,6 +149,10 @@ The baseline is generous (it is told which rig holds the answer), and `bd search
 `--brief`, so its bytes are an upper bound on what an agent would read. `hm` bytes are
 the indented JSON `hm query --json` prints.
 
+Some golden answers are docs, commits or om verdicts, which `bd` cannot return at all. On the
+46 cases whose expected answers are all beads, the keyword agent scores 0.83 and `hm` 1.00,
+so the gap is about 0.17 of recall on bead questions and a cost of 14 calls, not 1.
+
 **M2 cases (2026-09-29).** 13 query cases whose answer is an om verdict or a commit, and
 11 change cases that replay a real review follow-up (the fix commit's range) through
 `hm context`, expecting the earlier `request_changes` verdict it answered. Same defaults,

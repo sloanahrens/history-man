@@ -133,6 +133,9 @@ func readPatch(name string) ([]byte, error) {
 // rangeMessages is the full message and sha of every commit in rng, read
 // in dir (the current directory when empty).
 func rangeMessages(ctx context.Context, dir, rng string) (msgs, shas []string, err error) {
+	if strings.HasPrefix(rng, "-") {
+		return nil, nil, fmt.Errorf("--range %q: not a range", rng)
+	}
 	args := []string{"log", "--format=%H%x1f%B%x00", rng, "--"}
 	if dir != "" {
 		args = append([]string{"-C", dir}, args...)
@@ -170,6 +173,9 @@ func readChange(roots []config.Root) eval.ChangeReader {
 		for _, r := range roots {
 			if r.Name != c.Rig {
 				continue
+			}
+			if strings.HasPrefix(c.Range, "-") {
+				return nil, nil, nil, fmt.Errorf("range %q: not a range", c.Range)
 			}
 			cmd := exec.CommandContext(ctx, "git", "-C", r.Path, "diff", c.Range, "--")
 			cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")

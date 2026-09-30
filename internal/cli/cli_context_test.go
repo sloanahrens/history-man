@@ -138,3 +138,10 @@ func TestContextCLITextOutput(t *testing.T) {
 		}
 	}
 }
+
+func TestContextCLIRangeMustNotLookLikeAnOption(t *testing.T) {
+	seeded(t)
+	if code, _, stderr := runContext(t, ctxPatch, "--diff", "-", "--range", "--output=/tmp/x..HEAD"); code != 2 || !strings.Contains(stderr, "not a range") {
+		t.Fatalf("exit %d %s", code, stderr)
+	}
+}

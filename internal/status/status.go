@@ -5,6 +5,7 @@ package status
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -141,7 +142,11 @@ func fetchWarnings(roots []config.Root, now time.Time) []string {
 			continue
 		}
 		fi, err := os.Stat(filepath.Join(root.Path, ".git", "FETCH_HEAD"))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
 		if err != nil {
+			w = append(w, fmt.Sprintf("commits/%s: cannot tell when the clone was last fetched: %v", root.Name, err))
 			continue
 		}
 		if age := now.Sub(fi.ModTime()); age > FetchMaxAge {

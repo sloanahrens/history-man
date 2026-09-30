@@ -208,6 +208,8 @@ func TestEvalCLIChangeCase(t *testing.T) {
 		t.Fatal(err)
 	}
 	gitCommit(t, rig, "witness: stop the idle loop (gt-2)")
+	base, head := strings.TrimSpace(gitOut(t, rig, "rev-parse", "HEAD~1")), strings.TrimSpace(gitOut(t, rig, "rev-parse", "HEAD"))
+	rng := base + ".." + head
 	p := filepath.Join(t.TempDir(), "g.jsonl")
 	write := func(s string) {
 		t.Helper()
@@ -215,13 +217,28 @@ func TestEvalCLIChangeCase(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write(`{"change":"gt:HEAD~1..HEAD","expected":["gt:gt-2"]}` + "\n")
+	write(`{"change":"gt:` + rng + `","expected":["gt:gt-2"]}` + "\n")
 	var out, errb bytes.Buffer
 	if code := Run([]string{"eval", "--golden", p}, &out, &errb); code != 0 ||
-		!strings.Contains(out.String(), "change gt:HEAD~1..HEAD") || !strings.Contains(out.String(), "change: mean recall@6 = 1.00 (n=1)") {
+		!strings.Contains(out.String(), "change gt:"+rng) || !strings.Contains(out.String(), "change: mean recall@6 = 1.00 (n=1)") {
 		t.Fatalf("exit %d\n%s%s", code, out.String(), errb.String())
 	}
-	for _, bad := range []string{`{"change":"nosuch:HEAD~1..HEAD","expected":["x"]}`, `{"change":"gt:nope..HEAD","expected":["x"]}`} {
+	var res struct {
+		Cases []struct {
+			Query  *string `json:"query"`
+			Change string  `json:"change"`
+		} `json:"cases"`
+		ByType map[string]struct {
+			N          int     `json:"n"`
+			MeanRecall float64 `json:"mean_recall"`
+		} `json:"by_type"`
+	}
+	if code, _ := runJSON(t, &res, "eval", "--golden", p); code != 0 || len(res.Cases) != 1 || res.Cases[0].Change != "gt:"+rng ||
+		res.Cases[0].Query != nil || res.ByType["change"].N != 1 || res.ByType["change"].MeanRecall != 1 {
+		t.Fatalf("json: exit %d %+v", code, res)
+	}
+	missing := strings.Repeat("0", 40)
+	for _, bad := range []string{`{"change":"nosuch:` + rng + `","expected":["x"]}`, `{"change":"gt:` + missing + ".." + head + `","expected":["x"]}`} {
 		write(bad + "\n")
 		if code, _ := runJSON(t, &struct{}{}, "eval", "--golden", p); code != 2 {
 			t.Fatalf("%s: exit %d; want 2", bad, code)

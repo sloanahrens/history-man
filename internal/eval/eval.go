@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 
 	"github.com/sloanahrens/history-man/internal/model"
@@ -101,8 +102,11 @@ func Load(path string) ([]Case, error) {
 		c := Case{Query: l.Query, Expected: dedupe(l.Expected), Line: n}
 		if ch != "" {
 			rig, rng, ok := strings.Cut(ch, ":")
-			if !ok || rig == "" || !strings.Contains(rng, "..") || l.Filters != nil {
-				return nil, fmt.Errorf("%s:%d: a change is \"<rig>:<base>..<head>\" and takes no filters", path, n)
+			base, head, _ := strings.Cut(rng, "..")
+			if !ok || rig == "" || !fullSHA.MatchString(base) || !fullSHA.MatchString(head) || l.Filters != nil {
+				// Full shas: a benchmark must not drift as a branch moves, and
+				// nothing from the file may reach git as an option.
+				return nil, fmt.Errorf("%s:%d: a change is \"<rig>:<base>..<head>\" with full 40-hex shas, and takes no filters", path, n)
 			}
 			c.Change, c.Beads = &Change{Rig: rig, Range: rng}, l.Bead
 		} else if len(l.Bead) > 0 {
@@ -115,6 +119,8 @@ func Load(path string) ([]Case, error) {
 	}
 	return out, sc.Err()
 }
+
+var fullSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 func dedupe(ids []string) []string {
 	seen := map[string]bool{}

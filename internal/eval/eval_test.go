@@ -92,9 +92,9 @@ func TestNoCasesIsZeroNotNaN(t *testing.T) {
 }
 
 func TestLoadChangeCases(t *testing.T) {
-	cases, err := Load(golden(t, `{"change":"gastown:abc..def","bead":["gt-1"],"expected":["gastown:x"]}`+"\n"))
+	cases, err := Load(golden(t, `{"change":"gastown:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa..bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","bead":["gt-1"],"expected":["gastown:x"]}`+"\n"))
 	if err != nil || len(cases) != 1 || cases[0].Change == nil || cases[0].Change.Rig != "gastown" ||
-		cases[0].Change.Range != "abc..def" || len(cases[0].Beads) != 1 {
+		cases[0].Change.Range != "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa..bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" || len(cases[0].Beads) != 1 {
 		t.Fatalf("%+v %v", cases, err)
 	}
 	for _, bad := range []string{
@@ -103,7 +103,9 @@ func TestLoadChangeCases(t *testing.T) {
 		`{"change":"gastown:abc","expected":["x"]}`,
 		`{"change":"gastown:a..b","expected":["x"],"filters":{"rig":["gt"]}}`,
 		`{"query":"q","bead":["gt-1"],"expected":["x"]}`,
-		`{"change":"gastown:a..b","expected":[]}`,
+		`{"change":"gastown:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa..bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","expected":[]}`,
+		`{"change":"gastown:HEAD~1..HEAD","expected":["x"]}`,
+		`{"change":"gastown:--output=/tmp/x..bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","expected":["x"]}`,
 	} {
 		if _, err := Load(golden(t, bad+"\n")); err == nil {
 			t.Fatalf("%s: want an error", bad)
@@ -119,7 +121,7 @@ func TestRunChangeCases(t *testing.T) {
 	s := testdb.New(t)
 	testdb.Seed(t, s)
 	d := query.Deps{Store: s, Embedder: testdb.SeedEmbedder(), Reranker: stub.Reranker{}, MinScore: 0}
-	cases, err := Load(golden(t, `{"change":"gt:a..b","expected":["gt:gt-2"]}`+"\n"+`{"query":"dolt hang","expected":["gt-1"]}`+"\n"))
+	cases, err := Load(golden(t, `{"change":"gt:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa..bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","expected":["gt:gt-2"]}`+"\n"+`{"query":"dolt hang","expected":["gt-1"]}`+"\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +134,7 @@ func TestRunChangeCases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if asked != (Change{Rig: "gt", Range: "a..b"}) || r.Cases[0].Change != "gt:a..b" || r.Cases[0].Recall != 1 {
+	if asked != (Change{Rig: "gt", Range: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa..bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}) || r.Cases[0].Change != "gt:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa..bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" || r.Cases[0].Recall != 1 {
 		t.Fatalf("asked %+v, result %+v", asked, r.Cases[0])
 	}
 	if r.ByType["change"].N != 1 || r.ByType["query"].N != 1 || r.ByType["change"].MeanRecall != 1 {

@@ -515,3 +515,40 @@ func TestDeadlineStopsTheRunCleanly(t *testing.T) {
 		t.Fatalf("the next run does the work: %+v %v", r, err)
 	}
 }
+
+// The deadline passing partway through one rig's listing: what was fetched
+// is recorded, what was skipped is fetched by the next run, and the rig's
+// last-synced time does not move for the unfinished run.
+func TestDeadlineMidListing(t *testing.T) {
+	e := newEnv(t)
+	write(t, e.bdDir, "list.json", `[{"id":"gt-1","updated_at":"`+t1+`"},{"id":"gt-2","updated_at":"`+t1+`"}]`)
+	write(t, e.bdDir, "show_gt-1.json", show("gt-1", "One", "a", t1))
+	write(t, e.bdDir, "show_gt-2.json", show("gt-2", "Two", "b", t1))
+	e.deps.Sources = e.deps.Sources[:1] // beads only
+	deadline := time.Now()
+	calls := 0
+	e.deps.Deadline = deadline
+	e.deps.Now = func() time.Time { // before the deadline for the rig check and the first fetch, after it from then on
+		calls++
+		if calls <= 2 {
+			return deadline.Add(-time.Minute)
+		}
+		return deadline.Add(time.Minute)
+	}
+	r, err := e.run(t, hmsync.Options{})
+	if err != nil || !r.BudgetReached || report(r, "beads", "gt").Fetched != 1 {
+		t.Fatalf("stopped mid-listing: %+v %v", r, err)
+	}
+	cur, err := e.s.GetCursor(context.Background(), "beads", "gt")
+	if err != nil || !cur.RanAt.IsZero() {
+		t.Fatalf("an unfinished run must not count as a sync: %+v %v", cur, err)
+	}
+	e.deps.Deadline, e.deps.Now = time.Time{}, nil
+	r, err = e.run(t, hmsync.Options{})
+	if err != nil || report(r, "beads", "gt").Fetched != 1 || r.BudgetReached {
+		t.Fatalf("the next run fetches only the skipped one: %+v %v", r, err)
+	}
+	if ids := live(t, e.s, model.KindBead, "gt"); len(ids) != 2 {
+		t.Fatalf("both stored: %v", ids)
+	}
+}

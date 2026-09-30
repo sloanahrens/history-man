@@ -176,13 +176,16 @@ func TestSyncCLISkipsWhileAnotherRuns(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("%v %v", ok, err)
 	}
-	var out, errb bytes.Buffer
-	if code := Run([]string{"sync", "--json"}, &out, &errb); code != 0 || !strings.Contains(out.String(), `"skipped"`) {
-		t.Fatalf("exit %d stdout %s stderr %s", code, out.String(), errb.String())
+	code, got, stderr := runSync(t)
+	if code != 0 || got.Rigs == nil || len(got.Rigs) != 0 {
+		t.Fatalf("a skipped sync keeps the report shape: exit %d %+v %s", code, got, stderr)
 	}
-	out.Reset()
-	if code := Run([]string{"reindex", "--json"}, &out, &errb); code != 0 || !strings.Contains(out.String(), `"skipped"`) {
-		t.Fatalf("reindex: exit %d stdout %s", code, out.String())
+	var out, errb bytes.Buffer
+	if code := Run([]string{"sync", "--json"}, &out, &errb); !strings.Contains(out.String(), `"skipped": "another hm sync or reindex is running"`) {
+		t.Fatalf("exit %d stdout %s", code, out.String())
+	}
+	if code := Run([]string{"reindex"}, &out, &errb); code != 2 || !strings.Contains(errb.String(), "retry") {
+		t.Fatalf("reindex while held: exit %d stderr %s", code, errb.String())
 	}
 	release()
 	if code, got, stderr := runSync(t); code != 0 || len(got.Rigs) == 0 {

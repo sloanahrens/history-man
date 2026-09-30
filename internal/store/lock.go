@@ -1,6 +1,9 @@
 package store
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // SyncLock serialises writers of documents and vectors (hm sync, hm
 // reindex): two at once fetch and embed the same work twice.
@@ -24,7 +27,9 @@ func (s *Store) TryLock(ctx context.Context, key int64) (release func(), ok bool
 		return nil, false, nil
 	}
 	return func() {
-		bg := context.WithoutCancel(ctx)
+		// Bounded: closing the connection also frees the lock.
+		bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
 		if _, err := conn.Exec(bg, `select pg_advisory_unlock($1)`, key); err != nil {
 			conn.Conn().Close(bg)
 		}

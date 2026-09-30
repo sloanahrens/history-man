@@ -28,6 +28,8 @@ type Deps struct {
 	// The plugin sets it inside the daemon's timeout, so a run finishes
 	// rather than being killed mid-write.
 	Deadline time.Time
+	// Now is the clock the deadline is read against; nil means time.Now.
+	Now func() time.Time
 }
 
 // Options narrows a run; empty fields mean all.
@@ -56,10 +58,21 @@ type Report struct {
 	// BudgetReached says the run stopped at its Deadline with work left;
 	// the next run continues from the cursor. Not an error.
 	BudgetReached bool `json:"budget_reached,omitempty"`
+	// Skipped says why the run did nothing (another sync held the lock).
+	Skipped string `json:"skipped,omitempty"`
 }
 
 // past reports whether the run's deadline has passed.
-func (d Deps) past() bool { return !d.Deadline.IsZero() && time.Now().After(d.Deadline) }
+func (d Deps) past() bool {
+	if d.Deadline.IsZero() {
+		return false
+	}
+	now := time.Now
+	if d.Now != nil {
+		now = d.Now
+	}
+	return now().After(d.Deadline)
+}
 
 const embedBatch = 32
 
@@ -252,6 +265,11 @@ func syncOne(ctx context.Context, d Deps, src source.Source, root config.Root) R
 		rr.Tombstoned++
 	}
 	next.RanAt = time.Now().UTC()
+	if rr.budget {
+		// Not a completed sync: last-synced stays where it was, so a source
+		// that never finishes inside its budget shows as stale.
+		next.RanAt = cur.RanAt
+	}
 	if err := d.Store.PutCursor(ctx, src.Name(), root.Name, next); err != nil {
 		return rr.failStore("write cursor", err)
 	}

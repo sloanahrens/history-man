@@ -37,9 +37,14 @@ func cmdSync(ctx context.Context, args []string, out *Output) error {
 		return err
 	}
 	defer d.store.Close()
-	release, skipped, err := syncLock(ctx, d, out)
-	if err != nil || skipped {
-		return err
+	release, held, err := d.store.TryLock(ctx, store.SyncLock)
+	if err != nil {
+		return ExitError{2, fmt.Errorf("sync lock: %w", err)}
+	}
+	if !held {
+		// Another run is doing this one's work: say so in the usual report
+		// shape and succeed.
+		return printSync(out, hmsync.Report{Rigs: []hmsync.RigReport{}, Skipped: "another hm sync or reindex is running"})
 	}
 	defer release()
 	deps := hmsync.Deps{Store: d.store, Embedder: d.embedder, Sources: d.sources, Roots: d.roots, Log: os.Stderr}
@@ -58,25 +63,6 @@ func cmdSync(ctx context.Context, args []string, out *Output) error {
 	return nil
 }
 
-// syncLock takes the lock sync and reindex share. When another holds it,
-// the run is skipped: it prints why and succeeds, since the other run is
-// doing this one's work.
-func syncLock(ctx context.Context, d *deps, out *Output) (release func(), skipped bool, err error) {
-	release, ok, err := d.store.TryLock(ctx, store.SyncLock)
-	if err != nil {
-		return nil, false, ExitError{2, fmt.Errorf("sync lock: %w", err)}
-	}
-	if ok {
-		return release, false, nil
-	}
-	const why = "another hm sync or reindex is running"
-	if out.JSON {
-		return nil, true, out.Print(map[string]string{"skipped": why})
-	}
-	_, err = fmt.Fprintln(out.W, "skipped: "+why)
-	return nil, true, err
-}
-
 func printSync(out *Output, rep hmsync.Report) error {
 	if out.JSON {
 		return out.Print(rep)
@@ -88,6 +74,10 @@ func printSync(out *Output, rep hmsync.Report) error {
 		}
 		fmt.Fprintf(out.W, "%-6s %-10s listed=%d fetched=%d changed=%d tombstoned=%d fetch_failed=%d %s\n",
 			r.Source, r.Rig, r.Listed, r.Fetched, r.Changed, r.Tombstoned, r.FetchFailed, status)
+	}
+	if rep.Skipped != "" {
+		_, err := fmt.Fprintln(out.W, "skipped: "+rep.Skipped)
+		return err
 	}
 	budget := ""
 	if rep.BudgetReached {

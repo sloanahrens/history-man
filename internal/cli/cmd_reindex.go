@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/sloanahrens/history-man/internal/store"
 	hmsync "github.com/sloanahrens/history-man/internal/sync"
 )
 
@@ -35,9 +36,13 @@ func cmdReindex(ctx context.Context, args []string, out *Output) error {
 		return err
 	}
 	defer d.store.Close()
-	release, skipped, err := syncLock(ctx, d, out)
-	if err != nil || skipped {
-		return err
+	release, held, err := d.store.TryLock(ctx, store.SyncLock)
+	if err != nil {
+		return ExitError{2, fmt.Errorf("sync lock: %w", err)}
+	}
+	if !held {
+		// Run by hand: doing nothing at exit 0 would read as done.
+		return ExitError{2, fmt.Errorf("another hm sync or reindex is running; retry when it finishes")}
 	}
 	defer release()
 	rep := reindexReport{Model: d.embedder.Model()}

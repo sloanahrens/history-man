@@ -52,6 +52,7 @@ type note struct {
 	Score         float64   `json:"score"`
 	Verdict       string    `json:"verdict"`
 	Findings      []finding `json:"findings"`
+	FindingsCount int       `json:"findings_count"`
 	PriorFindings struct {
 		Resolved   []string `json:"resolved"`
 		Unresolved []string `json:"unresolved"`
@@ -167,6 +168,12 @@ func (v *Verdicts) load(ctx context.Context, root config.Root) (map[string]*verd
 				continue
 			}
 			if len(n.Findings) == 0 {
+				// A clean review has nothing to retrieve. A note that counts
+				// findings but lists none (written before findings were
+				// recorded) has nothing either, but say so.
+				if n.FindingsCount > 0 {
+					v.logf("verdicts %s: skipping note on %s: %d findings counted, none recorded\n", root.Name, p.commit, n.FindingsCount)
+				}
 				continue
 			}
 			if n.HeadSHA == "" {
@@ -207,6 +214,9 @@ func (v *Verdicts) catFile(ctx context.Context, root config.Root, blobs []string
 	for {
 		hdr, err := r.ReadString('\n')
 		if err == io.EOF {
+			if hdr != "" {
+				return nil, fmt.Errorf("cat-file: truncated header %q", hdr)
+			}
 			return out, nil
 		}
 		if err != nil {
@@ -236,7 +246,7 @@ func (v *Verdicts) reachable(ctx context.Context, root config.Root) map[string]b
 		raw, err := v.git(ctx, root, nil, "rev-list", "--ignore-missing", ref)
 		if err != nil {
 			v.logf("verdicts %s: %v\n", root.Name, err)
-			return nil
+			continue // try the next ref
 		}
 		if len(raw) == 0 {
 			continue // ref absent

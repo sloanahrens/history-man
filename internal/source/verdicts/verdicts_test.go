@@ -388,3 +388,19 @@ func TestOneListOneCatFileAtMostOneRevListPerRootPerRun(t *testing.T) {
 		}
 	}
 }
+
+func TestCatFileTruncatedHeaderIsAnError(t *testing.T) {
+	v := &Verdicts{Git: writeScript(t, "printf 'abc blob'")}
+	if _, err := v.catFile(context.Background(), config.Root{GitDir: t.TempDir()}, []string{"abc"}); err == nil {
+		t.Fatal("a stream ending mid-header must be an error")
+	}
+}
+
+func writeScript(t *testing.T, body string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "git")
+	if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}

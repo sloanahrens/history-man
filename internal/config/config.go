@@ -5,6 +5,7 @@ package config
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -157,8 +158,11 @@ func (c Config) Roots() ([]Root, error) {
 		for _, n := range names {
 			path := filepath.Join(c.TownRoot, n, "mayor", "rig")
 			gitDir := filepath.Join(c.TownRoot, n, ".repo.git")
-			if _, err := os.Stat(gitDir); err != nil {
+			if _, err := os.Stat(gitDir); errors.Is(err, os.ErrNotExist) {
 				gitDir = filepath.Join(path, ".git")
+			} else if err != nil {
+				// Not a silent fallback to the clone: its notes are stale.
+				return nil, fmt.Errorf("rig %s: %w", n, err)
 			}
 			out = append(out, Root{Name: n, Path: path, IsRig: true, GitDir: gitDir})
 		}

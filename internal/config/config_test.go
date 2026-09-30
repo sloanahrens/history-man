@@ -98,14 +98,18 @@ func TestQueryPrefixDefaultsOnlyForQwen3Embedding(t *testing.T) {
 // writes om notes there), else the clone's own .git; an extra repo's is its own.
 func TestRootsGitDir(t *testing.T) {
 	town := t.TempDir()
-	os.WriteFile(filepath.Join(town, "rigs.json"), []byte(`{"rigs":{"bare":{},"plain":{}}}`), 0o644)
-	os.MkdirAll(filepath.Join(town, "bare", ".repo.git"), 0o755)
+	if err := os.WriteFile(filepath.Join(town, "rigs.json"), []byte(`{"rigs":{"bare":{},"plain":{}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(town, "bare", ".repo.git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	extra := t.TempDir()
 	c := Default()
 	c.TownRoot, c.ExtraRepos = town, []string{extra}
 	roots, err := c.Roots()
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || len(roots) != 3 {
+		t.Fatalf("roots %+v, err %v", roots, err)
 	}
 	want := map[string]string{
 		"bare":               filepath.Join(town, "bare", ".repo.git"),
@@ -116,5 +120,27 @@ func TestRootsGitDir(t *testing.T) {
 		if want[r.Name] != r.GitDir {
 			t.Fatalf("%s: git dir %q, want %q", r.Name, r.GitDir, want[r.Name])
 		}
+	}
+}
+
+// A .repo.git that cannot be checked is an error, not a quiet fallback to the
+// clone, whose notes are stale.
+func TestRootsGitDirUnreadableIsAnError(t *testing.T) {
+	town := t.TempDir()
+	if err := os.WriteFile(filepath.Join(town, "rigs.json"), []byte(`{"rigs":{"locked":{}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	locked := filepath.Join(town, "locked")
+	if err := os.MkdirAll(locked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(locked, 0o755) })
+	c := Default()
+	c.TownRoot, c.ExtraRepos = town, nil
+	if roots, err := c.Roots(); err == nil {
+		t.Fatalf("want an error, got %+v", roots)
 	}
 }

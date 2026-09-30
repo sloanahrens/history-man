@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/sloanahrens/history-man/internal/store/testdb"
@@ -119,6 +120,14 @@ func TestSyncCLIExit2OnBadFlagsAndUnreachableDB(t *testing.T) {
 func TestSyncCLIUnknownRigIsExit2(t *testing.T) {
 	town(t, testdb.DSN(t))
 	if code, _, stderr := runSync(t, "--rig", "nosuch"); code != 2 || !bytes.Contains([]byte(stderr), []byte(`unknown rig "nosuch"`)) {
+		t.Fatalf("exit %d stderr %q", code, stderr)
+	}
+}
+
+func TestSyncCLIUnknownSourceIsExit2(t *testing.T) {
+	town(t, testdb.DSN(t))
+	code, _, stderr := runSync(t, "--source", "nope")
+	if code != 2 || !strings.Contains(stderr, `unknown source "nope"`) || !strings.Contains(stderr, "beads, docs") {
 		t.Fatalf("exit %d stderr %q", code, stderr)
 	}
 }

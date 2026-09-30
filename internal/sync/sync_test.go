@@ -358,9 +358,11 @@ func (f *fixedSource) Fetch(_ context.Context, root config.Root, id string) (mod
 // diffed against and tombstoned under.
 func TestSourceKindScopesListingAndTombstones(t *testing.T) {
 	e := newEnv(t)
+	write(t, e.bdDir, "list.json", `[{"id":"c1","updated_at":"`+t1+`"}]`)
+	write(t, e.bdDir, "show_c1.json", show("c1", "A bead sharing a commit's id", "x", t1))
 	src := &fixedSource{kind: model.KindCommit, items: map[string]string{"c1": "first", "c2": "second"}}
 	e.deps.Sources = append(e.deps.Sources, src)
-	if _, err := e.run(t, hmsync.Options{Source: "fixed"}); err != nil {
+	if _, err := e.run(t, hmsync.Options{}); err != nil {
 		t.Fatal(err)
 	}
 	if ids := live(t, e.s, model.KindCommit, "gt"); len(ids) != 2 {
@@ -372,6 +374,9 @@ func TestSourceKindScopesListingAndTombstones(t *testing.T) {
 	}
 	if ids := live(t, e.s, model.KindCommit, "gt"); len(ids) != 1 || ids["c2"] == "" {
 		t.Fatalf("after drop: %v", ids)
+	}
+	if ids := live(t, e.s, model.KindBead, "gt"); len(ids) != 1 || ids["c1"] == "" {
+		t.Fatalf("the bead c1 must survive the commit c1's tombstone: %v", ids)
 	}
 }
 

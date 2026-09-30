@@ -49,6 +49,14 @@ func where(f model.Filter, n int) (string, []any) {
 	if len(f.Paths) > 0 {
 		add("d.metadata->'paths' ?| $%d", f.Paths)
 	}
+	if len(f.Beads) > 0 {
+		add("d.metadata->'beads' ?| $%d", f.Beads)
+	}
+	if len(f.ExcludePatchIDs) > 0 {
+		// coalesce: a document with no patch id must pass, and NULL <> all(…)
+		// is NULL, which would drop it.
+		add("coalesce(d.metadata->>'patch_id', '') <> all($%d)", f.ExcludePatchIDs)
+	}
 	if f.Priority != nil {
 		add("(d.metadata->>'priority')::int = $%d", *f.Priority)
 	}

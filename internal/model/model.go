@@ -71,6 +71,10 @@ type Filter struct {
 	Priority                                    *int
 	Since, Until                                *time.Time
 	IncludeDeleted                              bool
+	// Beads keeps documents whose metadata mentions any of these bead ids
+	// (commits and verdicts); ExcludePatchIDs drops documents carrying one of
+	// these patch ids. Both serve hm context, not hm query flags.
+	Beads, ExcludePatchIDs []string
 }
 
 type Hit struct {

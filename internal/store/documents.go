@@ -134,6 +134,28 @@ func (s *Store) DocumentBySource(ctx context.Context, kind model.Kind, rig, sour
 	return d, deleted, err
 }
 
+// DocumentsByBead loads the live bead documents with this id, in any rig,
+// ordered by rig. An id no rig holds is an empty result.
+func (s *Store) DocumentsByBead(ctx context.Context, id string) ([]model.Document, error) {
+	rows, err := s.pool.Query(ctx, `select id from documents where kind='bead' and source_id=$1 and deleted_at is null order by rig`, id)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return nil, err
+	}
+	out := make([]model.Document, 0, len(ids))
+	for _, did := range ids {
+		d, err := s.GetDocument(ctx, did)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, nil
+}
+
 // RigsOfBead lists the rigs holding a bead with this id, live ones first,
 // then by name. Bead ids carry a rig prefix, so more than one is rare.
 func (s *Store) RigsOfBead(ctx context.Context, id string) ([]string, error) {

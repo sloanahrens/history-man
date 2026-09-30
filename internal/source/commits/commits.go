@@ -21,6 +21,7 @@ import (
 	"github.com/sloanahrens/history-man/internal/config"
 	"github.com/sloanahrens/history-man/internal/model"
 	"github.com/sloanahrens/history-man/internal/source"
+	"github.com/sloanahrens/history-man/internal/source/beadref"
 )
 
 // DefaultSkip matches subjects that carry no history: checkpoints,
@@ -44,8 +45,6 @@ const (
 	fileLineCap = 50  // paths named in the body's files: line
 	pathCap     = 200 // paths kept in metadata and provenance
 )
-
-var beadRe = regexp.MustCompile(`\b([a-z]{2,10})-[a-z0-9]{2,8}(\.[0-9]+)?\b`)
 
 // Commits is a pointer source: it caches each root's parsed log from List
 // so the run's Fetches spawn no process. Every List re-reads the log, so a
@@ -257,11 +256,7 @@ func (c *Commits) render(root config.Root, cm commit) model.Document {
 	if len(paths) > pathCap {
 		paths = paths[:pathCap]
 	}
-	allowed := make(map[string]bool, len(c.Prefixes))
-	for _, p := range c.Prefixes {
-		allowed[p] = true
-	}
-	beads := beadIDs(cm.subject+"\n"+body, allowed)
+	beads := beadref.IDs(cm.subject+"\n"+body, beadref.Set(c.Prefixes))
 	sum := sha256.Sum256([]byte(text + "\x00" + strings.Join(beads, ",")))
 	at := cm.at
 	return model.Document{
@@ -272,19 +267,4 @@ func (c *Commits) render(root config.Root, cm commit) model.Document {
 		SourceUpdatedAt: &at,
 		Units:           []model.Unit{{Text: text}},
 	}
-}
-
-// beadIDs returns the distinct bead ids in text, in order of first
-// appearance, whose prefix is allowed; the prefix check is what keeps
-// words like "read-only" out.
-func beadIDs(text string, allowed map[string]bool) []string {
-	var out []string
-	seen := map[string]bool{}
-	for _, m := range beadRe.FindAllStringSubmatch(text, -1) {
-		if allowed[m[1]] && !seen[m[0]] {
-			seen[m[0]] = true
-			out = append(out, m[0])
-		}
-	}
-	return out
 }

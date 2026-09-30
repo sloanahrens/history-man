@@ -23,14 +23,16 @@ import (
 	"github.com/sloanahrens/history-man/internal/config"
 	"github.com/sloanahrens/history-man/internal/model"
 	"github.com/sloanahrens/history-man/internal/source"
+	"github.com/sloanahrens/history-man/internal/source/beadref"
 )
 
 // Verdicts is the verdict source. One value serves one run: List reads every
 // note of a root with one `notes list` and one `cat-file --batch`, and the
 // parsed verdicts are cached so Fetch spawns nothing.
 type Verdicts struct {
-	Git string    // git binary; "git" when empty
-	Log io.Writer // where skipped notes are reported; discarded when nil
+	Git      string    // git binary; "git" when empty
+	Prefixes []string  // bead id prefixes worth recording (see beadref)
+	Log      io.Writer // where skipped notes are reported; discarded when nil
 
 	mu    sync.Mutex
 	cache map[string]map[string]*verdict // git dir → source id → verdict
@@ -75,6 +77,7 @@ type finding struct {
 // copy of it is attached to.
 type verdict struct {
 	note    note
+	beads   []string  // bead ids its reviewed head's and landed commit's messages name
 	updated time.Time // latest reviewed_at across the copies; zero when none has one
 	commit  string    // an annotated commit reachable from the ref, if any
 }
@@ -193,6 +196,7 @@ func (v *Verdicts) load(ctx context.Context, root config.Root) (map[string]*verd
 		for id, cs := range groups {
 			byID[id] = choose(cs, reach)
 		}
+		v.addBeads(ctx, root, byID)
 	}
 	v.mu.Lock()
 	if v.cache == nil {
@@ -320,7 +324,45 @@ func short(sha string) string {
 // Version is the verdict renderer's version, folded into sync's hashes and
 // cursor for this source only; bump it when render changes.
 // 2: titles lead with the most severe finding.
-func (*Verdicts) Version() string { return "2" }
+// 3: Metadata.Beads from the reviewed head's and landed commit's messages.
+func (*Verdicts) Version() string { return "3" }
+
+// addBeads records, on each verdict, the bead ids its reviewed head's and
+// landed commit's messages name (a land commit names its polecat branch's
+// bead). One cat-file for every commit; one git no longer has is skipped.
+// A failed read leaves beads empty: they narrow hm context's bead search,
+// and a verdict without them is still found by path and text.
+func (v *Verdicts) addBeads(ctx context.Context, root config.Root, byID map[string]*verdict) {
+	if len(v.Prefixes) == 0 || len(byID) == 0 {
+		return
+	}
+	var shas []string
+	seen := map[string]bool{}
+	for _, vd := range byID {
+		for _, s := range []string{vd.note.HeadSHA, vd.commit} {
+			if s != "" && !seen[s] {
+				seen[s] = true
+				shas = append(shas, s)
+			}
+		}
+	}
+	sort.Strings(shas)
+	objs, err := v.catFile(ctx, root, shas)
+	if err != nil {
+		v.logf("verdicts %s: reading commit messages for bead ids: %v\n", root.Name, err)
+		return
+	}
+	prefixes := beadref.Set(v.Prefixes)
+	for _, vd := range byID {
+		var text strings.Builder
+		for _, s := range []string{vd.note.HeadSHA, vd.commit} {
+			if _, msg, ok := strings.Cut(string(objs[s]), "\n\n"); ok {
+				text.WriteString(msg + "\n")
+			}
+		}
+		vd.beads = beadref.IDs(text.String(), prefixes)
+	}
+}
 
 // title leads with the most severe finding's title (the first of equals),
 // so a verdict is findable by its subject rather than only by its finding
@@ -431,7 +473,7 @@ func render(root config.Root, id string, vd *verdict) model.Document {
 
 	d := model.Document{
 		Kind: model.KindVerdict, Rig: root.Name, SourceID: id, Title: title, Body: body.String(),
-		Metadata: model.Metadata{Status: n.Verdict, Type: top, Labels: labels, Paths: paths, PatchID: n.PatchID},
+		Metadata: model.Metadata{Status: n.Verdict, Type: top, Labels: labels, Paths: paths, PatchID: n.PatchID, Beads: vd.beads},
 		Provenance: model.Provenance{
 			Rig: root.Name, MR: n.MR, ReviewedSHA: n.HeadSHA, Commit: vd.commit,
 		},

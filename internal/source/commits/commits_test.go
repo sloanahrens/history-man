@@ -323,14 +323,6 @@ func TestOneGitLogPerRootAcrossListAndFetches(t *testing.T) {
 	}
 }
 
-func TestBeadIDs(t *testing.T) {
-	allowed := map[string]bool{"hm": true, "gt": true, "claude": true}
-	got := beadIDs("fix (hm-1g5.2) and claude-quq; read-only, gt-a6g, gt-a6g again, om-cwy, hm-x", allowed)
-	if want := []string{"hm-1g5.2", "claude-quq", "gt-a6g"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("%v; want %v", got, want)
-	}
-}
-
 func TestSubcommandSkipsConfigOptions(t *testing.T) {
 	if got := subcommand([]string{"-c", "log.showSignature=false", "log", "--no-merges", "abc123"}); got != "log" {
 		t.Fatalf("%q", got)

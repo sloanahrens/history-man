@@ -57,7 +57,7 @@ func sourcesFor(cfg config.Config) []source.Source {
 		beads.Beads{BD: os.Getenv("HM_BD")},
 		docs.Docs{Globs: cfg.DocGlobs},
 		&commits.Commits{Prefixes: beadPrefixes(cfg)},
-		&verdicts.Verdicts{Log: os.Stderr},
+		&verdicts.Verdicts{Log: os.Stderr, Prefixes: beadPrefixes(cfg)},
 	}
 }
 

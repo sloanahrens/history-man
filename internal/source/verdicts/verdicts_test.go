@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -339,7 +340,7 @@ func TestFetchUnknownIDIsAnError(t *testing.T) {
 	}
 }
 
-func TestOneListOneCatFileAtMostOneRevListPerRootPerRun(t *testing.T) {
+func TestOneListTwoCatFilesAtMostOneRevListPerRootPerRun(t *testing.T) {
 	r := newRepo(t)
 	rehearsal := r.orphan("rehearsal")
 	a, b := r.commit("a"), r.commit("b")
@@ -355,7 +356,7 @@ func TestOneListOneCatFileAtMostOneRevListPerRootPerRun(t *testing.T) {
 	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	v := &Verdicts{Git: wrapper}
+	v := &Verdicts{Git: wrapper, Prefixes: []string{"gt"}}
 	ls, err := v.List(context.Background(), r.root())
 	if err != nil || len(ls) != 2 {
 		t.Fatalf("%v %v", ls, err)
@@ -376,7 +377,8 @@ func TestOneListOneCatFileAtMostOneRevListPerRootPerRun(t *testing.T) {
 		}
 		return n
 	}
-	if count("notes --ref=om list") != 1 || count("cat-file --batch") != 1 || count("rev-list") > 1 || len(lines) > 3 {
+	// cat-file twice: the note blobs, then the commits they name (for bead ids).
+	if count("notes --ref=om list") != 1 || count("cat-file --batch") != 2 || count("rev-list") > 1 || len(lines) > 4 {
 		t.Fatalf("git invocations:\n%s", raw)
 	}
 	for _, l := range lines {
@@ -423,5 +425,26 @@ func TestTitleLeadsWithTheMostSevereFinding(t *testing.T) {
 		if got := title(n); got != tc.want {
 			t.Fatalf("got %q, want %q", got, tc.want)
 		}
+	}
+}
+
+// A verdict records the beads its landed commit's message names, so hm
+// context's bead search finds the reviews of the bead a change implements.
+// Only known prefixes count, and a message git no longer has is no error.
+func TestVerdictBeadsComeFromItsCommits(t *testing.T) {
+	r := newRepo(t)
+	landed := r.commit("land: polecat/quartz/gt-1ps62+muny7oac onto main\n\nFixes gt-9xyz; read-only mode untouched.")
+	r.publish()
+	r.note(landed, fixture(t, "single.json"))
+	v := &Verdicts{Prefixes: []string{"gt"}}
+	if _, err := v.List(context.Background(), r.root()); err != nil {
+		t.Fatal(err)
+	}
+	d, err := v.Fetch(context.Background(), r.root(), singleID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(d.Metadata.Beads, []string{"gt-1ps62", "gt-9xyz"}) {
+		t.Fatalf("beads %v", d.Metadata.Beads)
 	}
 }

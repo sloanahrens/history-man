@@ -21,7 +21,8 @@ import (
 
 type Docs struct{ Globs []string }
 
-func (Docs) Name() string { return "docs" }
+func (Docs) Name() string     { return "docs" }
+func (Docs) Kind() model.Kind { return model.KindDoc }
 
 // match implements "dir/**/*.md" (any depth under dir) and plain globs.
 func (d Docs) match(rel string) bool {

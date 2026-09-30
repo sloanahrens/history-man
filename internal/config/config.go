@@ -122,6 +122,10 @@ type Root struct {
 	Name  string
 	Path  string
 	IsRig bool
+	// GitDir is where git data for the root is read: a rig's bare
+	// <town>/<rig>/.repo.git when present (the refinery writes om notes
+	// there, and mayor/rig fetches only main), else the clone's own .git.
+	GitDir string
 }
 
 type rigsFile struct {
@@ -151,11 +155,16 @@ func (c Config) Roots() ([]Root, error) {
 		}
 		sort.Strings(names)
 		for _, n := range names {
-			out = append(out, Root{Name: n, Path: filepath.Join(c.TownRoot, n, "mayor", "rig"), IsRig: true})
+			path := filepath.Join(c.TownRoot, n, "mayor", "rig")
+			gitDir := filepath.Join(c.TownRoot, n, ".repo.git")
+			if _, err := os.Stat(gitDir); err != nil {
+				gitDir = filepath.Join(path, ".git")
+			}
+			out = append(out, Root{Name: n, Path: path, IsRig: true, GitDir: gitDir})
 		}
 	}
 	for _, p := range c.ExtraRepos {
-		out = append(out, Root{Name: filepath.Base(p), Path: p})
+		out = append(out, Root{Name: filepath.Base(p), Path: p, GitDir: filepath.Join(p, ".git")})
 	}
 	return out, nil
 }

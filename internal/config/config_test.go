@@ -93,3 +93,28 @@ func TestQueryPrefixDefaultsOnlyForQwen3Embedding(t *testing.T) {
 		}
 	}
 }
+
+// A rig's git dir is the town's bare .repo.git when it has one (the refinery
+// writes om notes there), else the clone's own .git; an extra repo's is its own.
+func TestRootsGitDir(t *testing.T) {
+	town := t.TempDir()
+	os.WriteFile(filepath.Join(town, "rigs.json"), []byte(`{"rigs":{"bare":{},"plain":{}}}`), 0o644)
+	os.MkdirAll(filepath.Join(town, "bare", ".repo.git"), 0o755)
+	extra := t.TempDir()
+	c := Default()
+	c.TownRoot, c.ExtraRepos = town, []string{extra}
+	roots, err := c.Roots()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"bare":               filepath.Join(town, "bare", ".repo.git"),
+		"plain":              filepath.Join(town, "plain", "mayor", "rig", ".git"),
+		filepath.Base(extra): filepath.Join(extra, ".git"),
+	}
+	for _, r := range roots {
+		if want[r.Name] != r.GitDir {
+			t.Fatalf("%s: git dir %q, want %q", r.Name, r.GitDir, want[r.Name])
+		}
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sloanahrens/history-man/internal/config"
 	"github.com/sloanahrens/history-man/internal/model"
@@ -330,5 +331,54 @@ func TestPipelineVersionBumpReprocessesUnchangedSources(t *testing.T) {
 	r, err = e.run(t, hmsync.Options{Source: "docs"})
 	if d := report(r, "docs", "gt"); err != nil || d.Fetched != 0 {
 		t.Fatalf("after the bump settles, back to a no-op: %+v", r)
+	}
+}
+
+// fixedSource is a source of any kind answering from a map of id → title.
+type fixedSource struct {
+	kind  model.Kind
+	items map[string]string
+}
+
+func (f *fixedSource) Name() string     { return "fixed" }
+func (f *fixedSource) Kind() model.Kind { return f.kind }
+func (f *fixedSource) List(context.Context, config.Root) ([]source.Listing, error) {
+	var out []source.Listing
+	for id := range f.items {
+		out = append(out, source.Listing{ID: id, UpdatedAt: time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)})
+	}
+	return out, nil
+}
+func (f *fixedSource) Fetch(_ context.Context, root config.Root, id string) (model.Document, error) {
+	return model.Document{Kind: f.kind, Rig: root.Name, SourceID: id, Title: f.items[id],
+		Units: []model.Unit{{Text: f.items[id] + " body"}}}, nil
+}
+
+// A source's Kind, not its name, decides which documents its listing is
+// diffed against and tombstoned under.
+func TestSourceKindScopesListingAndTombstones(t *testing.T) {
+	e := newEnv(t)
+	src := &fixedSource{kind: model.KindCommit, items: map[string]string{"c1": "first", "c2": "second"}}
+	e.deps.Sources = append(e.deps.Sources, src)
+	if _, err := e.run(t, hmsync.Options{Source: "fixed"}); err != nil {
+		t.Fatal(err)
+	}
+	if ids := live(t, e.s, model.KindCommit, "gt"); len(ids) != 2 {
+		t.Fatalf("commits %v", ids)
+	}
+	delete(src.items, "c1")
+	if _, err := e.run(t, hmsync.Options{Source: "fixed"}); err != nil {
+		t.Fatal(err)
+	}
+	if ids := live(t, e.s, model.KindCommit, "gt"); len(ids) != 1 || ids["c2"] == "" {
+		t.Fatalf("after drop: %v", ids)
+	}
+}
+
+func TestUnknownSourceNamesTheKnownOnes(t *testing.T) {
+	e := newEnv(t)
+	_, err := e.run(t, hmsync.Options{Source: "nope"})
+	if err == nil || !strings.Contains(err.Error(), "beads") || !strings.Contains(err.Error(), "docs") {
+		t.Fatalf("err = %v", err)
 	}
 }

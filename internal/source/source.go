@@ -17,6 +17,9 @@ type Listing struct {
 
 type Source interface {
 	Name() string
+	// Kind is the kind of every document the source produces. Sync diffs the
+	// listing against, and tombstones under, this kind.
+	Kind() model.Kind
 	List(ctx context.Context, root config.Root) ([]Listing, error)
 	Fetch(ctx context.Context, root config.Root, id string) (model.Document, error)
 }

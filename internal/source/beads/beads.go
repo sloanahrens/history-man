@@ -17,7 +17,8 @@ import (
 
 type Beads struct{ BD string }
 
-func (b Beads) Name() string { return "beads" }
+func (b Beads) Name() string   { return "beads" }
+func (Beads) Kind() model.Kind { return model.KindBead }
 
 func (b Beads) bin() string {
 	if b.BD == "" {

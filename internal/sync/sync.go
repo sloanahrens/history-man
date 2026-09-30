@@ -7,11 +7,11 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/sloanahrens/history-man/internal/chunk"
 	"github.com/sloanahrens/history-man/internal/config"
-	"github.com/sloanahrens/history-man/internal/model"
 	"github.com/sloanahrens/history-man/internal/provider"
 	"github.com/sloanahrens/history-man/internal/source"
 	"github.com/sloanahrens/history-man/internal/store"
@@ -59,13 +59,6 @@ const embedBatch = 32
 // another version is ignored, so the next sync fetches and re-processes
 // everything once. A var, not a const, so tests can bump it.
 var PipelineVersion = "1"
-
-func kindOf(src string) model.Kind {
-	if src == "docs" {
-		return model.KindDoc
-	}
-	return model.KindBead
-}
 
 // Run syncs every selected (source, rig) and then embeds pending chunks. A
 // failure in one rig is reported in its RigReport and the run continues.
@@ -132,11 +125,13 @@ func Run(ctx context.Context, d Deps, o Options) (Report, error) {
 func validate(d Deps, o Options) error {
 	if o.Source != "" {
 		ok := false
+		names := make([]string, 0, len(d.Sources))
 		for _, s := range d.Sources {
 			ok = ok || s.Name() == o.Source
+			names = append(names, s.Name())
 		}
 		if !ok {
-			return fmt.Errorf("unknown source %q", o.Source)
+			return fmt.Errorf("unknown source %q (sources: %s)", o.Source, strings.Join(names, ", "))
 		}
 	}
 	if o.Rig != "" {
@@ -153,7 +148,7 @@ func validate(d Deps, o Options) error {
 
 func syncOne(ctx context.Context, d Deps, src source.Source, root config.Root) RigReport {
 	rr := RigReport{Rig: root.Name, Source: src.Name()}
-	kind := kindOf(src.Name())
+	kind := src.Kind()
 	listing, err := src.List(ctx, root)
 	if err != nil {
 		rr.Err = err.Error()

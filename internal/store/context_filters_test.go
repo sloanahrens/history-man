@@ -30,20 +30,49 @@ func TestBeadsAndExcludePatchIDsFilters(t *testing.T) {
 	put(model.KindVerdict, "v1", `{"beads":["gt-1"],"patch_id":"p1"}`)
 	put(model.KindVerdict, "v2", `{"patch_id":"p2"}`)
 	put(model.KindBead, "b1", `{}`)
+	pending, err := s.ChunksMissingEmbedding(ctx, testdb.SeedModel, 0, 100)
+	if err != nil || len(pending) != 5 {
+		t.Fatalf("%d pending, %v", len(pending), err)
+	}
+	var cids []int64
+	var texts []string
+	for _, c := range pending {
+		cids, texts = append(cids, c.ID), append(texts, c.Text)
+	}
+	vecs, _ := testdb.SeedEmbedder().Embed(ctx, texts)
+	if err := s.PutEmbeddings(ctx, testdb.SeedModel, testdb.SeedDim, cids, vecs); err != nil {
+		t.Fatal(err)
+	}
+	q, _ := testdb.SeedEmbedder().Embed(ctx, []string{"dolt"})
+	kinds := map[byte]model.Kind{'c': model.KindCommit, 'v': model.KindVerdict, 'b': model.KindBead}
 
 	ids := func(f model.Filter) map[string]bool {
 		t.Helper()
-		got, err := s.TextTopK(ctx, "dolt", f, 20)
+		byText, err := s.TextTopK(ctx, "dolt", f, 20)
 		if err != nil {
 			t.Fatal(err)
 		}
-		hits, err := s.LoadHits(ctx, chunkIDs(got))
+		byVec, err := s.VectorTopK(ctx, testdb.SeedModel, q[0], f, 20)
 		if err != nil {
 			t.Fatal(err)
 		}
 		out := map[string]bool{}
-		for _, h := range hits {
-			out[h.ID] = true
+		for path, got := range map[string][]store.Scored{"text": byText, "vector": byVec} {
+			hits, err := s.LoadHits(ctx, chunkIDs(got))
+			if err != nil {
+				t.Fatal(err)
+			}
+			seen := map[string]bool{}
+			for _, h := range hits {
+				if h.Kind != kinds[h.ID[0]] {
+					t.Fatalf("%s: %s has kind %s", path, h.ID, h.Kind)
+				}
+				seen[h.ID] = true
+			}
+			if len(out) > 0 && len(seen) != len(out) {
+				t.Fatalf("text and vector paths disagree under %+v: %v vs %v", f, out, seen)
+			}
+			out = seen
 		}
 		return out
 	}
@@ -53,6 +82,7 @@ func TestBeadsAndExcludePatchIDsFilters(t *testing.T) {
 	}{
 		"beads":                 {model.Filter{Beads: []string{"gt-1"}}, []string{"c1", "v1"}},
 		"beads, any of":         {model.Filter{Beads: []string{"gt-1", "gt-2"}}, []string{"c1", "c2", "v1"}},
+		"beads, no match":       {model.Filter{Beads: []string{"gt-9"}}, nil},
 		"beads and kind":        {model.Filter{Beads: []string{"gt-1"}, Kinds: []string{"commit"}}, []string{"c1"}},
 		"exclude patch":         {model.Filter{ExcludePatchIDs: []string{"p1"}}, []string{"c1", "c2", "v2", "b1"}},
 		"exclude keeps no-id":   {model.Filter{ExcludePatchIDs: []string{"p1", "p2"}}, []string{"c1", "c2", "b1"}},

@@ -99,14 +99,21 @@ func (s *Store) SourceIDs(ctx context.Context, kind model.Kind, rig string) (map
 // GetDocument loads one document by row id, tombstoned or not; Units are
 // not stored and come back empty.
 func (s *Store) GetDocument(ctx context.Context, id int64) (model.Document, error) {
-	var d model.Document
-	var meta, prov []byte
-	err := s.pool.QueryRow(ctx, `select kind, rig, source_id, title, body, metadata, provenance, content_hash, source_updated_at
-		from documents where id=$1`, id).Scan(&d.Kind, &d.Rig, &d.SourceID, &d.Title, &d.Body, &meta, &prov, &d.ContentHash, &d.SourceUpdatedAt)
+	d, err := scanDocument(s.pool.QueryRow(ctx, `select `+documentCols+` from documents where id=$1`, id))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return d, fmt.Errorf("document %d: %w", id, ErrNotFound)
 	}
-	if err != nil {
+	return d, err
+}
+
+const documentCols = `id, kind, rig, source_id, title, body, metadata, provenance, content_hash, source_updated_at`
+
+// scanDocument reads one row of documentCols.
+func scanDocument(row pgx.Row) (model.Document, error) {
+	var d model.Document
+	var id int64
+	var meta, prov []byte
+	if err := row.Scan(&id, &d.Kind, &d.Rig, &d.SourceID, &d.Title, &d.Body, &meta, &prov, &d.ContentHash, &d.SourceUpdatedAt); err != nil {
 		return d, err
 	}
 	if err := json.Unmarshal(meta, &d.Metadata); err != nil {
@@ -137,23 +144,21 @@ func (s *Store) DocumentBySource(ctx context.Context, kind model.Kind, rig, sour
 // DocumentsByBead loads the live bead documents with this id, in any rig,
 // ordered by rig. An id no rig holds is an empty result.
 func (s *Store) DocumentsByBead(ctx context.Context, id string) ([]model.Document, error) {
-	rows, err := s.pool.Query(ctx, `select id from documents where kind='bead' and source_id=$1 and deleted_at is null order by rig`, id)
+	rows, err := s.pool.Query(ctx, `select `+documentCols+` from documents
+		where kind='bead' and source_id=$1 and deleted_at is null order by rig`, id)
 	if err != nil {
 		return nil, err
 	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
-	if err != nil {
-		return nil, err
-	}
-	out := make([]model.Document, 0, len(ids))
-	for _, did := range ids {
-		d, err := s.GetDocument(ctx, did)
+	defer rows.Close()
+	out := []model.Document{}
+	for rows.Next() {
+		d, err := scanDocument(rows)
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, d)
 	}
-	return out, nil
+	return out, rows.Err()
 }
 
 // RigsOfBead lists the rigs holding a bead with this id, live ones first,

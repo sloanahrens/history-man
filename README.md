@@ -134,8 +134,22 @@ it at ~8 GB while loaded, and it needs `halfvec` indexing (pgvector's `vector` H
 at 2000 dimensions).
 
 Most of the residual misses before the switch were near-duplicate beads, not bad ranking.
-At 1.00 the golden file no longer separates models; M2 adds harder cases (verdicts,
-commits, diff-driven context).
+
+**M2 cases (2026-09-29).** 13 query cases whose answer is an om verdict or a commit, and
+11 change cases that replay a real review follow-up (the fix commit's range) through
+`hm context`, expecting the earlier `request_changes` verdict it answered. Same defaults,
+after the first commits and verdicts sync (1846 commits, 586 verdicts):
+
+| cases | n | recall@6 |
+|---|---|---|
+| query (50 original + 13 new) | 63 | 0.90 (new: 8/13) |
+| change | 11 | 0.45 |
+| all | 74 | 0.84 |
+
+Known gaps behind the misses: a verdict's title carries no subject ("om request_changes
+0.55 — gastown turquoise (3 findings)"), so it matches on its finding lines alone; and a
+fix commit that names the MR it answers (`gt-wisp-sch5`) is not linked to that MR's
+verdicts.
 
 The golden file is a manual benchmark over the real town, not a test fixture: it cannot
 run in CI, and its ids assume that town. It stays strict so the number compares models,

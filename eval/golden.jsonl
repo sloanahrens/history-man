@@ -53,3 +53,28 @@
 {"query": "witness patrol reports never record which steps ran", "expected": ["gastown:gt-c9g2k"]}
 {"query": "history-man glossary of terms like tombstone and provenance", "expected": ["hm:CONTEXT.md"]}
 {"query": "reaper excludes agent beads by an issue type that no row has", "expected": ["gastown:gt-6csp"]}
+# M2 cases (2026-09-29): verdicts and commits by query, and change cases replaying real review follow-ups.
+{"query": "reviewer caught that a worker session could pretend to be the merge queue by setting an env var before pushing to main", "expected": ["gastown:gt-wisp-rdro:a2ef6115d174b4eecf182ec320d50eda831e01ab"]}
+{"query": "did review ever object that resuming an agent treats a garbled pause file as not paused", "expected": ["gastown:gt-wisp-9uz:cff3d508943e8a7bfa4757938f1cb777a74d3c4a"]}
+{"query": "review complaint that killing a process tree on windows reported success when only part of it died", "expected": ["gastown:gt-wisp-znw:00d9e0e05f528727e8780d4bad7b3efeb7618800"]}
+{"query": "reviewer said the rule blocking gate retry loops also blocked harmless one-liners ending in gt done", "expected": ["gastown:gt-wisp-kbw9:982c5cdaef7bee730ac215433a534f0b5f8ab262"]}
+{"query": "review found that for merge-gate roles the pre-check looked up the binary in a different search path than the one used to launch it", "expected": ["gastown:gt-wisp-g9td:1ab5079017184e64c90e49b2398e5f54b44310d8"]}
+{"query": "review said the deploy script's history lookup could never match because it resolved paths from the working dir instead of the repo top", "expected": ["om:om-wisp-1rq:c62a532ce6866388c5761479d01aa40abb2d6064"]}
+{"query": "reviewer warned a finished but idle boot session would hold up triage for its whole turn budget", "expected": ["gastown:gt-wisp-ybur:e952b560ef165ed3be046207a5ee5af0bda8ced5"]}
+{"query": "when did we fix the join condition that stopped old wisps from ever being cleaned up", "expected": ["gastown:c741e8604b40e0734718194fc63168422d29eaa8"], "filters": {"kind": ["commit"]}}
+{"query": "when did we fix a forced dolt push sending an old stale copy of the database instead of the live server's", "expected": ["beads:2bd2ad79b947e7d9c195b6c379670b43bd401d6d"], "filters": {"kind": ["commit"]}}
+{"query": "when did we switch off the automatic security review that ran on every session", "expected": [".claude:06749ccdcbd0678a1bb187382a5f765068aab8ce"]}
+{"query": "which change made agent shell commands run under bash instead of zsh", "expected": [".claude:c873e3c51d3f93cf7c302e2d250060b962cb49d8"]}
+{"query": "when did we make the reviewer's tools run in the repo passed with -C instead of wherever om was launched", "expected": ["om:9703a420ddb68e18ed025f8f7b10eb8ac0f864d6"], "filters": {"kind": ["commit"]}}
+{"query": "when did we stop the refinery refusing the same merge request forever after main moved, by throwing away old review notes", "expected": ["gastown:5005fa1515c022e314b50878bf8076af434c1b9d"], "filters": {"kind": ["commit"]}}
+{"change": "gastown:d5d6f65d5ed6008fc082ba09e7a59e351b446d66..8eab793858fc25997222665ec1f00958c6b2edcb", "expected": ["gastown:gt-wisp-rdro:a2ef6115d174b4eecf182ec320d50eda831e01ab"]}
+{"change": "gastown:84db772cd2c3084bf70c1f8b5088a32b180cca79..fd8c1efaa82de86a50cb52a9379adc978eddb572", "expected": ["gastown:gt-wisp-sch5:8e9f786573d2050045f813c9e1b356108f465dd4"]}
+{"change": "gastown:2c49a3e3b7433ebbc8faf59872cd6ea0d5d1ec5b..fe2c9c22aa4617be2fc1fda6ae40227c82d26f91", "expected": ["gastown:gt-wisp-g9td:1ab5079017184e64c90e49b2398e5f54b44310d8"]}
+{"change": "gastown:89d82c47a6387789f1261ddcdceb582f76f7d6ee..0f66ffde4537d75d424cf78d5e3bf2a63da282af", "expected": ["gastown:gt-wisp-kbw9:982c5cdaef7bee730ac215433a534f0b5f8ab262"]}
+{"change": "gastown:9073ce41f4ff649b9c23a90a93e222c924f1b1d3..111fd2a1196f13a2883693ee695e46032ebec097", "expected": ["gastown:gt-wisp-ybur:e952b560ef165ed3be046207a5ee5af0bda8ced5"]}
+{"change": "gastown:13a2b6ac4b13e2f8ac31a260139268999265f08a..9519184b9faccde26d44b17a0b741c99970de584", "expected": ["gastown:gt-wisp-7tw:2c86554fb1290c3667e9c0baec93121ddfaea031"]}
+{"change": "gastown:14237bde377a6e1e36e340a1f8164851fe917983..b702368744685d158975f0b90e5a303eb04e9797", "expected": ["gastown:gt-wisp-9uz:cff3d508943e8a7bfa4757938f1cb777a74d3c4a"]}
+{"change": "gastown:a32d923d10950ac94b3302bef242b68c238df780..0569f8376239794f7b15ed6fea7d33272233010d", "expected": ["gastown:gt-wisp-0xaq:8c7eb93a515bcffcc87ff07bbfe6a271158fb8c9"]}
+{"change": "gastown:ae2ff4c71d81e1970db25505644b374d01fec95a..f4a1c1bc28d7a23434e9e91037718b064dfbf418", "expected": ["gastown:gt-wisp-g9td:1ab5079017184e64c90e49b2398e5f54b44310d8", "gastown:fe2c9c22aa4617be2fc1fda6ae40227c82d26f91"]}
+{"change": "om:c62a532ce6866388c5761479d01aa40abb2d6064..f4f8c3c337f18c4f55e7c1fe7661ac055b25a969", "expected": ["om:om-wisp-1rq:c62a532ce6866388c5761479d01aa40abb2d6064"]}
+{"change": "gastown:0afbfa66fb520368295cbaafaa37ea3a8de6efef..2d9656a665e4bdc65be1c9fe377b5fed426be1ca", "expected": ["gastown:gt-wisp-znw:00d9e0e05f528727e8780d4bad7b3efeb7618800"]}

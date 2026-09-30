@@ -16,16 +16,37 @@ import (
 	"github.com/sloanahrens/history-man/internal/query"
 )
 
-// Case is one golden line: {"query": ..., "expected": [ids], "filters": {...}}.
-// An expected id is a hit id — a bead id, or a doc's path within its repo —
-// optionally qualified by rig as "rig:id". A bare id matches a hit from
-// any rig; qualify it where the same id or path exists in several.
+// Case is one golden line, either a query case
+//
+//	{"query": ..., "expected": [ids], "filters": {...}}
+//
+// or a change case, a real landed change replayed through hm context:
+//
+//	{"change": "<rig>:<base>..<head>", "bead": [ids], "expected": [ids]}
+//
+// An expected id is a hit id — a bead id, a doc's path within its repo, a
+// commit sha, a verdict's "<mr>:<head_sha>" — optionally qualified by rig
+// as "rig:id". A bare id matches a hit from any rig; qualify it where the
+// same id or path exists in several.
 type Case struct {
 	Query    string
+	Change   *Change
+	Beads    []string // change cases: --bead
 	Expected []string
 	Filters  model.Filter
 	Line     int
 }
+
+// Change is a range of commits in one rig's repository.
+type Change struct {
+	Rig, Range string
+}
+
+func (c Change) String() string { return c.Rig + ":" + c.Range }
+
+// ChangeReader reads a change's patch, its commit messages and its commit
+// shas from the rig's repository.
+type ChangeReader func(ctx context.Context, c Change) (patch []byte, messages, shas []string, err error)
 
 // caseFilter is the golden file's filter shape. model.Filter has no JSON
 // tags, so decoding into it directly would silently drop every filter.
@@ -41,6 +62,8 @@ type caseFilter struct {
 
 type line struct {
 	Query    string      `json:"query"`
+	Change   string      `json:"change"`
+	Bead     []string    `json:"bead"`
 	Expected []string    `json:"expected"`
 	Filters  *caseFilter `json:"filters"`
 }
@@ -71,10 +94,20 @@ func Load(path string) ([]Case, error) {
 		if dec.More() {
 			return nil, fmt.Errorf("%s:%d: text after the JSON object", path, n)
 		}
-		if strings.TrimSpace(l.Query) == "" || len(l.Expected) == 0 {
-			return nil, fmt.Errorf("%s:%d: a case needs a query and at least one expected id", path, n)
+		q, ch := strings.TrimSpace(l.Query), strings.TrimSpace(l.Change)
+		if (q == "") == (ch == "") || len(l.Expected) == 0 {
+			return nil, fmt.Errorf("%s:%d: a case needs exactly one of query or change, and at least one expected id", path, n)
 		}
 		c := Case{Query: l.Query, Expected: dedupe(l.Expected), Line: n}
+		if ch != "" {
+			rig, rng, ok := strings.Cut(ch, ":")
+			if !ok || rig == "" || !strings.Contains(rng, "..") || l.Filters != nil {
+				return nil, fmt.Errorf("%s:%d: a change is \"<rig>:<base>..<head>\" and takes no filters", path, n)
+			}
+			c.Change, c.Beads = &Change{Rig: rig, Range: rng}, l.Bead
+		} else if len(l.Bead) > 0 {
+			return nil, fmt.Errorf("%s:%d: bead is for change cases", path, n)
+		}
 		if cf := l.Filters; cf != nil {
 			c.Filters = model.Filter{Rigs: cf.Rig, Kinds: cf.Kind, Statuses: cf.Status, Labels: cf.Label, Paths: cf.Path, Types: cf.Type, Priority: cf.Priority}
 		}
@@ -96,7 +129,8 @@ func dedupe(ids []string) []string {
 }
 
 type CaseResult struct {
-	Query    string   `json:"query"`
+	Query    string   `json:"query,omitempty"`
+	Change   string   `json:"change,omitempty"`
 	Line     int      `json:"line"`
 	Expected []string `json:"expected"`
 	Got      []string `json:"got"` // "rig:id" of each hit, best first
@@ -105,22 +139,49 @@ type CaseResult struct {
 }
 
 type Result struct {
-	K          int          `json:"k"`
-	Cases      []CaseResult `json:"cases"`
-	MeanRecall float64      `json:"mean_recall"`
+	K          int                `json:"k"`
+	Cases      []CaseResult       `json:"cases"`
+	MeanRecall float64            `json:"mean_recall"`
+	ByType     map[string]TypeRun `json:"by_type"` // "query", "change"
+}
+
+// TypeRun is the mean over one type of case.
+type TypeRun struct {
+	N          int     `json:"n"`
+	MeanRecall float64 `json:"mean_recall"`
 }
 
 // Run queries each case and scores recall@k = |expected ∩ top-k ids| /
-// |expected|. Any query error stops the run: a failed query is not a miss.
-func Run(ctx context.Context, d query.Deps, cases []Case, k int) (Result, error) {
-	r := Result{K: k, Cases: []CaseResult{}}
+// |expected|. A change case runs hm context over the change read by rc.
+// Any error stops the run: a failed query is not a miss.
+func Run(ctx context.Context, d query.Deps, cases []Case, k int, rc ChangeReader) (Result, error) {
+	r := Result{K: k, Cases: []CaseResult{}, ByType: map[string]TypeRun{}}
 	var sum float64
+	sums := map[string]float64{}
 	for _, c := range cases {
-		hits, err := query.Query(ctx, d, c.Query, c.Filters, k)
-		if err != nil {
-			return r, fmt.Errorf("line %d %q: %w", c.Line, c.Query, err)
-		}
 		cr := CaseResult{Query: c.Query, Line: c.Line, Expected: c.Expected, Got: []string{}}
+		typ := "query"
+		var hits []model.Hit
+		if c.Change != nil {
+			typ, cr.Change = "change", c.Change.String()
+			if rc == nil {
+				return r, fmt.Errorf("line %d %s: no change reader", c.Line, c.Change)
+			}
+			patch, msgs, shas, err := rc(ctx, *c.Change)
+			if err != nil {
+				return r, fmt.Errorf("line %d %s: %w", c.Line, c.Change, err)
+			}
+			res, err := query.Context(ctx, d, query.ContextInput{Patch: patch, Messages: msgs, Commits: shas, Beads: c.Beads}, k)
+			if err != nil {
+				return r, fmt.Errorf("line %d %s: %w", c.Line, c.Change, err)
+			}
+			hits = res.Hits
+		} else {
+			var err error
+			if hits, err = query.Query(ctx, d, c.Query, c.Filters, k); err != nil {
+				return r, fmt.Errorf("line %d %q: %w", c.Line, c.Query, err)
+			}
+		}
 		got := map[string]bool{}
 		for _, h := range hits {
 			q := h.Rig + ":" + h.ID
@@ -134,10 +195,18 @@ func Run(ctx context.Context, d query.Deps, cases []Case, k int) (Result, error)
 		}
 		cr.Recall = float64(cr.Hits) / float64(len(c.Expected))
 		sum += cr.Recall
+		sums[typ] += cr.Recall
+		tr := r.ByType[typ]
+		tr.N++
+		r.ByType[typ] = tr
 		r.Cases = append(r.Cases, cr)
 	}
 	if len(cases) > 0 {
 		r.MeanRecall = sum / float64(len(cases))
+	}
+	for typ, tr := range r.ByType {
+		tr.MeanRecall = sums[typ] / float64(tr.N)
+		r.ByType[typ] = tr
 	}
 	return r, nil
 }

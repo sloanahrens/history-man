@@ -11,6 +11,8 @@ import (
 	"os/exec"
 	"strings"
 
+	"github.com/sloanahrens/history-man/internal/config"
+	"github.com/sloanahrens/history-man/internal/eval"
 	"github.com/sloanahrens/history-man/internal/query"
 )
 
@@ -136,6 +138,7 @@ func rangeMessages(ctx context.Context, dir, rng string) (msgs, shas []string, e
 		args = append([]string{"-C", dir}, args...)
 	}
 	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
 	var errb bytes.Buffer
 	cmd.Stderr = &errb
 	b, err := cmd.Output()
@@ -158,4 +161,27 @@ func rangeMessages(ctx context.Context, dir, rng string) (msgs, shas []string, e
 		return nil, nil, fmt.Errorf("--range %s holds no commits", rng)
 	}
 	return msgs, shas, nil
+}
+
+// readChange is eval's ChangeReader: the diff, messages and shas of a range
+// in a configured root's clone, read without writing to it.
+func readChange(roots []config.Root) eval.ChangeReader {
+	return func(ctx context.Context, c eval.Change) ([]byte, []string, []string, error) {
+		for _, r := range roots {
+			if r.Name != c.Rig {
+				continue
+			}
+			cmd := exec.CommandContext(ctx, "git", "-C", r.Path, "diff", c.Range, "--")
+			cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
+			var errb bytes.Buffer
+			cmd.Stderr = &errb
+			patch, err := cmd.Output()
+			if err != nil {
+				return nil, nil, nil, fmt.Errorf("git diff %s in %s: %w: %s", c.Range, r.Path, err, strings.TrimSpace(errb.String()))
+			}
+			msgs, shas, err := rangeMessages(ctx, r.Path, c.Range)
+			return patch, msgs, shas, err
+		}
+		return nil, nil, nil, fmt.Errorf("unknown rig %q", c.Rig)
+	}
 }

@@ -191,3 +191,40 @@ func TestEvalCLI(t *testing.T) {
 		}
 	}
 }
+
+// A change case replays a range of the rig's clone through hm context; an
+// unknown rig or range is exit 2, not a miss.
+func TestEvalCLIChangeCase(t *testing.T) {
+	seeded(t)
+	var cfg struct {
+		TownRoot string `json:"town_root"`
+	}
+	b, _ := os.ReadFile(os.Getenv("HM_CONFIG"))
+	if err := json.Unmarshal(b, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	rig := filepath.Join(cfg.TownRoot, "gt", "mayor", "rig")
+	if err := os.WriteFile(filepath.Join(rig, "docs", "a.md"), []byte("# A\n\n## S\n\nwitness\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitCommit(t, rig, "witness: stop the idle loop (gt-2)")
+	p := filepath.Join(t.TempDir(), "g.jsonl")
+	write := func(s string) {
+		t.Helper()
+		if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(`{"change":"gt:HEAD~1..HEAD","expected":["gt:gt-2"]}` + "\n")
+	var out, errb bytes.Buffer
+	if code := Run([]string{"eval", "--golden", p}, &out, &errb); code != 0 ||
+		!strings.Contains(out.String(), "change gt:HEAD~1..HEAD") || !strings.Contains(out.String(), "change: mean recall@6 = 1.00 (n=1)") {
+		t.Fatalf("exit %d\n%s%s", code, out.String(), errb.String())
+	}
+	for _, bad := range []string{`{"change":"nosuch:HEAD~1..HEAD","expected":["x"]}`, `{"change":"gt:nope..HEAD","expected":["x"]}`} {
+		write(bad + "\n")
+		if code, _ := runJSON(t, &struct{}{}, "eval", "--golden", p); code != 2 {
+			t.Fatalf("%s: exit %d; want 2", bad, code)
+		}
+	}
+}

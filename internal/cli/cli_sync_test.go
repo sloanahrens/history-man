@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -11,8 +12,9 @@ import (
 	"github.com/sloanahrens/history-man/internal/store/testdb"
 )
 
-// town builds a one-rig town ("gt") with a docs file and a fake bd, and a
-// config pointing hm at dsn with stub providers. Nothing reads the real town.
+// town builds a one-rig town ("gt") with a docs file committed to its
+// clone and a fake bd, and a config pointing hm at dsn with stub providers.
+// Nothing reads the real town.
 func town(t *testing.T, dsn string) (bdDir, rigRoot string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -27,6 +29,7 @@ func town(t *testing.T, dsn string) (bdDir, rigRoot string) {
 	must(os.MkdirAll(filepath.Join(rigRoot, "docs"), 0o755))
 	must(os.WriteFile(filepath.Join(dir, "rigs.json"), []byte(`{"rigs":{"gt":{}}}`), 0o644))
 	must(os.WriteFile(filepath.Join(rigRoot, "docs", "a.md"), []byte("# A\n\n## S\n\ntext\n"), 0o644))
+	gitCommit(t, rigRoot, "add a (gt-1)")
 	must(os.WriteFile(filepath.Join(bdDir, "list.json"), []byte(`[{"id":"gt-1","updated_at":"2026-09-10T10:00:00Z"}]`), 0o644))
 	must(os.WriteFile(filepath.Join(bdDir, "show_gt-1.json"), []byte(`[{"id":"gt-1","title":"Dolt hang","status":"open","issue_type":"bug","priority":1,"description":"push hung","updated_at":"2026-09-10T10:00:00Z"}]`), 0o644))
 	cfg := map[string]any{
@@ -42,6 +45,18 @@ func town(t *testing.T, dsn string) (bdDir, rigRoot string) {
 	t.Setenv("HM_BD", filepath.Join(wd, "..", "source", "beads", "testdata", "fakebd"))
 	t.Setenv("FAKEBD_DIR", bdDir)
 	return bdDir, rigRoot
+}
+
+// gitCommit makes dir a repository (if it is not one) and commits all of it.
+func gitCommit(t *testing.T, dir, msg string) {
+	t.Helper()
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}, {"-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "-m", msg}} {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
 }
 
 type syncOut struct {
@@ -66,13 +81,13 @@ func runSync(t *testing.T, args ...string) (int, syncOut, string) {
 	return code, got, errb.String()
 }
 
-func TestSyncCLIIngestsBeadsAndDocs(t *testing.T) {
+func TestSyncCLIIngestsBeadsDocsAndCommits(t *testing.T) {
 	town(t, testdb.DSN(t))
 	code, got, stderr := runSync(t)
 	if code != 0 {
 		t.Fatalf("exit %d, stderr %s", code, stderr)
 	}
-	if len(got.Rigs) != 2 || got.Rigs[0].Changed != 1 || got.Rigs[1].Changed != 1 || got.Embedded < 2 {
+	if len(got.Rigs) != 3 || got.Rigs[0].Changed != 1 || got.Rigs[1].Changed != 1 || got.Rigs[2].Source != "commits" || got.Rigs[2].Changed != 1 || got.Embedded < 3 {
 		t.Fatalf("%+v", got)
 	}
 	if code, got, _ := runSync(t); code != 0 || got.Embedded != 0 {
@@ -87,7 +102,7 @@ func TestSyncCLIExit2WhenBDFailsEverywhereButReportsDocs(t *testing.T) {
 	if code != 2 {
 		t.Fatalf("exit %d; want 2 (stderr %s)", code, stderr)
 	}
-	if len(got.Rigs) != 2 || got.Rigs[0].Error == "" || got.Rigs[1].Changed != 1 {
+	if len(got.Rigs) != 3 || got.Rigs[0].Error == "" || got.Rigs[1].Changed != 1 || got.Rigs[2].Changed != 1 {
 		t.Fatalf("report must still be printed: %+v", got)
 	}
 }
@@ -127,7 +142,7 @@ func TestSyncCLIUnknownRigIsExit2(t *testing.T) {
 func TestSyncCLIUnknownSourceIsExit2(t *testing.T) {
 	town(t, testdb.DSN(t))
 	code, _, stderr := runSync(t, "--source", "nope")
-	if code != 2 || !strings.Contains(stderr, `unknown source "nope"`) || !strings.Contains(stderr, "beads, docs") {
+	if code != 2 || !strings.Contains(stderr, `unknown source "nope"`) || !strings.Contains(stderr, "beads, docs, commits") {
 		t.Fatalf("exit %d stderr %q", code, stderr)
 	}
 }
@@ -138,7 +153,7 @@ func TestSyncCLITextOutput(t *testing.T) {
 	if code := Run([]string{"sync"}, &out, &errb); code != 0 {
 		t.Fatalf("exit %d: %s", code, errb.String())
 	}
-	for _, want := range []string{"beads  gt", "docs   gt", "changed=1", "embedded="} {
+	for _, want := range []string{"beads  gt", "docs   gt", "commits gt", "changed=1", "embedded="} {
 		if !bytes.Contains(out.Bytes(), []byte(want)) {
 			t.Fatalf("text output lacks %q:\n%s", want, out.String())
 		}

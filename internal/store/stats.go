@@ -19,7 +19,7 @@ type SourceStat struct {
 }
 
 // sourceOfKind maps a document kind to the source that ingests it.
-var sourceOfKind = map[string]string{"bead": "beads", "doc": "docs"}
+var sourceOfKind = map[string]string{"bead": "beads", "doc": "docs", "commit": "commits"}
 
 // SourceStats returns one SourceStat per (source, rig) that has a cursor or
 // documents, keyed by source+"/"+rig.

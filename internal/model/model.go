@@ -38,6 +38,7 @@ type Metadata struct {
 	Labels    []string `json:"labels,omitempty"`
 	Paths     []string `json:"paths,omitempty"`
 	Deps      []string `json:"deps,omitempty"`       // bead ids this bead depends on (beads only)
+	Beads     []string `json:"beads,omitempty"`      // bead ids a commit or verdict names
 	UpdatedAt string   `json:"updated_at,omitempty"` // RFC3339
 }
 

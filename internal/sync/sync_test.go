@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"github.com/sloanahrens/history-man/internal/provider/stub"
 	"github.com/sloanahrens/history-man/internal/source"
 	"github.com/sloanahrens/history-man/internal/source/beads"
+	"github.com/sloanahrens/history-man/internal/source/commits"
 	"github.com/sloanahrens/history-man/internal/source/docs"
 	"github.com/sloanahrens/history-man/internal/store"
 	"github.com/sloanahrens/history-man/internal/store/testdb"
@@ -385,5 +387,46 @@ func TestUnknownSourceNamesTheKnownOnes(t *testing.T) {
 	_, err := e.run(t, hmsync.Options{Source: "nope"})
 	if err == nil || !strings.Contains(err.Error(), "beads") || !strings.Contains(err.Error(), "docs") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func git(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=T", "-c", "user.email=t@example.com"}, args...)...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// Commits are listed in full every run; the cursor alone keeps a second
+// sync from re-fetching them, and a rewrite tombstones the dropped sha.
+func TestCommitSourceSecondSyncFetchesNothingAndRewriteTombstones(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	e := newEnv(t)
+	e.deps.Sources = []source.Source{&commits.Commits{Prefixes: []string{"gt"}}}
+	git(t, e.repo, "init", "-q")
+	git(t, e.repo, "commit", "-q", "--allow-empty", "-m", "first (gt-abc)")
+	git(t, e.repo, "commit", "-q", "--allow-empty", "-m", "second")
+	old := git(t, e.repo, "rev-parse", "HEAD")
+
+	r, err := e.run(t, hmsync.Options{})
+	if c := report(r, "commits", "gt"); err != nil || c.Listed != 2 || c.Fetched != 2 || c.Changed != 2 {
+		t.Fatalf("%+v %v", r, err)
+	}
+	r, err = e.run(t, hmsync.Options{})
+	if c := report(r, "commits", "gt"); err != nil || c.Listed != 2 || c.Fetched != 0 {
+		t.Fatalf("second sync must fetch nothing: %+v %v", c, err)
+	}
+
+	git(t, e.repo, "reset", "-q", "--hard", "HEAD~1")
+	git(t, e.repo, "commit", "-q", "--allow-empty", "-m", "second, rewritten")
+	r, err = e.run(t, hmsync.Options{})
+	if c := report(r, "commits", "gt"); err != nil || c.Fetched != 1 || c.Tombstoned != 1 {
+		t.Fatalf("after rewrite: %+v %v", c, err)
+	}
+	if ids := live(t, e.s, model.KindCommit, "gt"); len(ids) != 2 || ids[old] != "" {
+		t.Fatalf("live commits %v; %s must be gone", ids, old)
 	}
 }

@@ -3,8 +3,13 @@ package cli
 import (
 	"bytes"
 	"context"
+	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/sloanahrens/history-man/internal/config"
 )
 
 func TestRunNoArgsPrintsUsageExit2(t *testing.T) {
@@ -42,5 +47,22 @@ func TestRegisteredCommandExitErrorMapsToCode(t *testing.T) {
 	var out, errb bytes.Buffer
 	if code := Run([]string{"boom"}, &out, &errb); code != 1 {
 		t.Fatalf("code = %d, want 1", code)
+	}
+}
+
+func TestBeadPrefixesComeFromRigsJSONPlusHQAndClaude(t *testing.T) {
+	dir := t.TempDir()
+	rigs := `{"version":1,"rigs":{"gastown":{"beads":{"repo":"","prefix":"gt"}},"hm":{"beads":{"prefix":"hm"}},"bare":{}}}`
+	if err := os.WriteFile(filepath.Join(dir, "rigs.json"), []byte(rigs), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.TownRoot = dir
+	if got, want := beadPrefixes(cfg), []string{"claude", "gt", "hm", "hq"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("%v; want %v", got, want)
+	}
+	cfg.TownRoot = t.TempDir() // no rigs.json
+	if got, want := beadPrefixes(cfg), []string{"claude", "hq"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("%v; want %v", got, want)
 	}
 }

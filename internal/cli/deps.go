@@ -2,13 +2,17 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
+	"sort"
 
 	"github.com/sloanahrens/history-man/internal/config"
 	"github.com/sloanahrens/history-man/internal/provider"
 	"github.com/sloanahrens/history-man/internal/source"
 	"github.com/sloanahrens/history-man/internal/source/beads"
+	"github.com/sloanahrens/history-man/internal/source/commits"
 	"github.com/sloanahrens/history-man/internal/source/docs"
 	"github.com/sloanahrens/history-man/internal/store"
 )
@@ -48,7 +52,39 @@ func loadDeps(ctx context.Context) (*deps, error) {
 
 // sourcesFor is the set of sources every command syncs and reports on.
 func sourcesFor(cfg config.Config) []source.Source {
-	return []source.Source{beads.Beads{BD: os.Getenv("HM_BD")}, docs.Docs{Globs: cfg.DocGlobs}}
+	return []source.Source{
+		beads.Beads{BD: os.Getenv("HM_BD")},
+		docs.Docs{Globs: cfg.DocGlobs},
+		&commits.Commits{Prefixes: beadPrefixes(cfg)},
+	}
+}
+
+// beadPrefixes is every rig's beads.prefix from the town's rigs.json, plus
+// the town (hq) and ~/.claude (claude) trackers: the bead ids a commit
+// message can name. An unreadable rigs.json leaves just those two; Roots
+// reports that file's errors.
+func beadPrefixes(cfg config.Config) []string {
+	set := map[string]bool{"hq": true, "claude": true}
+	var rf struct {
+		Rigs map[string]struct {
+			Beads struct {
+				Prefix string `json:"prefix"`
+			} `json:"beads"`
+		} `json:"rigs"`
+	}
+	if b, err := os.ReadFile(filepath.Join(cfg.TownRoot, "rigs.json")); err == nil && json.Unmarshal(b, &rf) == nil {
+		for _, r := range rf.Rigs {
+			if r.Beads.Prefix != "" {
+				set[r.Beads.Prefix] = true
+			}
+		}
+	}
+	out := make([]string, 0, len(set))
+	for p := range set {
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	return out
 }
 
 func (d *deps) reranker() (provider.Reranker, error) {

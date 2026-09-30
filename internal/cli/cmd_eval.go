@@ -46,7 +46,7 @@ func cmdEval(ctx context.Context, args []string, out *Output) error {
 	if err != nil {
 		return err
 	}
-	res, err := eval.Run(ctx, query.Deps{Store: d.store, Embedder: d.embedder, Reranker: rr, MinScore: d.cfg.MinScore}, cases, *k)
+	res, err := eval.Run(ctx, query.Deps{Store: d.store, Embedder: d.embedder, Reranker: rr, MinScore: d.cfg.MinScore, QueryPrefix: d.cfg.Embed.QueryPrefix}, cases, *k)
 	if err != nil {
 		return ExitError{2, err}
 	}

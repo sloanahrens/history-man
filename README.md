@@ -51,7 +51,8 @@ shown. `hm` never reads the file's absence as an error.
   "extra_repos": ["~/.claude"],
   "exclude_rigs": [],
   "doc_globs": ["docs/**/*.md", "CONTEXT.md"],
-  "embed":  {"provider": "ollama",   "model": "qwen3-embedding:0.6b", "url": "http://localhost:11434", "dim": 1024},
+  "embed":  {"provider": "ollama",   "model": "qwen3-embedding:0.6b", "url": "http://localhost:11434", "dim": 1024,
+             "query_prefix": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:"},
   "rerank": {"provider": "llamacpp", "model": "qwen3-reranker-0.6b",  "url": "http://localhost:8012"},
   "sync_interval": "15m",
   "min_score": 0.05
@@ -59,7 +60,9 @@ shown. `hm` never reads the file's absence as an error.
 ```
 
 Rigs come from `<town_root>/rigs.json`; each is read at `<town_root>/<rig>/mayor/rig`.
-`extra_repos` adds non-rig roots. `HM_BD` overrides the `bd` binary. Vectors are stored
+`embed.query_prefix` is prepended to queries (never to stored chunks) before embedding;
+it is Qwen3-Embedding's instruction and lifted recall@6 from 0.890 to 0.940. Set it to
+`""` when switching to an embedder not trained with one. `extra_repos` adds non-rig roots. `HM_BD` overrides the `bd` binary. Vectors are stored
 per embed model, so changing `embed.model` needs an `hm sync` (to embed) and
 `hm reindex` (to index); until the sync, `hm query` exits 2 naming the fix rather than
 answering from full-text search alone.

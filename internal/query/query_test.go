@@ -62,11 +62,14 @@ func TestRerankerReadsTitledPassages(t *testing.T) {
 	}
 }
 
-type recordingReranker struct{ docs []string }
+type recordingReranker struct {
+	docs  []string
+	query string
+}
 
 func (r *recordingReranker) Model() string { return "rec" }
 func (r *recordingReranker) Rerank(ctx context.Context, q string, docs []string) ([]float64, error) {
-	r.docs = append(r.docs, docs...)
+	r.docs, r.query = append(r.docs, docs...), q
 	return stub.Reranker{}.Rerank(ctx, q, docs)
 }
 
@@ -146,4 +149,30 @@ func TestQueryRefusesAModelWithNoVectors(t *testing.T) {
 	if hits, err := Query(context.Background(), empty, "dolt", model.Filter{}, 6); err != nil || len(hits) != 0 {
 		t.Fatalf("empty store: %v %v", hits, err)
 	}
+}
+
+// The query prefix reaches the embedder only; full-text search and the
+// reranker get the bare query.
+func TestQueryPrefixIsForTheEmbedderOnly(t *testing.T) {
+	d := deps(t)
+	rec := &recordingEmbedder{Embedder: testdb.SeedEmbedder()}
+	rr := &recordingReranker{}
+	d.Embedder, d.Reranker, d.QueryPrefix = rec, rr, "Instruct: find it\nQuery:"
+	hits, err := Query(context.Background(), d, "dolt hang", model.Filter{}, 6)
+	if err != nil || len(hits) == 0 || hits[0].ID != "gt-1" {
+		t.Fatalf("%+v %v", hits, err)
+	}
+	if len(rec.texts) != 1 || rec.texts[0] != "Instruct: find it\nQuery:dolt hang" || rr.query != "dolt hang" {
+		t.Fatalf("embedded %q, reranked %q", rec.texts, rr.query)
+	}
+}
+
+type recordingEmbedder struct {
+	stub.Embedder
+	texts []string
+}
+
+func (r *recordingEmbedder) Embed(ctx context.Context, texts []string) ([][]float32, error) {
+	r.texts = append(r.texts, texts...)
+	return r.Embedder.Embed(ctx, texts)
 }

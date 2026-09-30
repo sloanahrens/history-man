@@ -36,7 +36,7 @@ func cmdRelated(ctx context.Context, args []string, out *Output) error {
 	if err != nil {
 		return err
 	}
-	hits, err := query.Related(ctx, query.Deps{Store: d.store, Embedder: d.embedder, Reranker: rr, MinScore: d.cfg.MinScore},
+	hits, err := query.Related(ctx, query.Deps{Store: d.store, Embedder: d.embedder, Reranker: rr, MinScore: d.cfg.MinScore, QueryPrefix: d.cfg.Embed.QueryPrefix},
 		fs.Arg(0), *rig, *limit)
 	if err != nil {
 		return ExitError{2, err}

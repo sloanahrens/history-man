@@ -28,6 +28,9 @@ type Deps struct {
 	Embedder provider.Embedder
 	Reranker provider.Reranker
 	MinScore float64 // hits reranked below this are dropped; 0 keeps everything
+	// QueryPrefix is prepended to the query text for embedding only (full-text
+	// search and the reranker see the bare query). See config.Provider.
+	QueryPrefix string
 }
 
 // Query returns up to limit parents for text, best first. Vector top-K has
@@ -40,7 +43,7 @@ type Deps struct {
 // rejects it outright), and the passage is the more precise signal. The
 // returned body is still the parent window around that passage.
 func Query(ctx context.Context, d Deps, text string, f model.Filter, limit int) ([]model.Hit, error) {
-	vecs, err := d.Embedder.Embed(ctx, []string{text})
+	vecs, err := d.Embedder.Embed(ctx, []string{d.QueryPrefix + text})
 	if err != nil {
 		return nil, fmt.Errorf("embed query: %w", err)
 	}

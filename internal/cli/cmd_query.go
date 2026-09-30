@@ -123,7 +123,7 @@ func cmdQuery(ctx context.Context, args []string, out *Output) error {
 	if err != nil {
 		return err
 	}
-	qd := query.Deps{Store: d.store, Embedder: d.embedder, Reranker: rr, MinScore: d.cfg.MinScore}
+	qd := query.Deps{Store: d.store, Embedder: d.embedder, Reranker: rr, MinScore: d.cfg.MinScore, QueryPrefix: d.cfg.Embed.QueryPrefix}
 	if minScore.v != nil {
 		qd.MinScore = *minScore.v
 	}

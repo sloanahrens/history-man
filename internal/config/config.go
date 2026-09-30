@@ -17,6 +17,10 @@ type Provider struct {
 	Model    string `json:"model"`
 	URL      string `json:"url"`
 	Dim      int    `json:"dim,omitempty"` // embed only
+	// QueryPrefix (embed only) is prepended to a query — never to stored
+	// chunks — before it is embedded. Instruction-tuned embedders such as
+	// Qwen3-Embedding expect "Instruct: <task>\nQuery:" there.
+	QueryPrefix string `json:"query_prefix,omitempty"`
 }
 
 type Config struct {
@@ -44,13 +48,19 @@ func (d *Duration) UnmarshalJSON(b []byte) error {
 	return err
 }
 
+// QwenQueryPrefix is the query instruction Qwen3-Embedding is trained with.
+const QwenQueryPrefix = "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:"
+
 func Default() Config {
 	return Config{
-		DatabaseURL:  "postgres://hm:hm@localhost:5433/hm",
-		TownRoot:     expand("~/gt"),
-		ExtraRepos:   []string{expand("~/.claude")},
-		DocGlobs:     []string{"docs/**/*.md", "CONTEXT.md"},
-		Embed:        Provider{Provider: "ollama", Model: "qwen3-embedding:0.6b", URL: "http://localhost:11434", Dim: 1024},
+		DatabaseURL: "postgres://hm:hm@localhost:5433/hm",
+		TownRoot:    expand("~/gt"),
+		ExtraRepos:  []string{expand("~/.claude")},
+		DocGlobs:    []string{"docs/**/*.md", "CONTEXT.md"},
+		Embed: Provider{Provider: "ollama", Model: "qwen3-embedding:0.6b", URL: "http://localhost:11434", Dim: 1024,
+			// Qwen3-Embedding's documented query instruction. hm eval: recall@6
+			// 0.890 -> 0.940 over the 50-case golden file (2026-09-29).
+			QueryPrefix: QwenQueryPrefix},
 		Rerank:       Provider{Provider: "llamacpp", Model: "qwen3-reranker-0.6b", URL: "http://localhost:8012"},
 		SyncInterval: Duration{15 * time.Minute},
 		MinScore:     0.05,

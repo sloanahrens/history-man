@@ -245,3 +245,38 @@ func TestEvalCLIChangeCase(t *testing.T) {
 		}
 	}
 }
+
+// --baseline bd shells out to bd per keyword: a stub bd that records its argv
+// proves the search/list split (list is widened to closed beads), and a bd that
+// prints nothing is a broken bd (exit 2), not a miss.
+func TestEvalCLIBaselineBD(t *testing.T) {
+	seeded(t)
+	dir := t.TempDir()
+	log := filepath.Join(dir, "argv.log")
+	stub := filepath.Join(dir, "bd")
+	script := "#!/bin/sh\necho \"$@\" >> " + log + "\nif [ -n \"$BD_EMPTY\" ]; then exit 0; fi\necho '[{\"id\":\"gt-1\"}]'\n"
+	if err := os.WriteFile(stub, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HM_BD", stub)
+	p := filepath.Join(dir, "g.jsonl")
+	if err := os.WriteFile(p, []byte(`{"query":"dolt hang","expected":["gt:gt-1"]}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out, errb bytes.Buffer
+	if code := Run([]string{"eval", "--baseline", "bd", "--golden", p}, &out, &errb); code != 0 ||
+		!strings.Contains(out.String(), "recall=1.00") || !strings.Contains(out.String(), "4.0 calls") {
+		t.Fatalf("exit %d\n%s%s", code, out.String(), errb.String())
+	}
+	b, _ := os.ReadFile(log)
+	if !strings.Contains(string(b), "search dolt --json") || !strings.Contains(string(b), "list --brief --status open,in_progress,blocked,deferred,closed --desc-contains hang") {
+		t.Fatalf("argv:\n%s", b)
+	}
+	if code := Run([]string{"eval", "--baseline", "bogus", "--golden", p}, &out, &errb); code != 2 {
+		t.Fatalf("unknown baseline exit %d", code)
+	}
+	t.Setenv("BD_EMPTY", "1")
+	if code := Run([]string{"eval", "--baseline", "bd", "--golden", p}, &out, &errb); code != 2 {
+		t.Fatalf("empty bd output exit %d", code)
+	}
+}

@@ -195,7 +195,7 @@ func Run(ctx context.Context, d query.Deps, cases []Case, k int, rc ChangeReader
 			}
 		}
 		// What `hm query --json` prints is what the agent reads.
-		b, err := json.Marshal(hits)
+		b, err := json.MarshalIndent(hits, "", "  ")
 		if err != nil {
 			return Result{}, err
 		}

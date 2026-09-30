@@ -119,10 +119,11 @@ func bdSearch(roots []config.Root) eval.BDSearch {
 				continue
 			}
 			// bd search needs a query; a description-only match is bd list,
-			// which an agent would run --brief (the filter still reads the text).
+			// which an agent would run --brief (the filter still reads the text) and
+			// must widen to closed beads, which bd list hides by default.
 			argv := append([]string{"-C", r.Path, "search"}, args...)
 			if len(args) > 0 && args[0] == "--desc-contains" {
-				argv = append([]string{"-C", r.Path, "list", "--brief"}, args...)
+				argv = append([]string{"-C", r.Path, "list", "--brief", "--status", "open,in_progress,blocked,deferred,closed"}, args...)
 			}
 			cmd := exec.CommandContext(ctx, bin, append(argv, "--json", "-n", "0")...)
 			var errb bytes.Buffer
@@ -134,10 +135,8 @@ func bdSearch(roots []config.Root) eval.BDSearch {
 			var issues []struct {
 				ID string `json:"id"`
 			}
-			if len(bytes.TrimSpace(raw)) > 0 {
-				if err := json.Unmarshal(raw, &issues); err != nil {
-					return nil, 0, fmt.Errorf("bd search output: %w", err)
-				}
+			if err := json.Unmarshal(raw, &issues); err != nil {
+				return nil, 0, fmt.Errorf("bd %s json: %w", argv[2], err)
 			}
 			ids := make([]string, len(issues))
 			for i, iss := range issues {

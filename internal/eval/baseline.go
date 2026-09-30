@@ -28,13 +28,14 @@ func Baseline(ctx context.Context, cases []Case, k int, search BDSearch) (Result
 		}
 		rigs := c.Filters.Rigs
 		if len(rigs) == 0 {
-			if rig, _, ok := strings.Cut(c.Expected[0], ":"); ok {
+			if rig, _, ok := strings.Cut(strings.Join(c.Expected[:min(1, len(c.Expected))], ""), ":"); ok {
 				rigs = []string{rig}
 			} else {
 				return Result{}, fmt.Errorf("line %d: no rig to search: add a rig filter or qualify the first expected id", c.Line)
 			}
 		}
 		cr := CaseResult{Query: c.Query, Line: c.Line, Expected: c.Expected}
+		seen := map[string]map[string]bool{} // bead -> keywords it matched
 		matched := map[string]int{}
 		var order []string
 		for _, rig := range rigs {
@@ -48,10 +49,12 @@ func Baseline(ctx context.Context, cases []Case, k int, search BDSearch) (Result
 					cr.ReadBytes += n
 					for _, id := range ids {
 						q := rig + ":" + id
-						if matched[q] == 0 {
+						if seen[q] == nil {
+							seen[q] = map[string]bool{}
 							order = append(order, q)
 						}
-						matched[q]++
+						seen[q][w] = true
+						matched[q] = len(seen[q])
 					}
 				}
 			}

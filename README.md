@@ -137,16 +137,17 @@ Most of the residual misses before the switch were near-duplicate beads, not bad
 
 **Against plain `bd search` (2026-09-30).** `hm eval --baseline bd` scores the 63 query
 cases with an idealized keyword agent: for each content word of the query it runs
-`bd search <word>` and `bd list --desc-contains <word>` in the answer's rig, then ranks
-by how many words a bead matched. Change cases have no `bd` equivalent and are skipped.
+`bd search <word>` and `bd list --brief --desc-contains <word>` (all statuses) in the
+answer's rig, then ranks by how many distinct words a bead matched. Change cases have no `bd` equivalent and are skipped.
 
 | | recall@6 | calls per case | bytes read per case |
 |---|---|---|---|
-| `bd` keyword agent | 0.63 | 14.4 | ~1.0 MB |
-| `hm query` | 0.95 | 1 | ~30 KB |
+| `bd` keyword agent | 0.62 | 14.4 | ~1.7 MB |
+| `hm query` | 0.95 | 1 | ~31 KB |
 
 The baseline is generous (it is told which rig holds the answer), and `bd search` has no
-`--brief`, so its bytes are an upper bound on what an agent would read.
+`--brief`, so its bytes are an upper bound on what an agent would read. `hm` bytes are
+the indented JSON `hm query --json` prints.
 
 **M2 cases (2026-09-29).** 13 query cases whose answer is an om verdict or a commit, and
 11 change cases that replay a real review follow-up (the fix commit's range) through

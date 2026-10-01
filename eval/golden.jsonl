@@ -78,3 +78,42 @@
 {"change": "gastown:ae2ff4c71d81e1970db25505644b374d01fec95a..f4a1c1bc28d7a23434e9e91037718b064dfbf418", "expected": ["gastown:gt-wisp-g9td:1ab5079017184e64c90e49b2398e5f54b44310d8", "gastown:fe2c9c22aa4617be2fc1fda6ae40227c82d26f91"]}
 {"change": "om:c62a532ce6866388c5761479d01aa40abb2d6064..f4f8c3c337f18c4f55e7c1fe7661ac055b25a969", "expected": ["om:om-wisp-1rq:c62a532ce6866388c5761479d01aa40abb2d6064"]}
 {"change": "gastown:0afbfa66fb520368295cbaafaa37ea3a8de6efef..2d9656a665e4bdc65be1c9fe377b5fed426be1ca", "expected": ["gastown:gt-wisp-znw:00d9e0e05f528727e8780d4bad7b3efeb7618800"]}
+# Harder cases (2026-10-01): paraphrases sharing at most one content word with the answer title
+# (mechanically checked), drafted by a read-only agent without access to hm and verified by id.
+{"query": "running the unit suite from a shell with leftover port variables could write to the live issue store", "expected": ["beads:be-na0"]}
+{"query": "building on this laptop aborts because Apple's developer-tools stub for the build utility crashes", "expected": ["beads:be-oa4"]}
+{"query": "the automated reviewer ran out of allotted seconds because the change touched installer scripts", "expected": ["om:om-cwy"]}
+{"query": "a headless review launched from the terminal multiplexer stalls about two minutes with no network activity", "expected": ["om:om-xij"]}
+{"query": "after more source types joined the index, the second-stage scorer gives nearly identical top marks so the head ordering is arbitrary", "expected": ["hm:hm-1g5.12"], "filters": {"kind": ["bead"]}}
+{"query": "stop installing our tools from the package manager and compile them out of our own source copies", "expected": [".claude:claude-5hf"]}
+{"query": "why does the supervisor agent keep doing nothing while its session looks alive, even after we swapped vendors", "expected": [".claude:claude-9jq"]}
+{"query": "a way to notice a patch didn't hold because later tickets point back at it, with a held-rate metric", "expected": [".claude:claude-hab"]}
+{"query": "a new conversation on the local inference engine steals the saved attention state of a paused one", "expected": [".claude:claude-qe5"]}
+{"query": "a worker overwrote the issue-tracker executable in the home bin directory with a placeholder and broke everyone", "expected": ["gastown:gt-tnts5"]}
+{"query": "nightly off-machine backup refused by the code host because one exported log grew too large", "expected": ["gastown:gt-kjo19"]}
+{"query": "ignore rules the tool appended to worker checkouts show up as uncommitted changes that stop rebasing", "expected": ["gastown:gt-cqy8"]}
+{"query": "the town activity log grows without bound since its trimming job was removed", "expected": ["gastown:gt-ori5j"]}
+{"query": "a preview run that should change nothing actually alters the worker it names", "expected": ["gastown:gt-hw2gj"]}
+{"query": "why did we stop linking the upstream Go package and shell out instead for issue storage access", "expected": ["gastown:docs/adr/0001-cli-only-beads-access.md"]}
+{"query": "why didn't compacting the database shrink it, and where did the 750 MB come from", "expected": ["gastown:docs/adr/0002-no-dolt-remote-sync.md"]}
+{"query": "too many code paths could kill or restart a worker and they contradicted each other", "expected": ["gastown:docs/adr/0003-one-supervisor-no-idle-llm.md"]}
+{"query": "who pushes to main and why the agent typing the push command was a problem across 303 landings", "expected": ["gastown:docs/adr/0004-daemon-lands-work.md"]}
+{"query": "which of the two liveness records does the periodic scan actually read to decide on supervision", "expected": ["gastown:docs/concepts/heartbeats.md"]}
+{"query": "a prerequisite marked finished before its code reached the trunk let dependents start too early", "expected": ["gastown:docs/design/dependency-satisfaction.md"]}
+{"query": "does re-reading a long conversation from cache eat into my subscription allowance", "expected": [".claude:docs/research/claude-limit-weighting.md"]}
+{"query": "is there one referee deciding who gets the container slot or the test suite run", "expected": [".claude:docs/research/gastown-resource-arbitration.md"]}
+{"query": "which retrieval ideas from a cloud vendor's agent platform carry over to a single-user notebook with local qwen models", "expected": [".claude:docs/research/agentcore-kb.md"]}
+{"query": "mathematical analogy where each commit's diff is a rate of change of the codebase state", "expected": [".claude:docs/git-as-discrete-derivative.md"]}
+{"query": "what stands between a worker's self-check and main, and why a reviewer that scores but never loops", "expected": ["om:docs/spec.md"]}
+{"query": "who gets to choose the model that judges a branch: the checked-in settings of the repo under review or the machine owner", "expected": ["om:5f813f7e6f1c5b96afd113f9f4088d95f06d0967"], "filters": {"kind": ["commit"]}}
+{"query": "files named by the supplementary-reading setting can no longer be pulled from outside the checkout", "expected": ["om:6e76abfd0dc48ce865af81371ba7df9ae9904968", "om:om-7ae"]}
+{"query": "embeddings wider than the ANN limit are stored at 16-bit precision for nearest-neighbor search", "expected": ["hm:52345bc2492553a3e9dbc9aeef0fcca99467af94"], "filters": {"kind": ["commit"]}}
+{"query": "keyword leg should match if any term hits rather than all, and vector probes look at more candidates", "expected": ["hm:29145893b869d1606cfb79b9d85494cef56f5933"], "filters": {"kind": ["commit"]}}
+{"query": "remove scheduler noise fields from the text that gets embedded for issues", "expected": ["hm:5f253c4b5dfbd5f4a9b74bfc56c96b2b146b19ce"], "filters": {"kind": ["commit"]}}
+{"query": "removal of the in-process database engine; the CLI now only talks to a standalone daemon", "expected": ["beads:b166a0d45d4defa0a18cc3f316f9954782cc98ab"], "filters": {"kind": ["commit"]}}
+{"query": "environment knob that selected an alternate Claude login for a session was deleted", "expected": ["gastown:90e189ca48cdfc8ff6e04770640f6dc5e88bada6"], "filters": {"kind": ["commit"]}}
+{"query": "all agent types now regenerate their hook configuration on sync instead of copying from template files", "expected": ["gastown:8aa6ca1fa3278b8d6ee7c6903006e2fbfa5a314a"], "filters": {"kind": ["commit"]}}
+{"query": "before restarting for a new binary, let in-flight merges finish their current pass", "expected": ["gastown:9e6cd2a36ef1c5e17ab6741bcbc56e77c50545f7"], "filters": {"kind": ["commit"]}}
+{"query": "rebuilding unchanged source yields a different hash, which shouldn't count as drift", "expected": ["om:8fca605f3ac0629ecd1706721de6c83923ae2ea2"], "filters": {"kind": ["commit"]}}
+{"query": "a stopgap script blocks workers from touching files beyond their own checkout", "expected": [".claude:6b24e29872e3b86c2b062e1f4b101d713496bc8b"], "filters": {"kind": ["commit"]}}
+{"query": "script that records remaining API credit and warns when burning too fast", "expected": [".claude:a248939c6f1cf18375672edecfb8fb6af9aa3bac"], "filters": {"kind": ["commit"]}}

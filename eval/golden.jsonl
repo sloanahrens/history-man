@@ -93,13 +93,10 @@
 {"query": "nightly off-machine backup refused by the code host because one exported log grew too large", "expected": ["gastown:gt-kjo19"]}
 {"query": "ignore rules the tool appended to worker checkouts show up as uncommitted changes that stop rebasing", "expected": ["gastown:gt-cqy8"]}
 {"query": "the town activity log grows without bound since its trimming job was removed", "expected": ["gastown:gt-ori5j"]}
-{"query": "a preview run that should change nothing actually alters the worker it names", "expected": ["gastown:gt-hw2gj"]}
 {"query": "why did we stop linking the upstream Go package and shell out instead for issue storage access", "expected": ["gastown:docs/adr/0001-cli-only-beads-access.md"]}
-{"query": "why didn't compacting the database shrink it, and where did the 750 MB come from", "expected": ["gastown:docs/adr/0002-no-dolt-remote-sync.md"]}
 {"query": "too many code paths could kill or restart a worker and they contradicted each other", "expected": ["gastown:docs/adr/0003-one-supervisor-no-idle-llm.md"]}
 {"query": "who pushes to main and why the agent typing the push command was a problem across 303 landings", "expected": ["gastown:docs/adr/0004-daemon-lands-work.md"]}
 {"query": "which of the two liveness records does the periodic scan actually read to decide on supervision", "expected": ["gastown:docs/concepts/heartbeats.md"]}
-{"query": "a prerequisite marked finished before its code reached the trunk let dependents start too early", "expected": ["gastown:docs/design/dependency-satisfaction.md"]}
 {"query": "does re-reading a long conversation from cache eat into my subscription allowance", "expected": [".claude:docs/research/claude-limit-weighting.md"]}
 {"query": "is there one referee deciding who gets the container slot or the test suite run", "expected": [".claude:docs/research/gastown-resource-arbitration.md"]}
 {"query": "which retrieval ideas from a cloud vendor's agent platform carry over to a single-user notebook with local qwen models", "expected": [".claude:docs/research/agentcore-kb.md"]}

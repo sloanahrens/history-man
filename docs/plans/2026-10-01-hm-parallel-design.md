@@ -48,8 +48,9 @@ has no deadline and never degrades.
 
 The pipeline in `query.Query`:
 
-1. Embed the query (Ollama), bounded by the deadline, not gated. On failure or timeout the
-   call exits 3 (busy): without a vector there is nothing worth returning.
+1. Embed the query (Ollama), bounded by the deadline, not gated. If the deadline expires
+   during the embed the call exits 3 (busy): without a vector there is nothing worth
+   returning. Any other embed failure (Ollama down) stays exit 2, as today.
 2. Vector top 60 and full-text top 20, fused by RRF (one chunk per document). Unchanged.
 3. Cut to the top `RerankCandidates = 30` of the fused pool; load those hits; build rerank
    passages capped at `RerankMaxChars = 800`.
@@ -62,7 +63,9 @@ The pipeline in `query.Query`:
      `score` is the fused score; `MinScore` does not apply (it is a reranker threshold).
      Hits carry `reranked: false`.
 5. A rerank that errors or overruns the deadline after acquiring a slot falls back to the
-   degraded result. The slot is always released (deferred).
+   degraded result when the call has a deadline (every CLI call except `hm eval`); without
+   one, a rerank error stays an error, so measurements never degrade silently. The slot is
+   always released (deferred).
 
 Interface changes:
 
@@ -119,9 +122,11 @@ Makefile, matching the slots: extra server slots only contend for the same GPU.
   stop embedding and return as the budget path does today. Unembedded chunks stay pending
   and the next run embeds them; cursors are untouched. Fetch and upsert do not use the GPU
   and are not gated.
-- `hm status` reports `unembedded` (chunks with no vector for the current model) and exits 1
-  when any configured source's last completed sync is older than 30 minutes or the oldest
-  unembedded chunk is older than 30 minutes.
+- `hm status` already exits 1 when a configured source's last successful sync is older than
+  twice `sync_interval` (2 × 15 min = 30 min). New: it also exits 1 when the oldest chunk
+  with no vector for the current model is older than 30 minutes, and reports that age
+  (`oldest_unembedded_age`). Chunks gain `created_at timestamptz not null default now()`
+  in migration 0003 to measure it.
 - The `hm-sync` plugin keeps exiting with sync's code. `run.sh` additionally records whether
   status was stale in a marker file in its own state directory, and sets the failure notify
   when status is stale on two consecutive runs.
@@ -144,6 +149,7 @@ create table query_log (
   hits int
 );
 create index on query_log (at);
+alter table chunks add column created_at timestamptz not null default now();
 ```
 
 - `query`, `related` and `context` write one row after answering. Logging is best-effort: a

@@ -280,3 +280,11 @@ func TestEvalCLIBaselineBD(t *testing.T) {
 		t.Fatalf("empty bd output exit %d", code)
 	}
 }
+
+func TestQueryCLIMaxCharsMustBePositive(t *testing.T) {
+	seeded(t)
+	var out, errb bytes.Buffer
+	if code := Run([]string{"query", "--max-chars", "0", "dolt"}, &out, &errb); code != 2 || !strings.Contains(errb.String(), "--max-chars") {
+		t.Fatalf("exit %d %s", code, errb.String())
+	}
+}

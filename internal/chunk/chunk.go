@@ -160,26 +160,29 @@ func runeBoundaryForward(s string, i int) int {
 // Window returns body when it fits MaxParent; otherwise the MaxParent-byte
 // window around the first occurrence of child, widened to paragraph
 // boundaries when that does not exceed the cap.
-func Window(body, child string) (string, bool) {
-	if len(body) <= MaxParent {
+func Window(body, child string) (string, bool) { return WindowN(body, child, MaxParent) }
+
+// WindowN is Window with a caller-chosen cap of max bytes.
+func WindowN(body, child string, max int) (string, bool) {
+	if len(body) <= max {
 		return body, false
 	}
 	at, found := locate(body, child)
 	if !found {
 		at = 0
 	}
-	start := at + len(child)/2 - MaxParent/2
+	start := at + len(child)/2 - max/2
 	if start < 0 {
 		start = 0
 	}
-	end := start + MaxParent
+	end := start + max
 	if end > len(body) {
 		end = len(body)
-		start = end - MaxParent
+		start = end - max
 	}
 	// Snap INWARD to rune boundaries first (start forward, end backward) so
 	// the window is always valid UTF-8, then to paragraph boundaries so it
-	// never exceeds MaxParent: move start forward to the next "\n\n" after
+	// never exceeds the cap: move start forward to the next "\n\n" after
 	// it (if that keeps the child inside), and end backward to the last
 	// "\n\n" before it.
 	start = runeBoundaryForward(body, start)

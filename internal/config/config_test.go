@@ -144,3 +144,40 @@ func TestRootsGitDirUnreadableIsAnError(t *testing.T) {
 		t.Fatalf("want an error, got %+v", roots)
 	}
 }
+
+// Since the two-file town config the registry lives in mayor/town.json
+// (registry.rigs) and rigs.json is gone; it wins when both exist.
+func TestRootsFromTownJSONRegistry(t *testing.T) {
+	town := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(town, "mayor"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	reg := `{"version":2,"registry":{"version":1,"rigs":{"gastown":{"beads":{"prefix":"gt"}},"hm":{}}}}`
+	if err := os.WriteFile(filepath.Join(town, "mayor", "town.json"), []byte(reg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(town, "rigs.json"), []byte(`{"rigs":{"stale":{}}}`), 0o644)
+	c := Default()
+	c.TownRoot, c.ExtraRepos = town, nil
+	roots, err := c.Roots()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(roots) != 2 || roots[0].Name != "gastown" || roots[1].Name != "hm" {
+		t.Fatalf("roots %+v", roots)
+	}
+	if got := c.BeadPrefixes(); len(got) != 1 || got[0] != "gt" {
+		t.Fatalf("prefixes %v", got)
+	}
+}
+
+func TestRootsMalformedTownJSONIsAnError(t *testing.T) {
+	town := t.TempDir()
+	os.MkdirAll(filepath.Join(town, "mayor"), 0o755)
+	os.WriteFile(filepath.Join(town, "mayor", "town.json"), []byte(`{not json`), 0o644)
+	c := Default()
+	c.TownRoot, c.ExtraRepos = town, nil
+	if _, err := c.Roots(); err == nil {
+		t.Fatal("a corrupt registry must fail loudly, not read as no rigs")
+	}
+}

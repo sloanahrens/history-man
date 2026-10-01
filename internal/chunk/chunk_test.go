@@ -133,3 +133,14 @@ func TestGolden(t *testing.T) {
 		t.Fatal("golden mismatch; run with UPDATE_GOLDEN=1 after reviewing the diff")
 	}
 }
+
+func TestWindowNHonoursACallerCap(t *testing.T) {
+	body := strings.Repeat("a", 6000) + "\n\nNEEDLE paragraph\n\n" + strings.Repeat("b", 6000)
+	w, tr := WindowN(body, "NEEDLE paragraph", 1000)
+	if !tr || len(w) > 1000 || !strings.Contains(w, "NEEDLE paragraph") {
+		t.Fatalf("truncated=%v len=%d", tr, len(w))
+	}
+	if w, tr := WindowN("short", "short", 1000); w != "short" || tr {
+		t.Fatal("a body under the cap is returned whole")
+	}
+}

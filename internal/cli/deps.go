@@ -2,10 +2,8 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"sort"
 
 	"github.com/sloanahrens/history-man/internal/config"
@@ -61,25 +59,13 @@ func sourcesFor(cfg config.Config) []source.Source {
 	}
 }
 
-// beadPrefixes is every rig's beads.prefix from the town's rigs.json, plus
-// the town (hq) and ~/.claude (claude) trackers: the bead ids a commit
-// message can name. An unreadable rigs.json leaves just those two; Roots
-// reports that file's errors.
+// beadPrefixes is every rig's beads.prefix from the town registry, plus the
+// town (hq) and ~/.claude (claude) trackers: the bead ids a commit message
+// can name.
 func beadPrefixes(cfg config.Config) []string {
 	set := map[string]bool{"hq": true, "claude": true}
-	var rf struct {
-		Rigs map[string]struct {
-			Beads struct {
-				Prefix string `json:"prefix"`
-			} `json:"beads"`
-		} `json:"rigs"`
-	}
-	if b, err := os.ReadFile(filepath.Join(cfg.TownRoot, "rigs.json")); err == nil && json.Unmarshal(b, &rf) == nil {
-		for _, r := range rf.Rigs {
-			if r.Beads.Prefix != "" {
-				set[r.Beads.Prefix] = true
-			}
-		}
+	for _, p := range cfg.BeadPrefixes() {
+		set[p] = true
 	}
 	out := make([]string, 0, len(set))
 	for p := range set {

@@ -133,39 +133,85 @@ type rigsFile struct {
 	Rigs map[string]json.RawMessage `json:"rigs"`
 }
 
-func (c Config) Roots() ([]Root, error) {
-	var out []Root
-	b, err := os.ReadFile(filepath.Join(c.TownRoot, "rigs.json"))
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+// rigRegistry is the town's rigs by name. The town registry is
+// mayor/town.json (registry.rigs) since the two-file town config; the old
+// <town>/rigs.json is the fallback for a town that has not migrated. Neither
+// file is no rigs; one that exists but does not parse is an error.
+func (c Config) rigRegistry() (map[string]json.RawMessage, error) {
+	b, err := os.ReadFile(filepath.Join(c.TownRoot, "mayor", "town.json"))
+	if err == nil {
+		var tf struct {
+			Registry rigsFile `json:"registry"`
+		}
+		if err := json.Unmarshal(b, &tf); err != nil {
+			return nil, fmt.Errorf("mayor/town.json: %w", err)
+		}
+		return tf.Registry.Rigs, nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	if err == nil {
-		var rf rigsFile
-		if err := json.Unmarshal(b, &rf); err != nil {
-			return nil, err
+	b, err = os.ReadFile(filepath.Join(c.TownRoot, "rigs.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var rf rigsFile
+	if err := json.Unmarshal(b, &rf); err != nil {
+		return nil, err
+	}
+	return rf.Rigs, nil
+}
+
+// BeadPrefixes is every registered rig's beads.prefix: the bead ids a commit
+// message can name. A registry that cannot be read yields none; Roots
+// reports its errors.
+func (c Config) BeadPrefixes() []string {
+	rigs, _ := c.rigRegistry()
+	var out []string
+	for _, raw := range rigs {
+		var r struct {
+			Beads struct {
+				Prefix string `json:"prefix"`
+			} `json:"beads"`
 		}
-		excluded := map[string]bool{}
-		for _, r := range c.ExcludeRigs {
-			excluded[r] = true
+		if json.Unmarshal(raw, &r) == nil && r.Beads.Prefix != "" {
+			out = append(out, r.Beads.Prefix)
 		}
-		names := make([]string, 0, len(rf.Rigs))
-		for n := range rf.Rigs {
-			if !excluded[n] {
-				names = append(names, n)
-			}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (c Config) Roots() ([]Root, error) {
+	var out []Root
+	rigs, err := c.rigRegistry()
+	if err != nil {
+		return nil, err
+	}
+	excluded := map[string]bool{}
+	for _, r := range c.ExcludeRigs {
+		excluded[r] = true
+	}
+	names := make([]string, 0, len(rigs))
+	for n := range rigs {
+		if !excluded[n] {
+			names = append(names, n)
 		}
-		sort.Strings(names)
-		for _, n := range names {
-			path := filepath.Join(c.TownRoot, n, "mayor", "rig")
-			gitDir := filepath.Join(c.TownRoot, n, ".repo.git")
-			if _, err := os.Stat(gitDir); errors.Is(err, os.ErrNotExist) {
-				gitDir = filepath.Join(path, ".git")
-			} else if err != nil {
-				// Not a silent fallback to the clone: its notes are stale.
-				return nil, fmt.Errorf("rig %s: %w", n, err)
-			}
-			out = append(out, Root{Name: n, Path: path, IsRig: true, GitDir: gitDir})
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		path := filepath.Join(c.TownRoot, n, "mayor", "rig")
+		gitDir := filepath.Join(c.TownRoot, n, ".repo.git")
+		if _, err := os.Stat(gitDir); errors.Is(err, os.ErrNotExist) {
+			gitDir = filepath.Join(path, ".git")
+		} else if err != nil {
+			// Not a silent fallback to the clone: its notes are stale.
+			return nil, fmt.Errorf("rig %s: %w", n, err)
 		}
+		out = append(out, Root{Name: n, Path: path, IsRig: true, GitDir: gitDir})
 	}
 	for _, p := range c.ExtraRepos {
 		out = append(out, Root{Name: filepath.Base(p), Path: p, GitDir: filepath.Join(p, ".git")})

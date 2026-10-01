@@ -64,7 +64,7 @@ shown. `hm` never reads the file's absence as an error.
 }
 ```
 
-Rigs come from `<town_root>/rigs.json`; each is read at `<town_root>/<rig>/mayor/rig`.
+Rigs come from the registry in `<town_root>/mayor/town.json` (`<town_root>/rigs.json` for a town that has not migrated); each is read at `<town_root>/<rig>/mayor/rig`.
 `extra_repos` adds non-rig roots. `HM_BD` overrides the `bd` binary. Vectors are stored
 per embed model, so changing `embed.model` needs an `hm sync` (to embed) and
 `hm reindex` (to index); until the sync, `hm query` exits 2 naming the fix rather than

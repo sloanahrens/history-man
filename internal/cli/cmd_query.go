@@ -98,6 +98,7 @@ func cmdQuery(ctx context.Context, args []string, out *Output) error {
 	fs.Var(&since, "since", "updated at or after (RFC3339 or YYYY-MM-DD)")
 	fs.Var(&until, "until", "updated at or before (RFC3339 or YYYY-MM-DD)")
 	limit := fs.Int("limit", 6, "hits to return")
+	maxChars := fs.Int("max-chars", query.DefaultMaxChars, "body window per hit, in bytes, centred on the match")
 	var minScore floatFlag
 	fs.Var(&minScore, "min-score", "drop hits reranked below this (default: config min_score)")
 	fs.BoolVar(&f.IncludeDeleted, "include-deleted", false, "include tombstoned documents")
@@ -111,6 +112,9 @@ func cmdQuery(ctx context.Context, args []string, out *Output) error {
 	if *limit < 1 {
 		return ExitError{2, fmt.Errorf("--limit must be at least 1")}
 	}
+	if *maxChars < 1 {
+		return ExitError{2, fmt.Errorf("--max-chars must be at least 1")}
+	}
 	f.Rigs, f.Kinds, f.Statuses, f.Labels, f.Paths, f.Types = rigs, kinds, statuses, labels, paths, types
 	f.Priority, f.Since, f.Until = priority.v, since.t, until.t
 
@@ -123,7 +127,7 @@ func cmdQuery(ctx context.Context, args []string, out *Output) error {
 	if err != nil {
 		return err
 	}
-	qd := query.Deps{Store: d.store, Embedder: d.embedder, Reranker: rr, MinScore: d.cfg.MinScore, QueryPrefix: d.cfg.Embed.QueryPrefix}
+	qd := query.Deps{Store: d.store, Embedder: d.embedder, Reranker: rr, MinScore: d.cfg.MinScore, QueryPrefix: d.cfg.Embed.QueryPrefix, BodyChars: *maxChars}
 	if minScore.v != nil {
 		qd.MinScore = *minScore.v
 	}

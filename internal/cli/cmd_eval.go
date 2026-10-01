@@ -99,7 +99,7 @@ func runEval(ctx context.Context, cases []eval.Case, k int) (eval.Result, error)
 	if err != nil {
 		return eval.Result{}, err
 	}
-	res, err := eval.Run(ctx, query.Deps{Store: d.store, Embedder: d.embedder, Reranker: rr, MinScore: d.cfg.MinScore, QueryPrefix: d.cfg.Embed.QueryPrefix}, cases, k, readChange(d.roots))
+	res, err := eval.Run(ctx, query.Deps{Store: d.store, Embedder: d.embedder, Reranker: rr, MinScore: d.cfg.MinScore, QueryPrefix: d.cfg.Embed.QueryPrefix, BodyChars: query.DefaultMaxChars}, cases, k, readChange(d.roots))
 	if err != nil {
 		return eval.Result{}, ExitError{2, err}
 	}

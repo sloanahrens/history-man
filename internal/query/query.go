@@ -50,6 +50,9 @@ type Deps struct {
 	// QueryPrefix is prepended to the query text for embedding only (full-text
 	// search and the reranker see the bare query). See config.Provider.
 	QueryPrefix string
+	// BodyChars caps each hit's body window in bytes, centred on the matched
+	// passage; 0 keeps the full chunk.MaxParent window.
+	BodyChars int
 }
 
 // Query returns up to limit parents for text, best first. Vector top-K has
@@ -110,6 +113,10 @@ func Query(ctx context.Context, d Deps, text string, f model.Filter, limit int) 
 // window each parent, rerank the matched passages, drop below MinScore, keep
 // the best limit.
 func rerankAndCut(ctx context.Context, d Deps, text string, fused []store.Scored, loaded map[int64]model.Hit, limit int) ([]model.Hit, error) {
+	bodyChars := d.BodyChars
+	if bodyChars <= 0 {
+		bodyChars = chunk.MaxParent
+	}
 	hits := make([]model.Hit, 0, len(fused))
 	passages := make([]string, 0, len(fused))
 	for _, s := range fused {
@@ -118,7 +125,7 @@ func rerankAndCut(ctx context.Context, d Deps, text string, fused []store.Scored
 			continue // chunk replaced by a sync between search and load
 		}
 		passages = append(passages, capRunes(hmsync.EmbedText(h.Title, h.ChildText()), RerankMaxChars))
-		h.Body, h.Truncated = chunk.Window(h.Body, h.ChildText())
+		h.Body, h.Truncated = chunk.WindowN(h.Body, h.ChildText(), bodyChars)
 		hits = append(hits, h)
 	}
 	if len(hits) == 0 {

@@ -7,7 +7,7 @@ RERANK_MODEL ?= $(HOME)/.cache/hm/models/Qwen3-Reranker-0.6B-ggml-Q8_0.gguf
 RERANK_PORT  ?= 8012
 RERANK_GGUF_URL := https://huggingface.co/ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF/resolve/main/qwen3-reranker-0.6b-q8_0.gguf
 
-.PHONY: build test test-contrib lint install clean rerank-serve
+.PHONY: build test test-contrib lint install clean rerank-serve rerank-service rerank-service-remove
 build:
 	go build -ldflags "$(LDFLAGS)" -o bin/hm ./cmd/hm
 test: test-contrib
@@ -44,3 +44,15 @@ rerank-serve:
 		exit 1; \
 	}
 	llama-server --reranking -m "$(RERANK_MODEL)" --host 127.0.0.1 --port $(RERANK_PORT) -ngl 99 -b 4096 -ub 4096 -c 16384 --cache-ram 0
+
+# The reranker as a login service (launchd): installs the plist with $HOME filled in
+# and (re)loads it. Stop any foreground `make rerank-serve` first; both want the port.
+RERANK_PLIST := $(HOME)/Library/LaunchAgents/com.hm.rerank.plist
+rerank-service:
+	@test -f "$(RERANK_MODEL)" || { echo "rerank model not found: $(RERANK_MODEL) (see rerank-serve)" >&2; exit 1; }
+	sed 's|__HOME__|$(HOME)|g' contrib/launchd/com.hm.rerank.plist > $(RERANK_PLIST)
+	-launchctl bootout gui/$$(id -u)/com.hm.rerank 2>/dev/null
+	launchctl bootstrap gui/$$(id -u) $(RERANK_PLIST)
+rerank-service-remove:
+	-launchctl bootout gui/$$(id -u)/com.hm.rerank
+	rm -f $(RERANK_PLIST)

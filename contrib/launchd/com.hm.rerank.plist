@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- hm's reranker as a login service: the same llama-server command as `make rerank-serve`
+     (keep the flags in step with the Makefile), restarted if it dies. Install with
+     `make rerank-service`; remove with `make rerank-service-remove`. -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.hm.rerank</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/opt/homebrew/bin/llama-server</string>
+		<string>--reranking</string>
+		<string>-m</string>
+		<string>__HOME__/.cache/hm/models/Qwen3-Reranker-0.6B-ggml-Q8_0.gguf</string>
+		<string>--host</string>
+		<string>127.0.0.1</string>
+		<string>--port</string>
+		<string>8012</string>
+		<string>-ngl</string>
+		<string>99</string>
+		<string>-b</string>
+		<string>4096</string>
+		<string>-ub</string>
+		<string>4096</string>
+		<string>-c</string>
+		<string>16384</string>
+		<string>--cache-ram</string>
+		<string>0</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>ThrottleInterval</key>
+	<integer>30</integer>
+	<key>ProcessType</key>
+	<string>Background</string>
+	<key>StandardOutPath</key>
+	<string>__HOME__/.cache/hm/rerank.log</string>
+	<key>StandardErrorPath</key>
+	<string>__HOME__/.cache/hm/rerank.log</string>
+</dict>
+</plist>

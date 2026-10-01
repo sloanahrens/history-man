@@ -187,6 +187,10 @@ func WindowN(body, child string, max int) (string, bool) {
 	// "\n\n" before it.
 	start = runeBoundaryForward(body, start)
 	end = runeBoundaryBack(body, end)
+	if end < start {
+		// A cap smaller than one rune: nothing valid fits.
+		return "", true
+	}
 	if i := strings.Index(body[start:end], "\n\n"); i >= 0 && start+i+2 <= at {
 		start += i + 2
 	}

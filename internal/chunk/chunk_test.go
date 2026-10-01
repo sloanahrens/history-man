@@ -144,3 +144,13 @@ func TestWindowNHonoursACallerCap(t *testing.T) {
 		t.Fatal("a body under the cap is returned whole")
 	}
 }
+
+func TestWindowNTinyCapNeverPanicsOrSplitsARune(t *testing.T) {
+	body := strings.Repeat("é", 50) + "\n\nNEEDLE\n\n" + strings.Repeat("日", 50)
+	for max := 1; max <= 12; max++ {
+		w, tr := WindowN(body, "NEEDLE", max)
+		if !tr || len(w) > max || !utf8.ValidString(w) {
+			t.Fatalf("max %d: truncated=%v len=%d valid=%v", max, tr, len(w), utf8.ValidString(w))
+		}
+	}
+}

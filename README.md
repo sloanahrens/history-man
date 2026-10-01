@@ -83,7 +83,7 @@ execution error (unreachable database or provider, bad flags or input, bd failin
 every rig); only `status` uses 1. A sync where one rig's source failed exits 0 — the next
 run retries it — and `hm status` shows that rig as failing (exit 1).
 
-A hit is a whole parent (windowed to 8000 bytes around the match) with typed provenance:
+A hit is a parent (windowed to `--max-chars` bytes, default 2000, around the match) with typed provenance:
 
 ```json
 {"rank": 1, "score": 0.97, "kind": "bead", "rig": "hm", "id": "hm-e8v", "title": "…", "body": "…",

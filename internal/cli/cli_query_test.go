@@ -288,3 +288,16 @@ func TestQueryCLIMaxCharsMustBePositive(t *testing.T) {
 		t.Fatalf("exit %d %s", code, errb.String())
 	}
 }
+
+func TestQueryCLIMaxCharsCapsTheBody(t *testing.T) {
+	seeded(t)
+	var hits []model.Hit
+	if code, stderr := runJSON(t, &hits, "query", "--max-chars", "5", "dolt", "hang"); code != 0 || len(hits) == 0 {
+		t.Fatalf("exit %d %s", code, stderr)
+	}
+	for _, h := range hits {
+		if len(h.Body) > 5 {
+			t.Fatalf("%s body %d bytes over --max-chars 5", h.ID, len(h.Body))
+		}
+	}
+}

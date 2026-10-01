@@ -141,10 +141,13 @@ func (c Config) rigRegistry() (map[string]json.RawMessage, error) {
 	b, err := os.ReadFile(filepath.Join(c.TownRoot, "mayor", "town.json"))
 	if err == nil {
 		var tf struct {
-			Registry rigsFile `json:"registry"`
+			Registry *rigsFile `json:"registry"`
 		}
 		if err := json.Unmarshal(b, &tf); err != nil {
 			return nil, fmt.Errorf("mayor/town.json: %w", err)
+		}
+		if tf.Registry == nil {
+			return nil, fmt.Errorf("mayor/town.json: no registry")
 		}
 		return tf.Registry.Rigs, nil
 	}

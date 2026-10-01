@@ -181,3 +181,14 @@ func TestRootsMalformedTownJSONIsAnError(t *testing.T) {
 		t.Fatal("a corrupt registry must fail loudly, not read as no rigs")
 	}
 }
+
+func TestRootsTownJSONWithoutRegistryIsAnError(t *testing.T) {
+	town := t.TempDir()
+	os.MkdirAll(filepath.Join(town, "mayor"), 0o755)
+	os.WriteFile(filepath.Join(town, "mayor", "town.json"), []byte(`{"version":2}`), 0o644)
+	c := Default()
+	c.TownRoot, c.ExtraRepos = town, nil
+	if _, err := c.Roots(); err == nil {
+		t.Fatal("a town.json with no registry must not read as no rigs")
+	}
+}

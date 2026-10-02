@@ -30,6 +30,7 @@ status() {
   if pg_ok; then echo "postgres  ok"; else echo "postgres  DOWN  (make services-up, or hm up)"; down=$((down + 1)); fi
   if answers "$OLLAMA_URL/api/tags"; then echo "embedder  ok"; else echo "embedder  DOWN  (brew services start ollama)"; down=$((down + 1)); fi
   if answers "$RERANK_URL/health"; then echo "reranker  ok"; else echo "reranker  DOWN  (make rerank-service; log ~/.cache/hm/rerank.log)"; down=$((down + 1)); fi
+  if [ -f "$PAUSE" ]; then echo "sync      PAUSED since $(cat "$PAUSE" 2>/dev/null) (make services-up resumes)"; fi
   return "$down"
 }
 
@@ -50,12 +51,12 @@ up() {
 # (Ollama's brew service with ALL=1 likewise). It fails if a stopped service
 # still answers.
 down() {
-  mkdir -p "$(dirname "$PAUSE")" && date -u +%FT%TZ > "$PAUSE"
-  "$MAKE" -C "$root" rerank-service-remove >/dev/null 2>&1 || true
+  local left=0
+  { mkdir -p "$(dirname "$PAUSE")" && date -u +%FT%TZ > "$PAUSE"; } || { echo "services: could not write $PAUSE; hm-sync is NOT paused" >&2; left=1; }
+  "$MAKE" -C "$root" rerank-service-remove >/dev/null 2>&1 || { echo "services: make rerank-service-remove failed; the reranker may return at login" >&2; left=1; }
   "$HM" down --json >/dev/null || echo "services: hm down failed" >&2
   if [ "${ALL:-0}" = 1 ]; then brew services stop ollama; fi
   status
-  local left=0
   pg_ok && { echo "services: postgres still up" >&2; left=1; }
   answers "$RERANK_URL/health" && { echo "services: reranker still up" >&2; left=1; }
   if [ "${ALL:-0}" = 1 ] && answers "$OLLAMA_URL/api/tags"; then echo "services: ollama still up" >&2; left=1; fi

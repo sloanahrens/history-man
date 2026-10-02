@@ -57,6 +57,7 @@ grep -q '^make .*rerank-service-remove' "$FAKE_LOG" || fail "down must remove th
 [ -f "$HM_PAUSE_FILE" ] || fail "down must pause sync"
 grep -qx 'hm down --json' "$FAKE_LOG" || fail "down must run 'hm down --json'"
 grep -q '^brew services stop' "$FAKE_LOG" && fail "down must leave ollama without ALL=1"
+grep -q 'sync      PAUSED' "$tmp/out" || fail "down must report sync paused"
 ALL=1 run down
 grep -q '^brew services stop ollama' "$FAKE_LOG" || fail "ALL=1 down must stop ollama"
 
@@ -77,6 +78,13 @@ fake brew ':'
 run up; rc=$?
 [ "$rc" -eq 1 ] || fail "up with ollama not starting must exit 1 (got $rc)"
 grep -q 'embedder  DOWN' "$tmp/out" || fail "up must name the embedder"
+
+# a failed reranker-job removal fails down
+set_state pg=1 ollama=1 rerank_loaded=1 rerank_up=0
+fake make 'exit 2'
+run down; rc=$?
+[ "$rc" -eq 1 ] || fail "down with rerank-service-remove failing must exit 1 (got $rc)"
+fake make 'case "$*" in *rerank-service-remove) v=0;; *rerank-service) v=1;; *) exit 9;; esac; echo $v > "$FAKE_STATE/rerank_loaded"; echo $v > "$FAKE_STATE/rerank_up"'
 
 # a failed up keeps sync paused; a good up resumes it
 fake brew 'case "$*" in "services start ollama") echo 1 > "$FAKE_STATE/ollama";; "services stop ollama") echo 0 > "$FAKE_STATE/ollama";; esac'

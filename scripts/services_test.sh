@@ -16,7 +16,7 @@ fake curl 'case "$*" in *api/tags*) on ollama;; *health*) on rerank_up;; *) exit
 fake brew 'case "$*" in "services start ollama") echo 1 > "$FAKE_STATE/ollama";; "services stop ollama") echo 0 > "$FAKE_STATE/ollama";; esac'
 fake launchctl 'case "$1" in print) on rerank_loaded;; bootout) echo 0 > "$FAKE_STATE/rerank_loaded"; echo 0 > "$FAKE_STATE/rerank_up";; esac'
 fake make 'echo 1 > "$FAKE_STATE/rerank_loaded"; echo 1 > "$FAKE_STATE/rerank_up"'
-fake hm 'case "$1" in up) echo 1 > "$FAKE_STATE/pg";; down) echo 0 > "$FAKE_STATE/pg";; esac'
+fake hm '[ -n "${FAKE_HM_FAIL:-}" ] && exit 2; case "$1" in up) echo 1 > "$FAKE_STATE/pg";; down) echo 0 > "$FAKE_STATE/pg";; esac'
 fake sleep ':'
 
 fail() { echo "FAIL: $*"; cat "$FAKE_LOG"; exit 1; }
@@ -29,7 +29,7 @@ run up; rc=$?
 [ "$rc" -eq 0 ] || fail "cold up exit $rc"
 grep -q '^brew services start ollama' "$FAKE_LOG" || fail "up must start ollama"
 grep -q '^make .*rerank-service' "$FAKE_LOG" || fail "up must install the reranker service"
-grep -q '^hm up' "$FAKE_LOG" || fail "up must run hm up"
+grep -qx 'hm up --json' "$FAKE_LOG" || fail "up must run 'hm up --json'"
 
 # up when all running touches nothing but hm up (migrations)
 run up; rc=$?
@@ -53,10 +53,28 @@ set_state pg=1 ollama=1 rerank_loaded=1 rerank_up=1
 run down; rc=$?
 [ "$rc" -eq 0 ] || fail "down exit $rc"
 grep -q '^launchctl bootout' "$FAKE_LOG" || fail "down must stop the reranker"
-grep -q '^hm down' "$FAKE_LOG" || fail "down must stop postgres"
+grep -qx 'hm down --json' "$FAKE_LOG" || fail "down must run 'hm down --json'"
 grep -q '^brew services stop' "$FAKE_LOG" && fail "down must leave ollama without ALL=1"
 ALL=1 run down
 grep -q '^brew services stop ollama' "$FAKE_LOG" || fail "ALL=1 down must stop ollama"
+
+# hm up failing (Docker not running) fails up, naming postgres
+set_state pg=0 ollama=1 rerank_loaded=1 rerank_up=1
+FAKE_HM_FAIL=1 run up; rc=$?
+[ "$rc" -eq 1 ] || fail "up with hm up failing must exit 1 (got $rc)"
+grep -q 'postgres  DOWN' "$tmp/out" || fail "up must name postgres when hm up fails"
+
+# hm down failing leaves postgres up: down must exit 1
+set_state pg=1 ollama=1 rerank_loaded=1 rerank_up=1
+FAKE_HM_FAIL=1 run down; rc=$?
+[ "$rc" -eq 1 ] || fail "down with postgres still up must exit 1 (got $rc)"
+
+# ollama that will not start fails up
+set_state pg=1 ollama=0 rerank_loaded=1 rerank_up=1
+fake brew ':'
+run up; rc=$?
+[ "$rc" -eq 1 ] || fail "up with ollama not starting must exit 1 (got $rc)"
+grep -q 'embedder  DOWN' "$tmp/out" || fail "up must name the embedder"
 
 # bad usage
 run bogus; rc=$?

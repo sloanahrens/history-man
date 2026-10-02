@@ -42,12 +42,17 @@ up() {
   status
 }
 
+# down fails if a service it stopped still answers.
 down() {
   launchctl bootout "$RERANK_LABEL" 2>/dev/null || true
   "$HM" down --json >/dev/null || echo "services: hm down failed" >&2
   if [ "${ALL:-0}" = 1 ]; then brew services stop ollama; fi
-  # Report only; nothing here is meant to answer.
-  status || true
+  status
+  local left=0
+  pg_ok && { echo "services: postgres still up" >&2; left=1; }
+  answers "$RERANK_URL/health" && { echo "services: reranker still up" >&2; left=1; }
+  if [ "${ALL:-0}" = 1 ] && answers "$OLLAMA_URL/api/tags"; then echo "services: ollama still up" >&2; left=1; fi
+  return "$left"
 }
 
 case "${1:-}" in

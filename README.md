@@ -201,8 +201,8 @@ not judgement calls; re-run `hm eval` after any model or pipeline change.
 ## Develop
 
 `make build` · `make test` (Docker-backed: one testcontainers Postgres per test binary,
-a fresh database per test; no model calls; also the plugin's shell tests) ·
-`make lint` (`go vet` + `gofmt`). In the town, run the suite under the container gate:
+a fresh database per test; no model calls; also the shell tests for the plugin and `scripts/services.sh`) ·
+`make lint` (`go vet` + `gofmt` + `shellcheck`; `brew install shellcheck`). In the town, run the suite under the container gate:
 `gt slot run --role hm/crew/<you> -- make test`. CI (self-hosted `hm-mac`) does the same.
 
 After changing one source's rendering, bump that source's `Version()` (beads, verdicts):

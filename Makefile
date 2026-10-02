@@ -60,9 +60,9 @@ rerank-service-remove:
 	rm -f $(RERANK_PLIST)
 
 # All three host services: Postgres (hm up), Ollama, the reranker. up and status
-# exit non-zero naming any that do not answer. down leaves Ollama running (other
-# tools share it) unless ALL=1, and leaves the reranker plist installed, so it
-# returns at next login; use rerank-service-remove to keep it off.
+# exit non-zero naming any that do not answer. down parks hm until the next up:
+# it pauses the hm-sync plugin (~/.cache/hm/paused), stops Postgres, removes the
+# reranker's login job, and stops Ollama only with ALL=1 (other tools share it).
 services-up:
 	bash scripts/services.sh up
 services-down:

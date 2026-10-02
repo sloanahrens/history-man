@@ -17,7 +17,15 @@ FAKE
 chmod +x "$tmp/bin/hm"
 export FAKE_HM_LOG="$tmp/log"
 fail() { echo "FAIL: $*"; exit 1; }
+export HM_PAUSE_FILE="$tmp/paused"
 run() { : > "$FAKE_HM_LOG"; HM_BIN="$tmp/bin/hm" "$here/run.sh" >/dev/null 2>&1; }
+
+# paused (services-down): no hm calls at all, exit 0
+date > "$HM_PAUSE_FILE"
+run; rc=$?
+[ "$rc" -eq 0 ] || fail "paused run exit $rc"
+[ -s "$FAKE_HM_LOG" ] && fail "paused run must not call hm, got: $(cat "$FAKE_HM_LOG")"
+rm -f "$HM_PAUSE_FILE"
 
 # healthy: sync then status, exit 0
 run; rc=$?

@@ -16,6 +16,13 @@ if [ -z "$HM" ] || [ ! -x "$HM" ]; then
   exit 2
 fi
 
+# make services-down parks hm on purpose; services-up clears the file.
+pause=${HM_PAUSE_FILE:-$HOME/.cache/hm/paused}
+if [ -f "$pause" ]; then
+  echo "hm-sync: paused since $(cat "$pause" 2>/dev/null) ($pause; make services-up in the hm repo resumes)"
+  exit 0
+fi
+
 # The daemon kills this script at the plugin's 10m timeout but not hm, which
 # then runs on as an orphan beside the next run. --budget ends the sync
 # cleanly first (the next run continues from the cursor), leaving time for

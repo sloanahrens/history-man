@@ -21,7 +21,9 @@ severity = "medium"
 # hm-sync
 
 Runs `hm sync`, then prints `hm status` for the run receipt. Executed by the
-daemon via `run.sh` — no AI interpretation. Never starts containers.
+daemon via `run.sh` — no AI interpretation. Never starts containers. While
+`~/.cache/hm/paused` exists (`make services-down` in the hm repo writes it,
+`make services-up` removes it) the run does nothing and exits 0.
 
 **Exit code is sync's.** `hm sync` exits 2 when Postgres is unreachable (run
 `hm up` by hand), when the embedder rejects every chunk (start Ollama), or

@@ -17,6 +17,8 @@ RERANK_URL=${RERANK_URL:-http://127.0.0.1:8012}
 RERANK_LABEL=gui/$(id -u)/com.hm.rerank
 RERANK_WAIT=${RERANK_WAIT:-300}
 MAKE=${MAKE:-make}
+# Present while hm is parked: the hm-sync plugin's run.sh skips its run.
+PAUSE=${HM_PAUSE_FILE:-$HOME/.cache/hm/paused}
 root=$(cd "$(dirname "$0")/.." && pwd)
 
 answers() { curl -sf -m 2 -o /dev/null "$1"; }
@@ -39,12 +41,17 @@ up() {
   until answers "$RERANK_URL/health" || [ "$waited" -ge "$RERANK_WAIT" ]; do
     sleep 2; waited=$((waited + 2))
   done
-  status
+  status || return
+  rm -f "$PAUSE"
 }
 
-# down fails if a service it stopped still answers.
+# down parks hm until the next up: sync paused first, then the services
+# stopped and the reranker's login job removed, so a reboot starts nothing
+# (Ollama's brew service with ALL=1 likewise). It fails if a stopped service
+# still answers.
 down() {
-  launchctl bootout "$RERANK_LABEL" 2>/dev/null || true
+  mkdir -p "$(dirname "$PAUSE")" && date -u +%FT%TZ > "$PAUSE"
+  "$MAKE" -C "$root" rerank-service-remove >/dev/null 2>&1 || true
   "$HM" down --json >/dev/null || echo "services: hm down failed" >&2
   if [ "${ALL:-0}" = 1 ]; then brew services stop ollama; fi
   status

@@ -27,10 +27,12 @@ hm sync && hm reindex                     # first sync is long: every bead fetch
 **Services.** `make services-up` starts whatever is down of the three: Postgres
 (`hm up`), Ollama (`brew services start ollama`) and the reranker launchd job
 (`make rerank-service`), then exits 1 naming any that do not answer.
-`make services-status` only checks; `make services-down` stops the reranker and
-Postgres, and Ollama too with `ALL=1`. After a reboot all three come back by
-themselves: Ollama and the reranker are login services, and Postgres restarts with
-Docker Desktop unless `hm down` stopped it.
+`make services-status` only checks. `make services-down` parks hm until the next
+`services-up`: it pauses the hm-sync plugin (the file `~/.cache/hm/paused`, which
+`run.sh` checks), stops Postgres, removes the reranker's login job, and stops Ollama
+too with `ALL=1`; a reboot then starts nothing. Otherwise all three come back after a
+reboot by themselves: Ollama and the reranker are login services, and Postgres
+restarts with Docker Desktop unless `hm down` stopped it.
 
 **Postgres** runs in Docker as `hm-postgres` (compose project `hm`, volume
 `hm_hm-pgdata`). `hm down` stops it and keeps the volume, so a restart loses nothing.

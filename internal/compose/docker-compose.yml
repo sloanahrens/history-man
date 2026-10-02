@@ -3,6 +3,8 @@ services:
   postgres:
     image: pgvector/pgvector:pg17
     container_name: hm-postgres
+    # Back with Docker after a reboot; `hm down` (compose stop) keeps it down.
+    restart: unless-stopped
     environment:
       POSTGRES_USER: hm
       POSTGRES_PASSWORD: hm

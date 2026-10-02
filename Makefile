@@ -7,7 +7,7 @@ RERANK_MODEL ?= $(HOME)/.cache/hm/models/Qwen3-Reranker-0.6B-ggml-Q8_0.gguf
 RERANK_PORT  ?= 8012
 RERANK_GGUF_URL := https://huggingface.co/ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF/resolve/main/qwen3-reranker-0.6b-q8_0.gguf
 
-.PHONY: build test test-contrib lint install clean rerank-serve rerank-service rerank-service-remove
+.PHONY: build test test-contrib lint install clean rerank-serve rerank-service rerank-service-remove services-up services-down services-status
 build:
 	go build -ldflags "$(LDFLAGS)" -o bin/hm ./cmd/hm
 test: test-contrib
@@ -17,9 +17,11 @@ test: test-contrib
 test-contrib:
 	bash contrib/gastown/plugins/hm-sync/run_test.sh
 	bash contrib/gastown/deploy_test.sh
+	bash scripts/services_test.sh
 lint:
 	go vet ./...
 	@test -z "$$(gofmt -l . | tee /dev/stderr)"
+	shellcheck -S warning $$(git ls-files '*.sh')
 install:
 	go install -ldflags "$(LDFLAGS)" ./cmd/hm
 clean:
@@ -56,3 +58,14 @@ rerank-service:
 rerank-service-remove:
 	-launchctl bootout gui/$$(id -u)/com.hm.rerank
 	rm -f $(RERANK_PLIST)
+
+# All three host services: Postgres (hm up), Ollama, the reranker. up and status
+# exit non-zero naming any that do not answer. down leaves Ollama running (other
+# tools share it) unless ALL=1, and leaves the reranker plist installed, so it
+# returns at next login; use rerank-service-remove to keep it off.
+services-up:
+	bash scripts/services.sh up
+services-down:
+	bash scripts/services.sh down
+services-status:
+	bash scripts/services.sh status

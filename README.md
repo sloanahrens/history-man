@@ -20,10 +20,17 @@ brew install llama.cpp                    # llama-server — the reranker runtim
 mkdir -p ~/.cache/hm/models && curl -sL -o ~/.cache/hm/models/Qwen3-Reranker-0.6B-ggml-Q8_0.gguf \
   https://huggingface.co/ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF/resolve/main/qwen3-reranker-0.6b-q8_0.gguf
 make install                              # go install ./cmd/hm → ~/go/bin/hm
-hm up                                     # Postgres (pgvector) on :5433, applies migrations
-make rerank-serve                         # foreground llama-server --reranking on :8012
+make services-up                          # Postgres (hm up, migrations), Ollama, reranker service
 hm sync && hm reindex                     # first sync is long: every bead fetched and embedded
 ```
+
+**Services.** `make services-up` starts whatever is down of the three: Postgres
+(`hm up`), Ollama (`brew services start ollama`) and the reranker launchd job
+(`make rerank-service`), then exits 1 naming any that do not answer.
+`make services-status` only checks; `make services-down` stops the reranker and
+Postgres, and Ollama too with `ALL=1`. After a reboot all three come back by
+themselves: Ollama and the reranker are login services, and Postgres restarts with
+Docker Desktop unless `hm down` stopped it.
 
 **Postgres** runs in Docker as `hm-postgres` (compose project `hm`, volume
 `hm_hm-pgdata`). `hm down` stops it and keeps the volume, so a restart loses nothing.
@@ -40,8 +47,9 @@ and keeps an 8 GiB prompt cache that reranking never reuses, 11-16 GB resident f
 0.4.0); a build without `--cache-ram` refuses to start, so `brew upgrade llama.cpp`. hm sends the matched passage — title
 plus child, ≤ 2400 bytes — never a whole parent. The first start after a reboot
 compiles Metal shaders through macOS's `MTLCompilerService` and can take minutes under
-load; later starts take seconds. llama.cpp ships no service, so run it in a second
-terminal. `ollama` rerank is implemented but unselected: the spike found it scores
+load; later starts take seconds. llama.cpp ships no service; `make rerank-service` installs
+`contrib/launchd/com.hm.rerank.plist` as one (log `~/.cache/hm/rerank.log`), and
+`make rerank-serve` runs the same server in the foreground. `ollama` rerank is implemented but unselected: the spike found it scores
 flat. Rationale, scored pairs and latency: `docs/spikes/2026-09-rerank-runtime.md`.
 
 ## Config

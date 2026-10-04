@@ -8,7 +8,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
 
+	"github.com/sloanahrens/history-man/internal/config"
 	"github.com/sloanahrens/history-man/internal/model"
 	"github.com/sloanahrens/history-man/internal/store"
 	"github.com/sloanahrens/history-man/internal/store/testdb"
@@ -278,6 +281,69 @@ func TestEvalCLIBaselineBD(t *testing.T) {
 	t.Setenv("BD_EMPTY", "1")
 	if code := Run([]string{"eval", "--baseline", "bd", "--golden", p}, &out, &errb); code != 2 {
 		t.Fatalf("empty bd output exit %d", code)
+	}
+}
+
+// Every interactive call leaves one query_log row naming its caller, so hm
+// status can say who is asking.
+func TestInteractiveCallsWriteQueryLog(t *testing.T) {
+	seeded(t)
+	t.Setenv("HM_CALLER", "polecat")
+	var hits []model.Hit
+	if code, stderr := runJSON(t, &hits, "query", "dolt", "hang"); code != 0 {
+		t.Fatalf("query: exit %d %s", code, stderr)
+	}
+	if code, stderr := runJSON(t, &hits, "related", "gt-1"); code != 0 {
+		t.Fatalf("related: exit %d %s", code, stderr)
+	}
+	if code, _, stderr := runContext(t, ctxPatch, "--diff", "-", "--bead", "gt-1"); code != 0 {
+		t.Fatalf("context: exit %d %s", code, stderr)
+	}
+	// --caller overrides $HM_CALLER, so one caller can ask on another's behalf.
+	if code, stderr := runJSON(t, &hits, "query", "--caller", "om", "dolt", "hang"); code != 0 {
+		t.Fatalf("--caller: exit %d %s", code, stderr)
+	}
+	cfg, err := config.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.Open(context.Background(), cfg.DatabaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	st, err := s.QueryStats(context.Background(), time.Now().Add(-time.Minute))
+	if err != nil || st.N != 4 || st.ByCaller["polecat"] != 3 || st.ByCaller["om"] != 1 {
+		t.Fatalf("%+v %v", st, err)
+	}
+	var cmds []string
+	rows, err := s.Pool().Query(context.Background(), `select command from query_log order by id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var c string
+		if err := rows.Scan(&c); err != nil {
+			t.Fatal(err)
+		}
+		cmds = append(cmds, c)
+	}
+	if strings.Join(cmds, ",") != "query,related,context,query" {
+		t.Fatalf("commands %v", cmds)
+	}
+}
+
+// A long query is cut at a rune boundary: a byte cut can leave invalid
+// UTF-8, which Postgres rejects, losing the row.
+func TestCapUTF8KeepsValidUTF8(t *testing.T) {
+	s := strings.Repeat("é", 400) // 2 bytes each, so byte 500 lands mid-rune
+	got := capUTF8(s, 500)
+	if len(got) > 500 || !utf8.ValidString(got) {
+		t.Fatalf("cut to %d bytes, valid=%v", len(got), utf8.ValidString(got))
+	}
+	if short := capUTF8("abc", 500); short != "abc" {
+		t.Fatalf("under the cap: %q", short)
 	}
 }
 

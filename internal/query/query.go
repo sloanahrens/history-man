@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"time"
 
 	"github.com/sloanahrens/history-man/internal/chunk"
 	"github.com/sloanahrens/history-man/internal/model"
@@ -59,6 +60,8 @@ type Deps struct {
 	// BodyChars caps each hit's body window in bytes, centred on the matched
 	// passage; 0 keeps the full chunk.MaxParent window.
 	BodyChars int
+	// Trace collects where the call's time went; nil records nothing.
+	Trace *Trace
 }
 
 // Query returns up to limit parents for text, best first. Vector top-K has
@@ -71,7 +74,9 @@ type Deps struct {
 // rejects it outright), and the passage is the more precise signal. The
 // returned body is still the parent window around that passage.
 func Query(ctx context.Context, d Deps, text string, f model.Filter, limit int) ([]model.Hit, error) {
+	start := time.Now()
 	vecs, err := d.Embedder.Embed(ctx, []string{d.QueryPrefix + text})
+	d.Trace.add(stageEmbed, start)
 	if err != nil {
 		return nil, fmt.Errorf("embed query: %w", err)
 	}
@@ -92,11 +97,13 @@ func Query(ctx context.Context, d Deps, text string, f model.Filter, limit int) 
 			return nil, fmt.Errorf("no vectors for embed model %s over %d chunks: run hm sync, then hm reindex", d.Embedder.Model(), n)
 		}
 	}
+	start = time.Now()
 	byVec, err := d.Store.VectorTopK(ctx, d.Embedder.Model(), vecs[0], f, Candidates)
 	if err != nil {
 		return nil, fmt.Errorf("vector search: %w", err)
 	}
 	byText, err := d.Store.TextTopK(ctx, text, f, TextCandidates)
+	d.Trace.add(stageSearch, start)
 	if err != nil {
 		return nil, fmt.Errorf("text search: %w", err)
 	}
@@ -142,13 +149,16 @@ func rerankAndCut(ctx context.Context, d Deps, text string, fused []store.Scored
 		// every one of them mid-query. Not an empty answer — ask again.
 		return nil, fmt.Errorf("all %d candidates changed during the query; retry", len(fused))
 	}
+	rerankStart := time.Now()
 	scores, err := d.Reranker.Rerank(ctx, text, passages)
+	d.Trace.add(stageRerank, rerankStart)
 	if err != nil {
 		return nil, fmt.Errorf("rerank: %w", err)
 	}
 	if len(scores) != len(hits) {
 		return nil, fmt.Errorf("rerank: %d scores for %d passages", len(scores), len(hits))
 	}
+	d.Trace.outcome(OutcomeFull)
 	fusedOf := make(map[int64]float64, len(fused))
 	maxFused := 0.0
 	for _, s := range fused {

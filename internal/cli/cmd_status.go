@@ -79,6 +79,18 @@ func printStatus(w io.Writer, r status.Report) error {
 	}
 	fmt.Fprintf(w, "%s   chunks %d   embedded %s   stale-model %d   index %s   embed %s   rerank %s\n",
 		db, r.Chunks, strings.Join(models, ","), r.StaleModelChunks, index, r.Embed.Status, r.Rerank.Status)
+	if q := r.Queries; q != nil && q.N > 0 {
+		callers := make([]string, 0, len(q.ByCaller))
+		for c, n := range q.ByCaller {
+			if c == "" {
+				c = "-"
+			}
+			callers = append(callers, fmt.Sprintf("%s %d", c, n))
+		}
+		sort.Strings(callers)
+		fmt.Fprintf(w, "queries (1h): %d   p50 %.1fs  p95 %.1fs   degraded %d%%   busy %d   by caller: %s\n",
+			q.N, q.P50.Seconds(), q.P95.Seconds(), 100*q.Degraded/q.N, q.Busy, strings.Join(callers, ", "))
+	}
 	for _, s := range r.Sources {
 		last := "never synced"
 		if s.LastSync != nil {

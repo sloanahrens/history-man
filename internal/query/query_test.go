@@ -6,8 +6,10 @@ import (
 	"math"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
+	"github.com/sloanahrens/history-man/internal/gate"
 	"github.com/sloanahrens/history-man/internal/model"
 	"github.com/sloanahrens/history-man/internal/provider/stub"
 	"github.com/sloanahrens/history-man/internal/store"
@@ -241,5 +243,79 @@ func TestRerankerReadsTopCandidatesOnly(t *testing.T) {
 	}
 	if RerankCandidates != 30 || RerankMaxChars != 800 {
 		t.Fatalf("defaults %d/%d, want 30/800", RerankCandidates, RerankMaxChars)
+	}
+}
+
+type neverGate struct{}
+
+func (neverGate) Acquire(context.Context, gate.Kind, time.Time) (func(), bool, error) {
+	return nil, false, nil
+}
+
+type countingGate struct{ acquired, released int }
+
+func (g *countingGate) Acquire(context.Context, gate.Kind, time.Time) (func(), bool, error) {
+	g.acquired++
+	return func() { g.released++ }, true, nil
+}
+
+func TestNoSlotBeforeDeadlineGivesDegradedFusedOrder(t *testing.T) {
+	d := deps(t)
+	rec := &recordingReranker{}
+	d.Reranker, d.Gate, d.Deadline = rec, neverGate{}, time.Now().Add(2*time.Second)
+	d.Trace = &Trace{}
+	hits, err := Query(context.Background(), d, "dolt server hang", model.Filter{}, 6)
+	if err != nil || len(hits) == 0 {
+		t.Fatalf("%v %v", hits, err)
+	}
+	if len(rec.docs) != 0 {
+		t.Fatal("a degraded answer must not call the reranker")
+	}
+	for i, h := range hits {
+		if h.Reranked || h.Rank != i+1 || (i > 0 && h.Score > hits[i-1].Score) {
+			t.Fatalf("hit %d: %+v", i, h)
+		}
+	}
+	if d.Trace.Outcome != OutcomeDegraded {
+		t.Fatalf("outcome %q", d.Trace.Outcome)
+	}
+}
+
+func TestRerankFailureWithDeadlineDegradesAndReleases(t *testing.T) {
+	d := deps(t)
+	g := &countingGate{}
+	d.Reranker, d.Gate, d.Deadline = failingReranker{scores: -1}, g, time.Now().Add(5*time.Second)
+	hits, err := Query(context.Background(), d, "dolt", model.Filter{}, 6)
+	if err != nil || len(hits) == 0 || hits[0].Reranked {
+		t.Fatalf("%+v %v", hits, err)
+	}
+	if g.acquired != 1 || g.released != 1 {
+		t.Fatalf("gate %+v", g)
+	}
+}
+
+func TestFullPathMarksHitsReranked(t *testing.T) {
+	d := deps(t)
+	g := &countingGate{}
+	d.Gate, d.Deadline = g, time.Now().Add(5*time.Second)
+	hits, err := Query(context.Background(), d, "dolt server hang", model.Filter{}, 6)
+	if err != nil || len(hits) == 0 || !hits[0].Reranked || g.released != 1 {
+		t.Fatalf("%+v %v %+v", hits, err, g)
+	}
+}
+
+type slowEmbedder struct{ stub.Embedder }
+
+func (s slowEmbedder) Embed(ctx context.Context, texts []string) ([][]float32, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestEmbedPastDeadlineIsBusy(t *testing.T) {
+	d := deps(t)
+	d.Embedder = slowEmbedder{testdb.SeedEmbedder()}
+	d.Deadline = time.Now().Add(100 * time.Millisecond)
+	if _, err := Query(context.Background(), d, "dolt", model.Filter{}, 6); !errors.Is(err, ErrBusy) {
+		t.Fatalf("got %v, want ErrBusy", err)
 	}
 }

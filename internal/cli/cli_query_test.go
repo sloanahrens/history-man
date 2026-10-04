@@ -13,6 +13,7 @@ import (
 
 	"github.com/sloanahrens/history-man/internal/config"
 	"github.com/sloanahrens/history-man/internal/model"
+	"github.com/sloanahrens/history-man/internal/provider"
 	"github.com/sloanahrens/history-man/internal/store"
 	"github.com/sloanahrens/history-man/internal/store/testdb"
 )
@@ -79,9 +80,13 @@ func TestQueryCLIExit2(t *testing.T) {
 	}
 }
 
-// A reranker that cannot be reached is an execution error, not an empty
-// result.
-func TestQueryCLIUnreachableRerankerIsExit2(t *testing.T) {
+// A reranker that cannot be reached degrades the answer instead of failing
+// the call: a CLI query has a deadline, and a rerank that errors after taking
+// a slot falls back to the unreranked result (design §1 step 5). The hits are
+// marked reranked:false, and text output says so. hm eval has no deadline, so
+// there the same error stays an error (internal/query's
+// TestProviderFailuresAreErrors).
+func TestQueryCLIUnreachableRerankerDegrades(t *testing.T) {
 	seeded(t)
 	cfgPath := os.Getenv("HM_CONFIG")
 	cfg := map[string]any{}
@@ -92,8 +97,13 @@ func TestQueryCLIUnreachableRerankerIsExit2(t *testing.T) {
 	if err := os.WriteFile(filepath.Clean(cfgPath), b, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if code, stderr := runJSON(t, &struct{}{}, "query", "dolt"); code != 2 || !strings.Contains(stderr, "rerank") {
-		t.Fatalf("exit %d stderr %q", code, stderr)
+	var hits []model.Hit
+	if code, stderr := runJSON(t, &hits, "query", "dolt"); code != 0 || len(hits) == 0 || hits[0].Reranked {
+		t.Fatalf("exit %d %+v %s", code, hits, stderr)
+	}
+	var out, errb bytes.Buffer
+	if code := Run([]string{"query", "dolt"}, &out, &errb); code != 0 || !strings.Contains(out.String(), degradedMarker) {
+		t.Fatalf("text: exit %d out %q", code, out.String())
 	}
 }
 
@@ -365,5 +375,83 @@ func TestQueryCLIMaxCharsCapsTheBody(t *testing.T) {
 		if len(h.Body) > 5 {
 			t.Fatalf("%s body %d bytes over --max-chars 5", h.ID, len(h.Body))
 		}
+	}
+}
+
+// gateSlots rewrites the test town's config so its GPU gate has n slots.
+func gateSlots(t *testing.T, n int) {
+	t.Helper()
+	path := os.Getenv("HM_CONFIG")
+	b, _ := os.ReadFile(path)
+	cfg := map[string]any{}
+	if err := json.Unmarshal(b, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	cfg["gate"] = map[string]any{"slots": n}
+	b, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestQueryCLIDeadlineAndReranked(t *testing.T) {
+	seeded(t)
+	var hits []map[string]any
+	if code, stderr := runJSON(t, &hits, "query", "--deadline", "5s", "dolt", "hang"); code != 0 || len(hits) == 0 {
+		t.Fatalf("exit %d %s", code, stderr)
+	}
+	if _, ok := hits[0]["reranked"]; !ok {
+		t.Fatalf("hit has no reranked field: %v", hits[0])
+	}
+	var out, errb bytes.Buffer
+	if code := Run([]string{"query", "--deadline", "0s", "dolt"}, &out, &errb); code != 2 {
+		t.Fatalf("--deadline 0 exit %d", code)
+	}
+}
+
+// A free gate slot under a deadline is the full path: the hits are reranked.
+func TestQueryCLIGateFullPathReranks(t *testing.T) {
+	seeded(t)
+	gateSlots(t, 2)
+	var hits []model.Hit
+	if code, stderr := runJSON(t, &hits, "query", "dolt", "hang"); code != 0 || len(hits) == 0 || !hits[0].Reranked {
+		t.Fatalf("exit %d %+v %s", code, hits, stderr)
+	}
+}
+
+// slowEmbedder waits out the call's deadline: the only way to reach the busy
+// path from the CLI, where every provider in the registry is fast.
+type slowEmbedder struct{}
+
+func (slowEmbedder) Model() string { return testdb.SeedModel }
+func (slowEmbedder) Dim() int      { return testdb.SeedDim }
+
+func (slowEmbedder) Embed(ctx context.Context, _ []string) ([][]float32, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// A deadline that runs out during the embed is exit 3: there was no vector,
+// so there is no answer worth returning.
+func TestQueryCLIBusyIsExit3(t *testing.T) {
+	seeded(t)
+	provider.RegisterEmbedder("slowtest", func(config.Provider) (provider.Embedder, error) {
+		return slowEmbedder{}, nil
+	})
+	cfgPath := os.Getenv("HM_CONFIG")
+	cfg := map[string]any{}
+	b, _ := os.ReadFile(cfgPath)
+	json.Unmarshal(b, &cfg)
+	cfg["embed"] = map[string]any{"provider": "slowtest", "model": testdb.SeedModel, "dim": testdb.SeedDim}
+	b, _ = json.Marshal(cfg)
+	if err := os.WriteFile(cfgPath, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out, errb bytes.Buffer
+	if code := Run([]string{"query", "--deadline", "50ms", "dolt"}, &out, &errb); code != 3 {
+		t.Fatalf("exit %d, want 3; stderr %q", code, errb.String())
 	}
 }

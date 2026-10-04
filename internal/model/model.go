@@ -91,9 +91,13 @@ type Hit struct {
 	Provenance      Provenance `json:"provenance"`
 	ChildProvenance Provenance `json:"child_provenance"`
 	Via             string     `json:"via,omitempty"` // related only: semantic | dep+semantic | dep
-	docID           int64
-	chunkID         int64
-	childText       string
+	// Reranked is false when the cross-encoder did not score this answer
+	// (the GPU was busy past the call's deadline): order and score are
+	// retrieval's fused rank alone.
+	Reranked  bool `json:"reranked"`
+	docID     int64
+	chunkID   int64
+	childText string
 }
 
 // SetIDs is how store fills the unexported ids; callers above store use

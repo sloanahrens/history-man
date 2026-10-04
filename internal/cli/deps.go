@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"time"
 
 	"github.com/sloanahrens/history-man/internal/config"
+	"github.com/sloanahrens/history-man/internal/gate"
 	"github.com/sloanahrens/history-man/internal/provider"
 	"github.com/sloanahrens/history-man/internal/source"
 	"github.com/sloanahrens/history-man/internal/source/beads"
@@ -91,4 +93,17 @@ func (d *deps) reranker() (provider.Reranker, error) {
 		return nil, ExitError{2, err}
 	}
 	return r, nil
+}
+
+// gate is the GPU gate the config asks for: off at gate.slots 0.
+func (d *deps) gate() gate.Gate { return gate.NewPG(d.store.Pool(), d.cfg.Gate.Slots) }
+
+// rerankEstimate is the median of recent full-path reranks, 1s until there
+// are ten of them.
+func (d *deps) rerankEstimate(ctx context.Context) time.Duration {
+	p50, n, err := d.store.RerankP50(ctx, 50)
+	if err != nil || n < 10 {
+		return time.Second
+	}
+	return p50
 }

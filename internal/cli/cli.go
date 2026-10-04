@@ -12,6 +12,9 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/sloanahrens/history-man/internal/model"
+	"github.com/sloanahrens/history-man/internal/query"
+
 	// Side-effect import: registering the real providers is what makes the
 	// names in config.Default() resolve at runtime. Tests import provider/stub
 	// directly and never see these.
@@ -43,6 +46,20 @@ type ExitError struct {
 
 func (e ExitError) Error() string { return e.Err.Error() }
 func (e ExitError) Unwrap() error { return e.Err }
+
+// degradedMarker heads a text answer whose hits the cross-encoder never
+// scored: the GPU was busy past the call's deadline, so the order and scores
+// are retrieval's fused rank alone.
+const degradedMarker = "(unreranked: busy)"
+
+// markDegraded prints degradedMarker above a text answer that was not
+// reranked. A related answer of dependency neighbours alone was never meant
+// to be scored, so it is not marked.
+func markDegraded(w io.Writer, hits []model.Hit) {
+	if len(hits) > 0 && !hits[0].Reranked && hits[0].Via != query.ViaDep {
+		fmt.Fprintln(w, degradedMarker)
+	}
+}
 
 type Func func(ctx context.Context, args []string, out *Output) error
 

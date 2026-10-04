@@ -1,14 +1,4 @@
 {
-  "backend": [
-    "/Users/sloan/.local/bin/claude-deepseek-pro",
-    "-p",
-    "--tools",
-    "Read,Grep,Glob",
-    "--restricted",
-    "--strict-mcp-config",
-    "--permission-prompts",
-    "none"
-  ],
   "threshold": 0.6,
   "depth": "standard",
   "timeout": 300,

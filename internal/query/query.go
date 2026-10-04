@@ -37,9 +37,15 @@ const (
 	// outvote a small logit gap. hm eval (74 cases, 2026-09-30): query
 	// recall 0.905 -> 0.937 at every weight from 3 to 8 with 60 candidates.
 	RerankBlend = 4.0
-	// RerankMaxChars caps what the reranker reads per hit. A child is at
-	// most ~1.8 KB; the cap only bites on a very long title.
-	RerankMaxChars = 2400
+	// RerankCandidates is how many of the fused pool the reranker scores,
+	// best fused first. Rerank time is linear in passages x length and is
+	// nearly all of a query's GPU time. hm eval (97 query / 11 change cases,
+	// 2026-10-01): top 30 at 800 chars scored 0.887 / 0.636 against 0.876 /
+	// 0.636 for the whole pool at 2400; top 20 lost two query cases.
+	RerankCandidates = 30
+	// RerankMaxChars caps what the reranker reads per hit (title + child).
+	// 800 held recall in the same sweep and cut median latency 1.67s -> 1.08s.
+	RerankMaxChars = 800
 )
 
 type Deps struct {
@@ -97,6 +103,9 @@ func Query(ctx context.Context, d Deps, text string, f model.Filter, limit int) 
 	fused := rank.Fuse(RRFK, byVec, byText)
 	if len(fused) == 0 {
 		return []model.Hit{}, nil
+	}
+	if len(fused) > RerankCandidates {
+		fused = fused[:RerankCandidates]
 	}
 	ids := make([]int64, len(fused))
 	for i, s := range fused {

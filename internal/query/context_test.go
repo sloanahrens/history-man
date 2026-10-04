@@ -131,12 +131,18 @@ func TestContextPinsTheBeadAndFindsPathHistory(t *testing.T) {
 	if len(res.Hits) == 0 || res.Hits[0].ID != "gt-1" || res.Hits[0].Via != ViaRef || res.Hits[0].Rank != 1 {
 		t.Fatalf("the referenced bead must be pinned first: %+v", res.Hits)
 	}
+	// A pinned ref was never a rerank candidate: Synthetic, not degraded.
+	if !res.Hits[0].Synthetic || res.Hits[0].Reranked {
+		t.Fatalf("a pinned ref hit is synthetic and unreranked: %+v", res.Hits[0])
+	}
 	got := byID(res.Hits)
 	if _, ok := got["mr1:same"]; ok {
 		t.Fatal("a verdict on this same patch must be excluded")
 	}
 	if h, ok := got["mr1:earlier"]; !ok || h.Via != ViaPath {
 		t.Fatalf("an earlier verdict on the touched path must be found via path: %+v", res.Hits)
+	} else if h.Synthetic {
+		t.Fatalf("a search hit is not synthetic: %+v", h)
 	}
 	if h, ok := got["mr2:other"]; ok && h.Via == ViaPath {
 		t.Fatal("a verdict on another path is not a path hit")

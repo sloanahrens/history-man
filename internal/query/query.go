@@ -4,12 +4,14 @@ package query
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"sort"
 	"time"
 
 	"github.com/sloanahrens/history-man/internal/chunk"
+	"github.com/sloanahrens/history-man/internal/gate"
 	"github.com/sloanahrens/history-man/internal/model"
 	"github.com/sloanahrens/history-man/internal/provider"
 	"github.com/sloanahrens/history-man/internal/rank"
@@ -62,6 +64,19 @@ type Deps struct {
 	BodyChars int
 	// Trace collects where the call's time went; nil records nothing.
 	Trace *Trace
+	// Gate bounds GPU work; nil reranks without waiting (eval, tests).
+	Gate gate.Gate
+	// Deadline, when set, bounds the call: the embed must finish by it
+	// (else ErrBusy), and a rerank slot not had in time, or a rerank that
+	// outruns the deadline, gives the unreranked (degraded) answer. A
+	// reranker that fails outright stays an error even under a deadline —
+	// only contention degrades, so a down reranker is never invisible.
+	// Zero means no deadline: nothing degrades, so measurements never
+	// silently lose the reranker.
+	Deadline time.Time
+	// RerankEstimate is how long a rerank is expected to take; the gate wait
+	// is budgeted as Deadline - RerankEstimate - 200ms. 0 means 1s.
+	RerankEstimate time.Duration
 }
 
 // Query returns up to limit parents for text, best first. Vector top-K has
@@ -75,9 +90,19 @@ type Deps struct {
 // returned body is still the parent window around that passage.
 func Query(ctx context.Context, d Deps, text string, f model.Filter, limit int) ([]model.Hit, error) {
 	start := time.Now()
-	vecs, err := d.Embedder.Embed(ctx, []string{d.QueryPrefix + text})
+	ectx := ctx
+	if !d.Deadline.IsZero() {
+		var cancel context.CancelFunc
+		ectx, cancel = context.WithDeadline(ctx, d.Deadline)
+		defer cancel()
+	}
+	vecs, err := d.Embedder.Embed(ectx, []string{d.QueryPrefix + text})
 	d.Trace.add(stageEmbed, start)
 	if err != nil {
+		if !d.Deadline.IsZero() && errors.Is(ectx.Err(), context.DeadlineExceeded) {
+			d.Trace.outcome(OutcomeBusy)
+			return nil, ErrBusy
+		}
 		return nil, fmt.Errorf("embed query: %w", err)
 	}
 	if len(vecs) != 1 {
@@ -149,10 +174,15 @@ func rerankAndCut(ctx context.Context, d Deps, text string, fused []store.Scored
 		// every one of them mid-query. Not an empty answer — ask again.
 		return nil, fmt.Errorf("all %d candidates changed during the query; retry", len(fused))
 	}
-	rerankStart := time.Now()
-	scores, err := d.Reranker.Rerank(ctx, text, passages)
-	d.Trace.add(stageRerank, rerankStart)
-	if err != nil {
+	scores, err := d.rerank(ctx, text, passages)
+	switch {
+	case errors.Is(err, errNoSlot), errors.Is(err, errRerankOverrun):
+		// The GPU was busy past the call's deadline: contention, not
+		// failure. Answer unreranked rather than make the caller wait.
+		return degraded(d, hits, fused, limit), nil
+	case err != nil:
+		// A reranker that is down or misbehaves is never hidden behind a
+		// degraded answer: the caller (and query_log) must see it.
 		return nil, fmt.Errorf("rerank: %w", err)
 	}
 	if len(scores) != len(hits) {
@@ -172,6 +202,7 @@ func rerankAndCut(ctx context.Context, d Deps, text string, fused []store.Scored
 	kept := make([]ranked, 0, len(hits))
 	for i := range hits {
 		hits[i].Score = scores[i] // shown and cut by MinScore as the reranker gave it
+		hits[i].Reranked = true
 		if scores[i] < d.MinScore {
 			continue
 		}
@@ -182,22 +213,94 @@ func rerankAndCut(ctx context.Context, d Deps, text string, fused []store.Scored
 		kept = append(kept, ranked{hits[i], sortKey(scores[i], f, maxFused)})
 	}
 	sort.SliceStable(kept, func(i, j int) bool { return kept[i].key > kept[j].key })
-	// A doc copied between repos (same path, same text) takes one slot: the
-	// best-ranked copy. Only docs: two beads or verdicts with the same text
-	// are still two records with their own provenance.
 	out := make([]model.Hit, 0, len(kept))
-	seen := map[string]bool{}
 	for _, r := range kept {
-		if r.h.Kind == model.KindDoc {
-			k := r.h.Provenance.Path + "\x00" + r.h.Body
+		out = append(out, r.h)
+	}
+	return cutAndRank(dedupeDocs(out), limit), nil
+}
+
+// errNoSlot and errRerankOverrun say the GPU was busy past the call's
+// deadline, not that the reranker failed: both give the unreranked answer.
+var (
+	errNoSlot        = errors.New("no GPU slot before the deadline")
+	errRerankOverrun = errors.New("rerank overran the deadline")
+)
+
+// rerank scores passages through the gate. A deadline the gate or the
+// reranker could not meet comes back as errNoSlot or errRerankOverrun; any
+// other error is the provider's own and is returned as-is.
+func (d Deps) rerank(ctx context.Context, text string, passages []string) ([]float64, error) {
+	if d.Gate == nil {
+		return d.Reranker.Rerank(ctx, text, passages)
+	}
+	by := time.Now().Add(time.Hour)
+	if !d.Deadline.IsZero() {
+		est := d.RerankEstimate
+		if est <= 0 {
+			est = time.Second
+		}
+		by = d.Deadline.Add(-est - 200*time.Millisecond)
+	}
+	waitStart := time.Now()
+	release, ok, err := d.Gate.Acquire(ctx, gate.Interactive, by)
+	d.Trace.add(stageGateWait, waitStart)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, errNoSlot
+	}
+	defer release()
+	rctx := ctx
+	if !d.Deadline.IsZero() {
+		var cancel context.CancelFunc
+		rctx, cancel = context.WithDeadline(ctx, d.Deadline)
+		defer cancel()
+	}
+	start := time.Now()
+	scores, err := d.Reranker.Rerank(rctx, text, passages)
+	d.Trace.add(stageRerank, start)
+	if err != nil && !d.Deadline.IsZero() && errors.Is(rctx.Err(), context.DeadlineExceeded) {
+		// The reranker was still working when the deadline passed; the
+		// context error is why it stopped, not a provider fault.
+		return nil, errRerankOverrun
+	}
+	return scores, err
+}
+
+// degraded is the answer without the cross-encoder: fused order, fused
+// score, no MinScore cut (that threshold is the reranker's).
+func degraded(d Deps, hits []model.Hit, fused []store.Scored, limit int) []model.Hit {
+	d.Trace.outcome(OutcomeDegraded)
+	fusedOf := make(map[int64]float64, len(fused))
+	for _, s := range fused {
+		fusedOf[s.ChunkID] = s.Score
+	}
+	for i := range hits {
+		hits[i].Score, hits[i].Reranked = fusedOf[hits[i].ChunkID()], false
+	}
+	sort.SliceStable(hits, func(i, j int) bool { return hits[i].Score > hits[j].Score })
+	return cutAndRank(dedupeDocs(hits), limit)
+}
+
+// dedupeDocs gives a doc copied between repos (same path, same text) one
+// slot: the best-ranked copy. Only docs: two beads or verdicts with the
+// same text are still two records with their own provenance.
+func dedupeDocs(hits []model.Hit) []model.Hit {
+	out := make([]model.Hit, 0, len(hits))
+	seen := map[string]bool{}
+	for _, h := range hits {
+		if h.Kind == model.KindDoc {
+			k := h.Provenance.Path + "\x00" + h.Body
 			if seen[k] {
 				continue
 			}
 			seen[k] = true
 		}
-		out = append(out, r.h)
+		out = append(out, h)
 	}
-	return cutAndRank(out, limit), nil
+	return out
 }
 
 // sortKey is the final order: the reranker's logit plus RerankBlend times

@@ -88,18 +88,34 @@ it applies only while `embed.model` is a `qwen3-embedding` model, unless you set
 
 ## Commands
 
-Every command takes `--json`. Exit 0 is success (an empty result is success), 2 an
-execution error (unreachable database or provider, bad flags or input, bd failing for
-every rig); only `status` uses 1. A sync where one rig's source failed exits 0 — the next
-run retries it — and `hm status` shows that rig as failing (exit 1).
+Every command takes `--json`. Exit 0 is success (an empty result, or a degraded one, is
+success), 2 an execution error (unreachable database or provider, bad flags or input, bd
+failing for every rig, a reranker that is down or misbehaves); only `status` uses 1. A sync
+where one rig's source failed exits 0 — the next run retries it — and `hm status` shows that
+rig as failing (exit 1).
+
+`query`, `context` and `related` also use exit 3 (busy): the call's `--deadline` (5 s for
+`query` and `related`, 20 s for `context`) passed before there was anything worth returning,
+i.e. before even the query could be embedded. Past the deadline a rerank that never got a
+GPU slot, or one that outran the deadline, is not an error: the call degrades — it answers
+unreranked (fused retrieval order and score) and exits 0. A reranker that fails outright is
+still exit 2, under a deadline or not.
 
 A hit is a parent (windowed to `--max-chars` bytes, default 2000, around the match) with typed provenance:
 
 ```json
 {"rank": 1, "score": 0.97, "kind": "bead", "rig": "hm", "id": "hm-e8v", "title": "…", "body": "…",
- "truncated": false, "provenance": {"rig": "hm", "id": "hm-e8v", "updated_at": "…"},
+ "truncated": false, "reranked": true, "synthetic": false,
+ "provenance": {"rig": "hm", "id": "hm-e8v", "updated_at": "…"},
  "child_provenance": {"field": "acceptance"}}
 ```
+
+`reranked` is true when the cross-encoder scored the hit. `synthetic` is true for a hit
+placed without scoring — a bead a change names or an MR verdict pinned for it (`context`,
+`via: ref|mr`), or a dependency neighbour (`related`, `via: dep`); its `score` is 0. A hit
+that is `reranked: false` and `synthetic: false` is degraded: the GPU was busy, so the
+order and score are retrieval's fused rank alone. Text output heads such a call with
+`(unreranked: busy)`.
 
 Docs carry `{"repo", "path", "commit"}` and a child `{"heading"}`. Verdicts carry
 `{"rig", "mr", "reviewed_sha", "commit"}` (`commit`: a landed commit carrying the note,

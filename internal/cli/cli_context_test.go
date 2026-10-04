@@ -36,6 +36,9 @@ func TestContextCLIFromStdinPinsTheBranchBead(t *testing.T) {
 	if code != 0 || len(res.Hits) == 0 || res.Hits[0].ID != "gt-1" || res.Hits[0].Via != query.ViaRef {
 		t.Fatalf("exit %d %+v %s", code, res, stderr)
 	}
+	if !res.Hits[0].Synthetic || res.Hits[0].Reranked {
+		t.Fatalf("a pinned ref is synthetic, not reranked: %+v", res.Hits[0])
+	}
 	if res.Query.PatchID == "" || len(res.Query.Paths) != 1 || res.Query.Paths[0] != "internal/dolt/server.go" {
 		t.Fatalf("query %+v", res.Query)
 	}
@@ -136,6 +139,20 @@ func TestContextCLITextOutput(t *testing.T) {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("text output lacks %q:\n%s", want, out.String())
 		}
+	}
+	// The first hit is a pinned ref, Reranked=false, but the call was not
+	// degraded: the marker must not misfire on it.
+	if strings.Contains(out.String(), degradedMarker) {
+		t.Fatalf("marker on a full-path answer:\n%s", out.String())
+	}
+}
+
+// The embed runs out context's own deadline: exit 3, like query and related.
+func TestContextCLIBusyIsExit3(t *testing.T) {
+	seeded(t)
+	slowEmbedTown(t)
+	if code, _, stderr := runContext(t, ctxPatch, "--diff", "-", "--deadline", "50ms"); code != 3 {
+		t.Fatalf("exit %d, want 3; stderr %q", code, stderr)
 	}
 }
 

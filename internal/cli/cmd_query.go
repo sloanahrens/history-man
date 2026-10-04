@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -102,6 +103,7 @@ func cmdQuery(ctx context.Context, args []string, out *Output) error {
 	var minScore floatFlag
 	fs.Var(&minScore, "min-score", "drop hits reranked below this (default: config min_score)")
 	caller := fs.String("caller", callerDefault(), "who is asking (query_log), default $HM_CALLER")
+	deadline := fs.Duration("deadline", 5*time.Second, "answer within this long; past it, unreranked or exit 3")
 	fs.BoolVar(&f.IncludeDeleted, "include-deleted", false, "include tombstoned documents")
 	if err := fs.Parse(args); err != nil {
 		return ExitError{2, err}
@@ -115,6 +117,9 @@ func cmdQuery(ctx context.Context, args []string, out *Output) error {
 	}
 	if *maxChars < 1 {
 		return ExitError{2, fmt.Errorf("--max-chars must be at least 1")}
+	}
+	if *deadline <= 0 {
+		return ExitError{2, fmt.Errorf("--deadline must be positive")}
 	}
 	f.Rigs, f.Kinds, f.Statuses, f.Labels, f.Paths, f.Types = rigs, kinds, statuses, labels, paths, types
 	f.Priority, f.Since, f.Until = priority.v, since.t, until.t
@@ -130,26 +135,31 @@ func cmdQuery(ctx context.Context, args []string, out *Output) error {
 		return err
 	}
 	tr := &query.Trace{}
-	qd := query.Deps{Store: d.store, Embedder: d.embedder, Reranker: rr, MinScore: d.cfg.MinScore, QueryPrefix: d.cfg.Embed.QueryPrefix, BodyChars: *maxChars, Trace: tr}
+	qd := query.Deps{Store: d.store, Embedder: d.embedder, Reranker: rr, MinScore: d.cfg.MinScore, QueryPrefix: d.cfg.Embed.QueryPrefix,
+		BodyChars: *maxChars, Trace: tr, Gate: d.gate(), Deadline: start.Add(*deadline), RerankEstimate: d.rerankEstimate(ctx)}
 	if minScore.v != nil {
 		qd.MinScore = *minScore.v
 	}
 	hits, err := query.Query(ctx, qd, text, f, *limit)
 	logQuery(ctx, d.store, "query", *caller, text, tr, start, len(hits), err)
 	if err != nil {
+		if errors.Is(err, query.ErrBusy) {
+			return ExitError{3, err}
+		}
 		return ExitError{2, err}
 	}
 	if out.JSON {
 		return out.Print(hits)
 	}
-	return printHits(out.W, hits)
+	return printHits(out.W, hits, tr)
 }
 
-func printHits(w io.Writer, hits []model.Hit) error {
+func printHits(w io.Writer, hits []model.Hit, tr *query.Trace) error {
 	if len(hits) == 0 {
 		_, err := fmt.Fprintln(w, "no results")
 		return err
 	}
+	markDegraded(w, tr)
 	for _, h := range hits {
 		via := ""
 		if h.Via != "" {

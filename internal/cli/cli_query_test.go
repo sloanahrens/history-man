@@ -12,7 +12,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/sloanahrens/history-man/internal/config"
+	"github.com/sloanahrens/history-man/internal/gate"
 	"github.com/sloanahrens/history-man/internal/model"
+	"github.com/sloanahrens/history-man/internal/provider"
 	"github.com/sloanahrens/history-man/internal/store"
 	"github.com/sloanahrens/history-man/internal/store/testdb"
 )
@@ -79,8 +81,9 @@ func TestQueryCLIExit2(t *testing.T) {
 	}
 }
 
-// A reranker that cannot be reached is an execution error, not an empty
-// result.
+// A reranker that cannot be reached is an execution error, not an empty or
+// degraded result: only GPU contention degrades, so a down reranker stays
+// visible as exit 2 even though every CLI call has a deadline.
 func TestQueryCLIUnreachableRerankerIsExit2(t *testing.T) {
 	seeded(t)
 	cfgPath := os.Getenv("HM_CONFIG")
@@ -92,8 +95,9 @@ func TestQueryCLIUnreachableRerankerIsExit2(t *testing.T) {
 	if err := os.WriteFile(filepath.Clean(cfgPath), b, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if code, stderr := runJSON(t, &struct{}{}, "query", "dolt"); code != 2 || !strings.Contains(stderr, "rerank") {
-		t.Fatalf("exit %d stderr %q", code, stderr)
+	var out, errb bytes.Buffer
+	if code := Run([]string{"query", "dolt"}, &out, &errb); code != 2 || !strings.Contains(errb.String(), "rerank") {
+		t.Fatalf("exit %d stderr %q", code, errb.String())
 	}
 }
 
@@ -108,6 +112,10 @@ func TestRelatedCLI(t *testing.T) {
 	v := map[string]string{}
 	for _, h := range hits {
 		v[h.ID] = h.Via
+		// A dep-only neighbour is synthetic; a scored one is not.
+		if h.Synthetic != (h.Via == "dep") {
+			t.Fatalf("synthetic must track dep-only: %+v", h)
+		}
 	}
 	if _, self := v["gt-1"]; self || v["gt-2"] != "dep" || v["gt-3"] != "semantic" {
 		t.Fatalf("%v", v)
@@ -116,6 +124,17 @@ func TestRelatedCLI(t *testing.T) {
 		if code, _ := runJSON(t, &struct{}{}, args...); code != 2 {
 			t.Fatalf("%v: exit %d; want 2", args, code)
 		}
+	}
+}
+
+// A related call whose embed runs out the deadline is exit 3, not an empty
+// or degraded answer.
+func TestRelatedCLIBusyIsExit3(t *testing.T) {
+	seeded(t)
+	slowEmbedTown(t)
+	var hits []model.Hit
+	if code, stderr := runJSON(t, &hits, "related", "--deadline", "50ms", "gt-1"); code != 3 {
+		t.Fatalf("exit %d, want 3; %s", code, stderr)
 	}
 }
 
@@ -365,5 +384,139 @@ func TestQueryCLIMaxCharsCapsTheBody(t *testing.T) {
 		if len(h.Body) > 5 {
 			t.Fatalf("%s body %d bytes over --max-chars 5", h.ID, len(h.Body))
 		}
+	}
+}
+
+// gateSlots rewrites the test town's config so its GPU gate has n slots.
+func gateSlots(t *testing.T, n int) {
+	t.Helper()
+	path := os.Getenv("HM_CONFIG")
+	b, _ := os.ReadFile(path)
+	cfg := map[string]any{}
+	if err := json.Unmarshal(b, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	cfg["gate"] = map[string]any{"slots": n}
+	b, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestQueryCLIDeadlineAndReranked(t *testing.T) {
+	seeded(t)
+	var hits []map[string]any
+	if code, stderr := runJSON(t, &hits, "query", "--deadline", "5s", "dolt", "hang"); code != 0 || len(hits) == 0 {
+		t.Fatalf("exit %d %s", code, stderr)
+	}
+	for _, field := range []string{"reranked", "synthetic"} {
+		if _, ok := hits[0][field]; !ok {
+			t.Fatalf("hit has no %s field: %v", field, hits[0])
+		}
+	}
+	var out, errb bytes.Buffer
+	if code := Run([]string{"query", "--deadline", "0s", "dolt"}, &out, &errb); code != 2 {
+		t.Fatalf("--deadline 0 exit %d", code)
+	}
+}
+
+// A free gate slot under a deadline is the full path: the hits are reranked.
+func TestQueryCLIGateFullPathReranks(t *testing.T) {
+	seeded(t)
+	gateSlots(t, 2)
+	var hits []model.Hit
+	if code, stderr := runJSON(t, &hits, "query", "dolt", "hang"); code != 0 || len(hits) == 0 || !hits[0].Reranked {
+		t.Fatalf("exit %d %+v %s", code, hits, stderr)
+	}
+}
+
+// HoldSlot keeps GPU gate slot 0 in this process for the test's duration:
+// acquire from the same database the CLI talks to, on a connection the CLI
+// cannot reuse, so a gate.slots 1 town has no free slot.
+func holdSlot(t *testing.T, dsn string) {
+	t.Helper()
+	s, err := store.Open(context.Background(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	conn, err := s.Pool().Acquire(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(conn.Release)
+	if _, err := conn.Exec(context.Background(), `select pg_advisory_lock($1)`, gate.Key(0)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Every gate slot held and a deadline too short to wait for one: the answer
+// degrades — exit 0, hits reranked:false and synthetic:false, and the text
+// marker. This is the one path where a first hit is neither synthetic nor
+// reranked, so it is what the marker must key on.
+func TestQueryCLIDegradedMarkerOnBusyGate(t *testing.T) {
+	seeded(t)
+	gateSlots(t, 1)
+	cfg := map[string]any{}
+	b, _ := os.ReadFile(os.Getenv("HM_CONFIG"))
+	json.Unmarshal(b, &cfg)
+	holdSlot(t, cfg["database_url"].(string))
+	var hits []model.Hit
+	code, stderr := runJSON(t, &hits, "query", "--deadline", "1500ms", "dolt", "hang")
+	if code != 0 || len(hits) == 0 {
+		t.Fatalf("exit %d %+v %s", code, hits, stderr)
+	}
+	for _, h := range hits {
+		if h.Reranked || h.Synthetic {
+			t.Fatalf("a degraded hit is neither reranked nor synthetic: %+v", h)
+		}
+	}
+	var out, errb bytes.Buffer
+	if code := Run([]string{"query", "--deadline", "1500ms", "dolt", "hang"}, &out, &errb); code != 0 || !strings.Contains(out.String(), degradedMarker) {
+		t.Fatalf("text: exit %d out %q", code, out.String())
+	}
+}
+
+// slowEmbedder waits out the call's deadline: the only way to reach the busy
+// path from the CLI, where every provider in the registry is fast.
+type slowEmbedder struct{}
+
+func (slowEmbedder) Model() string { return testdb.SeedModel }
+func (slowEmbedder) Dim() int      { return testdb.SeedDim }
+
+func (slowEmbedder) Embed(ctx context.Context, _ []string) ([][]float32, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// slowEmbedTown rewrites the test town's config to embed with slowEmbedder,
+// so any call to it hits the busy path whatever its deadline.
+func slowEmbedTown(t *testing.T) {
+	t.Helper()
+	provider.RegisterEmbedder("slowtest", func(config.Provider) (provider.Embedder, error) {
+		return slowEmbedder{}, nil
+	})
+	cfgPath := os.Getenv("HM_CONFIG")
+	cfg := map[string]any{}
+	b, _ := os.ReadFile(cfgPath)
+	json.Unmarshal(b, &cfg)
+	cfg["embed"] = map[string]any{"provider": "slowtest", "model": testdb.SeedModel, "dim": testdb.SeedDim}
+	b, _ = json.Marshal(cfg)
+	if err := os.WriteFile(filepath.Clean(cfgPath), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A deadline that runs out during the embed is exit 3: there was no vector,
+// so there is no answer worth returning.
+func TestQueryCLIBusyIsExit3(t *testing.T) {
+	seeded(t)
+	slowEmbedTown(t)
+	var out, errb bytes.Buffer
+	if code := Run([]string{"query", "--deadline", "50ms", "dolt"}, &out, &errb); code != 3 {
+		t.Fatalf("exit %d, want 3; stderr %q", code, errb.String())
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -30,7 +31,9 @@ const maxPatch = 16 << 20
 // [-C dir --range base..head] [--prior-findings file] [--limit n]
 // [--max-chars n]. Related history for a change under review; the JSON is
 // {"query": {...}, "hits": [...]}, the contract om consumes. An empty
-// answer is exit 0; bad input, or an unreachable database or provider, is 2.
+// answer, or a degraded one, is exit 0; bad input, or an unreachable
+// database or provider, is 2; a --deadline that passed before there was an
+// answer at all is 3.
 func cmdContext(ctx context.Context, args []string, out *Output) error {
 	fs := flag.NewFlagSet("context", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -44,6 +47,7 @@ func cmdContext(ctx context.Context, args []string, out *Output) error {
 	limit := fs.Int("limit", 6, "hits to return")
 	maxChars := fs.Int("max-chars", query.DefaultMaxChars, "body cap per hit, in bytes")
 	caller := fs.String("caller", callerDefault(), "who is asking (query_log), default $HM_CALLER")
+	deadline := fs.Duration("deadline", 20*time.Second, "answer within this long; past it, unreranked or exit 3")
 	if err := fs.Parse(args); err != nil {
 		return ExitError{2, err}
 	}
@@ -56,6 +60,8 @@ func cmdContext(ctx context.Context, args []string, out *Output) error {
 		return ExitError{2, fmt.Errorf("--limit must be at least 1")}
 	case *maxChars < 1:
 		return ExitError{2, fmt.Errorf("--max-chars must be at least 1")}
+	case *deadline <= 0:
+		return ExitError{2, fmt.Errorf("--deadline must be positive")}
 	case *dir != "" && *rng == "":
 		return ExitError{2, fmt.Errorf("-C is only used with --range")}
 	}
@@ -95,9 +101,12 @@ func cmdContext(ctx context.Context, args []string, out *Output) error {
 	}
 	tr := &query.Trace{}
 	res, err := query.Context(ctx, query.Deps{Store: d.store, Embedder: d.embedder, Reranker: rr, MinScore: d.cfg.MinScore,
-		QueryPrefix: d.cfg.Embed.QueryPrefix, Trace: tr}, in, *limit)
+		QueryPrefix: d.cfg.Embed.QueryPrefix, Trace: tr, Gate: d.gate(), Deadline: start.Add(*deadline), RerankEstimate: d.rerankEstimate(ctx)}, in, *limit)
 	logQuery(ctx, d.store, "context", *caller, res.Query.Text, tr, start, len(res.Hits), err)
 	if err != nil {
+		if errors.Is(err, query.ErrBusy) {
+			return ExitError{3, err}
+		}
 		return ExitError{2, err}
 	}
 	if out.JSON {
@@ -112,7 +121,7 @@ func cmdContext(ctx context.Context, args []string, out *Output) error {
 		fmt.Fprintf(out.W, "beads: %s\n", strings.Join(q.Beads, ", "))
 	}
 	fmt.Fprintln(out.W)
-	return printHits(out.W, res.Hits)
+	return printHits(out.W, res.Hits, tr)
 }
 
 func readPatch(name string) ([]byte, error) {

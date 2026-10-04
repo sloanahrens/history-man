@@ -57,6 +57,13 @@ func TestRelatedTagsDepAndSemantic(t *testing.T) {
 	if hits[len(hits)-1].ID != "gt-2" || hits[len(hits)-1].Rank != len(hits) {
 		t.Fatalf("dep-only neighbours come last: %+v", hits)
 	}
+	// A dep-only neighbour was never a rerank candidate: Synthetic, so a
+	// consumer can tell it from a degraded (busy) one.
+	for _, h := range hits {
+		if h.Synthetic != (h.Via == ViaDep) {
+			t.Fatalf("synthetic must track dep-only: %+v", h)
+		}
+	}
 }
 
 // A neighbour the limit cut from the semantic hits is still returned, as dep.

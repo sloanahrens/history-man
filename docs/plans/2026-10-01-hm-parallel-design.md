@@ -62,15 +62,24 @@ The pipeline in `query.Query`:
    - Budget exhausted: degraded result. Hits ordered by fused score and cut to the limit;
      `score` is the fused score; `MinScore` does not apply (it is a reranker threshold).
      Hits carry `reranked: false`.
-5. A rerank that errors or overruns the deadline after acquiring a slot falls back to the
-   degraded result when the call has a deadline (every CLI call except `hm eval`); without
-   one, a rerank error stays an error, so measurements never degrade silently. The slot is
-   always released (deferred).
+5. A rerank that **outruns the deadline** after acquiring a slot falls back to the degraded
+   result when the call has a deadline (every CLI call except `hm eval`); without one, it
+   stays an error, so measurements never degrade silently. The slot is always released
+   (deferred). A rerank that **fails** (the provider is down or returns the wrong number of
+   scores) is an error, exit 2, deadline or not: only GPU contention degrades, so a reranker
+   that is down is never hidden behind a plausible-looking unreranked answer, and
+   `query_log` keeps `outcome=error` for it, distinct from benign `degraded` contention.
+   (Amended 2026-10-04: the first cut degraded on any rerank error under a deadline, which
+   swallowed provider failures.)
 
 Interface changes:
 
-- Each hit in `--json` output gains `"reranked": bool`. The output stays a bare array, so
-  existing consumers (om's `histctx`) keep parsing it.
+- Each hit in `--json` output gains `"reranked": bool` (true only when the cross-encoder
+  scored it) and `"synthetic": bool` (true for a hit placed without scoring — a pinned
+  ref/mr in `hm context`, a `dep` neighbour in `hm related`). The two together tell a
+  degraded hit (`false`/`false`) from a synthetic one (`false`/`true`), which `reranked`
+  alone could not. The output stays a bare array, so existing consumers (om's `histctx`)
+  keep parsing it.
 - Text output marks a degraded answer `(unreranked: busy)` on its header line.
 - Exit codes: 0 ok (full or degraded), 2 usage/config, 3 busy (new).
 

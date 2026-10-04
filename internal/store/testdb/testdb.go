@@ -32,6 +32,54 @@ const (
 	template = "hm_template"
 )
 
+const (
+	// startAttempts bounds how many containers start() builds before the
+	// package's tests fail; startTimeout is each attempt's readiness wait.
+	startAttempts = 3
+	startTimeout  = 60 * time.Second
+)
+
+// retry runs fn up to attempts times, sleeping a growing 2 s, 4 s, ... between
+// tries. It returns nil on the first success; otherwise one error naming every
+// attempt's cause, so a later sighting has the evidence of all of them.
+func retry(attempts int, sleep func(time.Duration), fn func(attempt int) error) error {
+	var causes []string
+	for attempt := 1; attempt <= attempts; attempt++ {
+		err := fn(attempt)
+		if err == nil {
+			return nil
+		}
+		causes = append(causes, fmt.Sprintf("attempt %d: %v", attempt, err))
+		if attempt < attempts {
+			sleep(time.Duration(2*attempt) * time.Second)
+		}
+	}
+	return fmt.Errorf("%d attempts failed: %s", attempts, strings.Join(causes, " | "))
+}
+
+// logTail is a log consumer that keeps the last of a container's output, so a
+// start that times out (and whose container the library has already removed)
+// still reports what the container was saying.
+type logTail struct {
+	mu  sync.Mutex
+	buf []byte
+}
+
+func (l *logTail) Accept(e testcontainers.Log) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.buf = append(l.buf, e.Content...)
+	if len(l.buf) > 800 {
+		l.buf = l.buf[len(l.buf)-800:]
+	}
+}
+
+func (l *logTail) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return strings.TrimSpace(string(l.buf))
+}
+
 var (
 	once    sync.Once
 	baseDSN string // the container's admin database; clones are made from here
@@ -82,21 +130,29 @@ func start() {
 	}
 	ctx := context.Background()
 	var c *postgres.PostgresContainer
-	var err error
 	// go test runs package binaries in parallel and they share one ryuk
-	// reaper. A binary that finds the reaper another created but not yet
-	// running fails with "wait for reaper ... unexpected container status
-	// created"; under host load that window is seconds wide. It closes on
-	// its own, so that one error is retried.
-	for attempt := 1; ; attempt++ {
-		c, err = postgres.Run(ctx, image,
+	// reaper, and a container start can stall (2026-10-04: one start ran past
+	// the 60 s readiness wait while another container suite ran beside it).
+	// initErr is sticky for the whole package, so one stalled start used to
+	// fail every test behind it (41 at once, hm-n74). Any failed start is
+	// therefore retried with a fresh container; the error that survives
+	// carries each attempt's cause and the container's last log lines.
+	err := retry(startAttempts, time.Sleep, func(int) error {
+		tail := &logTail{}
+		var runErr error
+		c, runErr = postgres.Run(ctx, image,
 			postgres.WithDatabase("hm"), postgres.WithUsername("hm"), postgres.WithPassword("hm"),
-			testcontainers.WithWaitStrategy(wait.ForLog("database system is ready to accept connections").WithOccurrence(2).WithStartupTimeout(60*time.Second)))
-		if err == nil || attempt == 5 || !strings.Contains(err.Error(), "wait for reaper") {
-			break
+			testcontainers.WithLogConsumers(tail),
+			testcontainers.WithWaitStrategy(wait.ForLog("database system is ready to accept connections").WithOccurrence(2).WithStartupTimeout(startTimeout)))
+		if runErr != nil {
+			if c != nil {
+				_ = testcontainers.TerminateContainer(c) // a half-started container must not linger
+				c = nil
+			}
+			runErr = fmt.Errorf("%w; container log tail: %q", runErr, tail.String())
 		}
-		time.Sleep(time.Duration(attempt) * time.Second)
-	}
+		return runErr
+	})
 	if err != nil {
 		initErr = fmt.Errorf("start %s: %w", image, err)
 		return

@@ -212,6 +212,19 @@ candidates and kept 0.964 of the exact top 60 (worst query 0.717); it now runs a
 (~30 ms). Query recall 0.937 → **0.952**, change 0.682, all **0.912**; warm query time
 1.95 s → 1.3 s, since fewer candidates reach the reranker.
 
+Then the reviews ingested twice (hm-vxc, 2026-10-04). hm-1g5.13 made the source read the
+reviews land records on work beads as well as the git notes the refinery wrote, and one
+review is one document when the block names the head om read — but a rejection land wrote
+before it recorded a Head keeps an id of its own (`<bead>:reject1`), so 63 reviews the
+notes already held entered the store a second time. A change's six hits are mostly the
+beads and commits the change names, and the copy took the slot the answer needed: one
+change case and one query case scored 0. A block is now matched to a git note by the head
+it read or, when it names no head, by its MR together with the ids om derives from the
+findings it reports, and the git note — which carries those ids, the prior-findings ledger
+and the patch id — is the record listed. Change recall 0.545 → **0.636** (the case
+recovered is `gastown:d5d6f65..8eab793`), query 0.876 → **0.887**, all **0.861** —
+measured 2026-10-04 against a copy of the town's store synced with the fix.
+
 The golden file is a manual benchmark over the real town, not a test fixture: it cannot
 run in CI, and its ids assume that town. It stays strict so the number compares models,
 not judgement calls; re-run `hm eval` after any model or pipeline change.
@@ -228,7 +241,9 @@ every exit code was 0. One run taken while unrelated host load was high reached 
 is below its own (≥ 0.636) and below the 0.887 / 0.636 recorded at `f8d617a`, where the
 top-30 / 800-char cut landed. All five misses are gastown commit ranges — the cases the
 verdict-pinning ranking was added for, so that ranking looks to have been defeated by a
-later landing. Recorded, not tuned (hm-8uq).
+later landing. Recorded, not tuned (hm-8uq). It was not the ranking: the duplicated
+verdicts hm-vxc fixed were crowding the answers out, and a store synced with that fix
+scores 0.887 / 0.636.
 
 A sync started 3 s before a 12-way burst finished in 78 s inside its 2 m budget,
 embedding 236 chunks with no failures. `hm sync` prints no per-batch timestamps, so how
@@ -247,6 +262,10 @@ chunks and vectors. After changing unit splitting or the chunker, which touch ev
 bump `sync.PipelineVersion`: the next sync re-processes every document once. Install the
 new `hm` before that sync, or the plugin's older `hm` and yours will undo each other's
 re-renders every run.
+
+Changing what a source *lists* needs the same install, for the same reason: a sync
+tombstones the ids a listing no longer holds and revives the ones it does, so the plugin's
+older `hm` lists a dropped id again and the next sync brings the document back.
 
 ## Gastown
 

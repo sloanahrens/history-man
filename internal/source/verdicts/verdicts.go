@@ -133,14 +133,52 @@ func (v *Verdicts) List(ctx context.Context, root config.Root) ([]source.Listing
 		out = append(out, source.Listing{ID: id, UpdatedAt: vd.updated})
 	}
 	for id, nv := range notes {
-		if _, dup := byID[id]; dup {
-			v.logf("verdicts %s: %s: the git note holds review %s; the bead block is not listed\n", root.Name, nv.bead, id)
+		if noted, dup := notedReview(byID, id, nv.block); dup {
+			v.logf("verdicts %s: %s: the git note holds review %s; the bead block is not listed\n", root.Name, nv.bead, noted)
 			continue
 		}
 		out = append(out, source.Listing{ID: id, UpdatedAt: nv.updated})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil
+}
+
+// notedReview is the git-note verdict holding the same review as a bead block
+// whose own id is id, if there is one: the same document id (noteBlock.id), a
+// block that read the head the note reviewed — a review has one head, so that
+// is the same review however the two records name each other — or, for a
+// rejection land wrote before it recorded a Head, the MR it names and the ids
+// of the findings it reports, which om derives from each finding's content.
+func notedReview(byID map[string]*verdict, id string, b noteBlock) (string, bool) {
+	if _, dup := byID[id]; dup {
+		return id, true
+	}
+	for gitID, vd := range byID {
+		if b.head != "" && vd.note.HeadSHA == b.head {
+			return gitID, true
+		}
+	}
+	if b.mr == "" || len(b.findings) == 0 {
+		return "", false
+	}
+	want := reviewKey(b.mr, b.findings)
+	for gitID, vd := range byID {
+		if vd.note.MR == b.mr && len(vd.note.Findings) > 0 && reviewKey(vd.note.MR, vd.note.Findings) == want {
+			return gitID, true
+		}
+	}
+	return "", false
+}
+
+// reviewKey identifies one review: the MR it reviewed, and the ids om derives
+// from each finding's content. Two records sharing a key are one review.
+func reviewKey(mr string, findings []finding) string {
+	ids := make([]string, 0, len(findings))
+	for _, f := range findings {
+		ids = append(ids, f.ID)
+	}
+	sort.Strings(ids)
+	return mr + "\x00" + strings.Join(ids, ",")
 }
 
 func (v *Verdicts) Fetch(ctx context.Context, root config.Root, id string) (model.Document, error) {

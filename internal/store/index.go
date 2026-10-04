@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 )
 
 var unsafeIdent = regexp.MustCompile(`[^a-z0-9_]+`)
@@ -170,6 +171,20 @@ func (s *Store) StaleChunks(ctx context.Context, model string) (int, error) {
 		join documents d on d.id = c.document_id and d.deleted_at is null
 		where not exists (select 1 from chunk_embeddings e where e.chunk_id = c.id and e.model = $1)`, model).Scan(&n)
 	return n, err
+}
+
+// OldestUnembedded is when the oldest live chunk with no vector for model
+// was written; ok false when none is pending. Its age is the loud signal
+// that the embedder is down, or sync is starved by queries.
+func (s *Store) OldestUnembedded(ctx context.Context, model string) (time.Time, bool, error) {
+	var t *time.Time
+	err := s.pool.QueryRow(ctx, `select min(c.created_at) from chunks c
+		join documents d on d.id = c.document_id and d.deleted_at is null
+		where not exists (select 1 from chunk_embeddings e where e.chunk_id = c.id and e.model = $1)`, model).Scan(&t)
+	if err != nil || t == nil {
+		return time.Time{}, false, err
+	}
+	return *t, true, nil
 }
 
 // HasEmbeddings reports whether any vector is stored for model.

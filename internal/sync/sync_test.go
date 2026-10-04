@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,7 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sloanahrens/history-man/internal/chunk"
 	"github.com/sloanahrens/history-man/internal/config"
+	"github.com/sloanahrens/history-man/internal/gate"
 	"github.com/sloanahrens/history-man/internal/model"
 	"github.com/sloanahrens/history-man/internal/provider/stub"
 	"github.com/sloanahrens/history-man/internal/source"
@@ -550,5 +553,67 @@ func TestDeadlineMidListing(t *testing.T) {
 	}
 	if ids := live(t, e.s, model.KindBead, "gt"); len(ids) != 2 {
 		t.Fatalf("both stored: %v", ids)
+	}
+}
+
+// pendingDeps is a Deps over a store holding one document whose twenty units
+// become twenty chunks with no vectors yet.
+func pendingDeps(t *testing.T) hmsync.Deps {
+	t.Helper()
+	s := testdb.New(t)
+	units := make([]model.Unit, 20)
+	for i := range units {
+		units[i] = model.Unit{Text: strings.Repeat("word ", 60)} // 300 chars: one chunk each
+	}
+	doc := model.Document{Kind: model.KindBead, Rig: "gt", SourceID: "gt-pending", Title: "Pending", ContentHash: "pending", Units: units}
+	if _, _, err := s.UpsertDocument(context.Background(), doc, chunk.Split(doc.Units)); err != nil {
+		t.Fatal(err)
+	}
+	return hmsync.Deps{Store: s, Embedder: stub.Embedder{Dimension: 8, ModelName: "stub"}, Log: io.Discard}
+}
+
+type closedGate struct{ asked int }
+
+func (g *closedGate) Acquire(context.Context, gate.Kind, time.Time) (func(), bool, error) {
+	g.asked++
+	return nil, false, nil
+}
+
+type kindGate struct{ kinds []gate.Kind }
+
+func (g *kindGate) Acquire(_ context.Context, k gate.Kind, _ time.Time) (func(), bool, error) {
+	g.kinds = append(g.kinds, k)
+	return func() {}, true, nil
+}
+
+func TestEmbedPendingStopsCleanlyWhenTheGateNeverOpens(t *testing.T) {
+	d := pendingDeps(t)
+	g := &closedGate{}
+	d.Gate, d.Deadline = g, time.Now().Add(500*time.Millisecond)
+	done, failed, err := hmsync.EmbedPending(context.Background(), d)
+	if err != nil || done != 0 || failed != 0 || g.asked == 0 {
+		t.Fatalf("done %d failed %d err %v asked %d", done, failed, err, g.asked)
+	}
+	n, _ := d.Store.StaleChunks(context.Background(), d.Embedder.Model())
+	if n == 0 {
+		t.Fatal("chunks must stay pending for the next run")
+	}
+}
+
+func TestEmbedPendingBatchesOfSixteenAsBatchKind(t *testing.T) {
+	d := pendingDeps(t)
+	g := &kindGate{}
+	d.Gate = g
+	done, _, err := hmsync.EmbedPending(context.Background(), d)
+	if err != nil || done != 20 {
+		t.Fatalf("embedded %d chunks: %v (the fixture holds twenty)", done, err)
+	}
+	if want := (done + 15) / 16; len(g.kinds) != want {
+		t.Fatalf("%d gate acquisitions for %d chunks, want %d (batches of 16)", len(g.kinds), done, want)
+	}
+	for _, k := range g.kinds {
+		if k != gate.Batch {
+			t.Fatal("sync embeds must ask as Batch")
+		}
 	}
 }

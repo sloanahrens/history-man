@@ -25,14 +25,21 @@ daemon via `run.sh` — no AI interpretation. Never starts containers. While
 `~/.cache/hm/paused` exists (`make services-down` in the hm repo writes it,
 `make services-up` removes it) the run does nothing and exits 0.
 
-**Exit code is sync's.** `hm sync` exits 2 when Postgres is unreachable (run
-`hm up` by hand), when the embedder rejects every chunk (start Ollama), or
-when bd fails on every rig; a failure then notifies. Sync is never skipped
-because status is unhealthy: staleness and a failed rig are what the next
-sync repairs, so gating on them would stop sync for good. Problems status
-reports that sync does not need (the reranker, say) appear in the receipt
-without failing the run. So does one rig failing while others sync: that is
-deliberate (the next run retries it), and hm status shows it as failing.
+**Exit code is sync's** — except that a second consecutive unhealthy `hm
+status` exits 1 so the daemon notifies. `hm sync` exits 2 when Postgres is
+unreachable (run `hm up` by hand), when the embedder rejects every chunk
+(start Ollama), or when bd fails on every rig; a failure then notifies. Sync
+is never skipped because status is unhealthy: staleness and a failed rig are
+what the next sync repairs, so gating on them would stop sync for good.
+Problems status reports that sync does not need (the reranker, say) appear in
+the receipt without failing the run. So does one rig failing while others
+sync: that is deliberate (the next run retries it), and hm status shows it as
+failing.
+
+`run.sh` records an unhealthy status in a marker beside the script
+(`$HM_SYNC_STATE_DIR`, default `<script dir>/.state`) and only fails on the
+second in a row: one stale run is usually the next run's to repair. A healthy
+status removes the marker.
 
 The first sync of a town is long (every bead, doc, verdict and commit
 fetched and embedded; about an hour for ~2000 beads with the default 4B

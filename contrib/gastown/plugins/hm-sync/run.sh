@@ -33,11 +33,26 @@ if [ "$rc" -ne 0 ]; then
   echo "hm-sync: hm sync exit $rc (2 = Postgres unreachable -> 'hm up'; embedder down -> start Ollama; bd failing on every rig)" >&2
 fi
 
-# The verdict after the sync, for the receipt. Its exit code (1 unhealthy)
-# is reported, not propagated.
+# The verdict after the sync, for the receipt. Its exit code is reported, not
+# propagated — except that an unhealthy status on two consecutive runs is a
+# real failure (embedder down, chunks pending too long), not a run's business.
 "$HM" status --json
 src=$?
 if [ "$src" -ne 0 ]; then
   echo "hm-sync: hm status exit $src after sync (see problems[] above)" >&2
+fi
+# Notify on a second consecutive unhealthy status, not the first: one stale
+# run is usually the next run's to repair. The marker lives beside the script.
+STATE_DIR=${HM_SYNC_STATE_DIR:-"$(dirname "$0")/.state"}
+mkdir -p "$STATE_DIR"
+marker="$STATE_DIR/status-unhealthy"
+if [ "$src" -ne 0 ]; then
+  if [ -f "$marker" ]; then
+    echo "hm-sync: hm status unhealthy on two consecutive runs" >&2
+    [ "$rc" -eq 0 ] && rc=1
+  fi
+  touch "$marker"
+else
+  rm -f "$marker"
 fi
 exit "$rc"

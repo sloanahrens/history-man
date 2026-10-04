@@ -17,6 +17,25 @@ func TestDefaults(t *testing.T) {
 	if c.Rerank.Provider != "llamacpp" || c.Rerank.URL != "http://localhost:8012" || c.SyncInterval.String() != "15m0s" || c.MinScore != 0.05 {
 		t.Fatalf("rerank %+v interval %s", c.Rerank, c.SyncInterval)
 	}
+	if c.Gate.Slots != 2 {
+		t.Fatalf("gate slots %d, want 2", c.Gate.Slots)
+	}
+}
+
+// gate.slots 0 is the documented escape hatch: it must read as 0, not fall
+// back to the default 2.
+func TestGateSlotsZeroDisables(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "c.json")
+	if err := os.WriteFile(p, []byte(`{"gate":{"slots":0}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Gate.Slots != 0 {
+		t.Fatalf("gate slots %d, want 0", c.Gate.Slots)
+	}
 }
 
 func TestLoadMissingFileIsDefaults(t *testing.T) {

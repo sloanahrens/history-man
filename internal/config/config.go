@@ -25,16 +25,24 @@ type Provider struct {
 }
 
 type Config struct {
-	DatabaseURL  string   `json:"database_url"`
-	TownRoot     string   `json:"town_root"`
-	ExtraRepos   []string `json:"extra_repos"`
-	ExcludeRigs  []string `json:"exclude_rigs"`
-	DocGlobs     []string `json:"doc_globs"`
-	Embed        Provider `json:"embed"`
-	Rerank       Provider `json:"rerank"`
-	SyncInterval Duration `json:"sync_interval"`
-	MinScore     float64  `json:"min_score"`
-	Path         string   `json:"-"`
+	DatabaseURL  string     `json:"database_url"`
+	TownRoot     string     `json:"town_root"`
+	ExtraRepos   []string   `json:"extra_repos"`
+	ExcludeRigs  []string   `json:"exclude_rigs"`
+	DocGlobs     []string   `json:"doc_globs"`
+	Embed        Provider   `json:"embed"`
+	Rerank       Provider   `json:"rerank"`
+	SyncInterval Duration   `json:"sync_interval"`
+	MinScore     float64    `json:"min_score"`
+	Gate         GateConfig `json:"gate"`
+	Path         string     `json:"-"`
+}
+
+// GateConfig bounds how much work runs on the GPU at once. Slots 0 disables
+// the gate: every caller runs at once (an escape hatch, and what tests
+// without Postgres use).
+type GateConfig struct {
+	Slots int `json:"slots"`
 }
 
 type Duration struct{ time.Duration }
@@ -65,6 +73,7 @@ func Default() Config {
 		Rerank:       Provider{Provider: "llamacpp", Model: "qwen3-reranker-0.6b", URL: "http://localhost:8012"},
 		SyncInterval: Duration{15 * time.Minute},
 		MinScore:     0.05,
+		Gate:         GateConfig{Slots: 2},
 	}
 }
 

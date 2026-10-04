@@ -19,6 +19,8 @@
 		<string>8012</string>
 		<string>-ngl</string>
 		<string>99</string>
+		<string>-np</string>
+		<string>2</string>
 		<string>-b</string>
 		<string>4096</string>
 		<string>-ub</string>

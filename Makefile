@@ -36,8 +36,10 @@ clean:
 # and llama-server keeps an 8 GiB prompt cache; together 11-16 GB resident for
 # the 0.6B model (20 GB for the 4B). A
 # rerank pair is at most 4096 tokens, and no two queries share a prompt, so a
-# 16384-token context and no prompt cache lose nothing. Tested on llama.cpp build
-# 10809; builds without --cache-ram reject it (upgrade: brew upgrade llama.cpp).
+# 16384-token context and no prompt cache lose nothing.
+# -np 2 matches gate.slots: more server slots only contend for the same GPU.
+# Tested on llama.cpp build 10809; builds without --cache-ram reject it
+# (upgrade: brew upgrade llama.cpp).
 rerank-serve:
 	@test -f "$(RERANK_MODEL)" || { \
 		echo "rerank model not found: $(RERANK_MODEL)" >&2; \
@@ -45,7 +47,7 @@ rerank-serve:
 		echo "  curl -sL -o '$(RERANK_MODEL)' '$(RERANK_GGUF_URL)'" >&2; \
 		exit 1; \
 	}
-	llama-server --reranking -m "$(RERANK_MODEL)" --host 127.0.0.1 --port $(RERANK_PORT) -ngl 99 -b 4096 -ub 4096 -c 16384 --cache-ram 0
+	llama-server --reranking -m "$(RERANK_MODEL)" --host 127.0.0.1 --port $(RERANK_PORT) -ngl 99 -np 2 -b 4096 -ub 4096 -c 16384 --cache-ram 0
 
 # The reranker as a login service (launchd): installs the plist with $HOME filled in
 # and (re)loads it. Stop any foreground `make rerank-serve` first; both want the port.

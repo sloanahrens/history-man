@@ -221,3 +221,25 @@ func TestCopiedDocsTakeOneSlotBeadsDoNot(t *testing.T) {
 		}
 	}
 }
+
+// The reranker reads at most RerankCandidates passages of at most
+// RerankMaxChars each: rerank time is linear in both (2026-10-01 sweep).
+func TestRerankerReadsTopCandidatesOnly(t *testing.T) {
+	d := deps(t)
+	rec := &recordingReranker{}
+	d.Reranker = rec
+	if _, err := Query(context.Background(), d, "dolt server hang witness lock", model.Filter{}, 6); err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.docs) == 0 || len(rec.docs) > RerankCandidates {
+		t.Fatalf("reranked %d passages, want 1..%d", len(rec.docs), RerankCandidates)
+	}
+	for _, p := range rec.docs {
+		if n := utf8.RuneCountInString(p); n > RerankMaxChars {
+			t.Fatalf("passage of %d runes over %d", n, RerankMaxChars)
+		}
+	}
+	if RerankCandidates != 30 || RerankMaxChars != 800 {
+		t.Fatalf("defaults %d/%d, want 30/800", RerankCandidates, RerankMaxChars)
+	}
+}

@@ -52,11 +52,21 @@ func loadDeps(ctx context.Context) (*deps, error) {
 // sourcesFor is the set of sources every command syncs and reports on.
 func sourcesFor(cfg config.Config) []source.Source {
 	return []source.Source{
-		beads.Beads{BD: os.Getenv("HM_BD")},
+		beads.Beads{BD: bdBinary()},
 		docs.Docs{Globs: cfg.DocGlobs},
 		&commits.Commits{Prefixes: beadPrefixes(cfg)},
-		&verdicts.Verdicts{Log: os.Stderr, Prefixes: beadPrefixes(cfg)},
+		&verdicts.Verdicts{BD: bdBinary(), Log: os.Stderr, Prefixes: beadPrefixes(cfg)},
 	}
+}
+
+// bdBinary is the bd the bead-reading sources run, HM_BD overriding the PATH
+// lookup. Both need it set: the verdicts source reads a work bead's notes
+// only through a named bd (an unset binary there means the git notes alone).
+func bdBinary() string {
+	if bd := os.Getenv("HM_BD"); bd != "" {
+		return bd
+	}
+	return "bd"
 }
 
 // beadPrefixes is every rig's beads.prefix from the town registry, plus the

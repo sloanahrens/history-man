@@ -1,0 +1,47 @@
+Findings: design settled. townhealth gains FieldDispatch with a Dispatcher source (Active/Hold/Ticks). daemon records spec_dispatch tick decisions in an in-memory ring (candidates, roster live/cap parsed from the roster string, dispatched) and healthSources.Dispatch answers Active=isPatrolActive(spec_dispatch), Hold=dispatch.OperatorHold, Ticks=ring. Thresholds gains DispatchWindow (default 10m, plumbed through Settings for DefaultSettings round-trip). daemon.go resume line gains '(spec_dispatch on, convoy feed on)' via ConvoyManager.FeedActive().
+READY TO LAND
+Branch: polecat/lapis/gt-xiw7o+murgn3tl
+Head: 2d0d7daee2915d57c4439aaef3cf59d57cf11440
+Target: main
+Worker: lapis
+Submitted: 2026-10-02T21:29:59Z
+MERGE REJECTION (attempt 1): review - om requested changes (score 0.50, 5 finding(s))
+Branch: polecat/lapis/gt-xiw7o+murgn3tl
+Target: main
+MR: gt-xiw7o
+- id:b64ebaf892e4 sev:major internal/townhealth/townhealth.go:825 — Stall verdict false-alarms on correctly declined candidates
+- id:235a08c96134 sev:major internal/daemon/spec_dispatch.go:140 — Unparseable roster fails open to a green "full" town
+- id:69c8be3734fd sev:major internal/townhealth/townhealth.go:822 — Green "no ticks" is an unbounded fail-open for a dead dispatcher
+- id:208504c6ec8f sev:minor internal/townhealth/townhealth.go:826 — One benign tick masks a fresh stall for the whole window
+- id:42d8115e75bb sev:info internal/townhealth/townhealth.go:808 — An intentional spec_dispatch disable now forces town health red
+Score: 0.5000
+Head: 2d0d7daee2915d57c4439aaef3cf59d57cf11440
+Rework (agate, attempt 2): rebased lapis's branch onto main and applied the overseer correction (16:37). Branch polecat/agate/gt-xiw7o+murhl8gt.
+
+Three fixes from the om findings:
+1. b64ebaf892e4 - DispatchTick now carries Refused/Planning/Skipped/Failed counts; declined() = Refused|Planning|Skipped > 0. A tick that turned candidates away on purpose is not a stall; Failed is deliberately not a declination, so a tick that only lost its slings is still stalled.
+2. 235a08c96134 - dispatchRosterSeats now returns (seats, unreadable); an empty roster or any unparsable seat marks the tick RosterUnreadable, and the dispatch field reads UNKNOWN (dispatch[?]) for any such tick in the window, never green-full.
+3. 69c8be3734fd - Inputs gains DaemonStarted, plumbed from the daemon's state file via healthSources.daemonStarted(). No tick in the window is green only while the daemon is younger than the window; older with the patrol on and no hold reads RED dispatch=silent[R]. An unknown start time reads UNKNOWN.
+Also fixed the DispatchWindow comment that still cited the removed 4m min_spawn_gap (overseer nit).
+
+Tests added: townhealth TestDispatch rows for failed-stall, refused/planned/skipped-not-stall, young daemon no-ticks green, old daemon silent red, unknown start, unreadable roster unknown. daemon: TestRecordDispatchTickRecordsTheDeclines, TestRecordDispatchTickRecordsAnUnreadableRoster, TestDispatchRosterSeats unreadable column, TestWriteTownHealth_DispatchField rows for refused-ok, silent, unreadable-unknown.
+
+Verified: go build ./... clean; go test ./internal/townhealth/... ./internal/daemon/... -run Test pass; make lint clean (0 issues, docs-lint, guardlint).
+READY TO LAND
+Branch: polecat/agate/gt-xiw7o+murhl8gt
+Head: 8e24639e2f2ab0c9c64377c80a9a3eecd2aa3fe4
+Target: main
+Worker: agate
+Submitted: 2026-10-02T21:48:59Z
+LANDING RECORD
+landed_commit: b6950eaa3e07357eb98a180d0111248c3ab7a841
+patch_id: 40283a01a190df42548a0641770affa4b872abb6
+target: main
+base: de31e629faba3585b0015acb2ccb7c8f8289b1a8
+branch: polecat/agate/gt-xiw7o+murhl8gt
+head: 8e24639e2f2ab0c9c64377c80a9a3eecd2aa3fe4
+gate_result: pass (lint exit 0 39s, gate exit 0 1m10s)
+om_verdict: approve
+om_score: 0.7700
+route: daemon
+landed_at: 2026-10-02T22:01:23Z

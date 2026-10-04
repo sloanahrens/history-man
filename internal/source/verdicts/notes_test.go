@@ -343,6 +343,74 @@ func TestGitNoteWinsOverABeadBlockForTheSameReview(t *testing.T) {
 	}
 }
 
+// A rejection land wrote before it recorded a Head names nothing to collide
+// with, so its identity falls back to the work bead and the same review is two
+// documents unless the two records are matched by what they reviewed. The
+// findings carry the ids om hashed their content into, and the git note wins
+// as it does for a block that does name a Head.
+func TestGitNoteWinsOverAHeadlessBlockForTheSameReview(t *testing.T) {
+	r := newRepo(t)
+	c := r.commit("c")
+	r.publish()
+	r.note(c, fixture(t, "single.json"))
+	block := "MERGE REJECTION (attempt 1): editorial - om gate approve, score 0.82, 1 finding(s)\n" +
+		"Branch: polecat/marble/gt-md9g+mudmy72s\nTarget: main\nMR: [deleted:gt-wisp-md9g]\n" +
+		"- id:44ab78298774 sev:minor docs/writing-for-agents.md:92 — R14 placed after the meta-rule it should precede\n"
+	var log bytes.Buffer
+	v := &Verdicts{BD: fakeBD(t, beadRow{ID: "gt-md9g", UpdatedAt: "2026-09-25T23:14:15Z", Notes: block}), Log: &log}
+	got := ids(t, v, r.root())
+	if len(got) != 1 {
+		t.Fatalf("listing %v; want the git-note verdict alone", got)
+	}
+	if _, ok := got[singleID]; !ok {
+		t.Fatalf("listing %v lacks %s", got, singleID)
+	}
+	if !strings.Contains(log.String(), "the git note holds review "+singleID) {
+		t.Fatalf("the skip is not reported: %q", log.String())
+	}
+}
+
+// The MR is not the review: an MR reviewed again answers different findings,
+// and that block is a second document, not a copy of the first.
+func TestHeadlessBlockWithOtherFindingsIsItsOwnReview(t *testing.T) {
+	r := newRepo(t)
+	c := r.commit("c")
+	r.publish()
+	r.note(c, fixture(t, "single.json"))
+	block := "MERGE REJECTION (attempt 2): review - om requested changes\n" +
+		"Branch: polecat/marble/gt-md9g+mudmy72s\nTarget: main\nMR: [deleted:gt-wisp-md9g]\n" +
+		"- id:9e1c40b7f2a8 sev:major docs/writing-for-agents.md:92 — the same finding, re-hashed after an edit\n"
+	v := &Verdicts{BD: fakeBD(t, beadRow{ID: "gt-md9g", UpdatedAt: "2026-09-26T00:00:00Z", Notes: block})}
+	got := ids(t, v, r.root())
+	if len(got) != 2 {
+		t.Fatalf("listing %v; want the git note and the second review", got)
+	}
+	if _, ok := got["gt-md9g:reject2"]; !ok {
+		t.Fatalf("listing %v lacks gt-md9g:reject2", got)
+	}
+}
+
+// A review has one head: a landing record of a head the refurbished note
+// already reviewed is the same review, whatever the two called it — here the
+// note names the work bead where the note's MR field would sit, so the ids
+// never meet.
+func TestGitNoteWinsOverALandingRecordOfTheSameHead(t *testing.T) {
+	r := newRepo(t)
+	c := r.commit("c")
+	r.publish()
+	r.note(c, edit(t, fixture(t, "single.json"), map[string]any{"mr": "gt-md9g"}))
+	block := "LANDING RECORD\nlanded_commit: " + c + "\ntarget: main\n" +
+		"head: 4f1385fcbe23744520254103d23a39489b019a8e\nom_verdict: approve\nlanded_at: 2026-09-25T23:14:15Z\n"
+	v := &Verdicts{BD: fakeBD(t, beadRow{ID: "gt-md9g", UpdatedAt: "2026-09-25T23:14:15Z", Notes: block})}
+	got := ids(t, v, r.root())
+	if len(got) != 1 {
+		t.Fatalf("listing %v; want the git-note verdict alone", got)
+	}
+	if _, ok := got["gt-md9g:4f1385fcbe23744520254103d23a39489b019a8e"]; !ok {
+		t.Fatalf("listing %v lacks the git note", got)
+	}
+}
+
 // Two blocks claiming one id is a note a human edited; land only appends, so
 // the first is the one that was written and the second is reported, not
 // silently dropped.

@@ -216,6 +216,24 @@ The golden file is a manual benchmark over the real town, not a test fixture: it
 run in CI, and its ids assume that town. It stays strict so the number compares models,
 not judgement calls; re-run `hm eval` after any model or pipeline change.
 
+### Under load (2026-10-04)
+
+`scripts/loadtest.sh 12 3` with the reranker service (2 slots) and no sync running:
+p50 3.0–3.8 s and p95 4.5–4.6 s over three runs, 24 of 36 answers unreranked, 0 busy.
+The unreranked answers are the 5 s deadline degrading rather than queueing, not errors —
+every exit code was 0. One run taken while unrelated host load was high reached p95
+5.05 s. A single query: p50 1.22 s over 20 calls.
+
+`hm eval`: query 0.88, change 0.55. Query sits just inside its budget (≥ 0.876); change
+is below its own (≥ 0.636) and below the 0.887 / 0.636 recorded at `f8d617a`, where the
+top-30 / 800-char cut landed. All five misses are gastown commit ranges — the cases the
+verdict-pinning ranking was added for, so that ranking looks to have been defeated by a
+later landing. Recorded, not tuned (hm-8uq).
+
+A sync started 3 s before a 12-way burst finished in 78 s inside its 2 m budget,
+embedding 236 chunks with no failures. `hm sync` prints no per-batch timestamps, so how
+much it deferred during the burst is not visible in its log.
+
 ## Develop
 
 `make build` · `make test` (Docker-backed: one testcontainers Postgres per test binary,

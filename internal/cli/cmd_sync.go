@@ -8,6 +8,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/sloanahrens/history-man/internal/gate"
 	"github.com/sloanahrens/history-man/internal/store"
 	hmsync "github.com/sloanahrens/history-man/internal/sync"
 )
@@ -47,7 +48,8 @@ func cmdSync(ctx context.Context, args []string, out *Output) error {
 		return printSync(out, hmsync.Report{Rigs: []hmsync.RigReport{}, Skipped: "another hm sync or reindex is running"})
 	}
 	defer release()
-	deps := hmsync.Deps{Store: d.store, Embedder: d.embedder, Sources: d.sources, Roots: d.roots, Log: os.Stderr}
+	deps := hmsync.Deps{Store: d.store, Embedder: d.embedder, Sources: d.sources, Roots: d.roots, Log: os.Stderr,
+		Gate: gate.NewPG(d.store.Pool(), d.cfg.Gate.Slots)}
 	if *budget > 0 {
 		deps.Deadline = start.Add(*budget)
 	}

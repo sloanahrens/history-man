@@ -12,6 +12,7 @@ import (
 
 	"github.com/sloanahrens/history-man/internal/chunk"
 	"github.com/sloanahrens/history-man/internal/config"
+	"github.com/sloanahrens/history-man/internal/gate"
 	"github.com/sloanahrens/history-man/internal/provider"
 	"github.com/sloanahrens/history-man/internal/source"
 	"github.com/sloanahrens/history-man/internal/store"
@@ -30,6 +31,9 @@ type Deps struct {
 	Deadline time.Time
 	// Now is the clock the deadline is read against; nil means time.Now.
 	Now func() time.Time
+	// Gate bounds GPU work; embed batches ask as gate.Batch, so queries go
+	// first. nil embeds without waiting.
+	Gate gate.Gate
 }
 
 // Options narrows a run; empty fields mean all.
@@ -74,7 +78,9 @@ func (d Deps) past() bool {
 	return now().After(d.Deadline)
 }
 
-const embedBatch = 32
+// embedBatch is small, so batch work holds the GPU in short stretches and an
+// interactive caller waits no longer than one batch's embed.
+const embedBatch = 16
 
 // PipelineVersion is folded into every stored content hash and recorded in
 // each cursor. A document is re-chunked only when its hash changes, and a
@@ -282,7 +288,8 @@ func (rr RigReport) failStore(what string, err error) RigReport {
 }
 
 // EmbedPending embeds every live chunk that lacks a vector for the current
-// model, with its document title as context. A failed batch is retried one
+// model, with its document title as context, one gated batch of embedBatch at
+// a time so interactive callers go first. A failed batch is retried one
 // chunk at a time, so one chunk the provider rejects costs only itself: it
 // stays pending (stale in status) and no error is returned. An error means
 // a database failure, or an embedder that rejected every chunk it was
@@ -313,30 +320,64 @@ func embedPending(ctx context.Context, d Deps) (done, failed int, err error) {
 			return done, failed, nil
 		}
 		after = rows[len(rows)-1].ID
-		embedErr, dbErr := embedRows(ctx, d, rows)
-		if dbErr != nil {
-			return done, failed, dbErr
+		release, ok, err := d.acquire(ctx)
+		if err != nil {
+			return done, failed, err
 		}
-		if embedErr == nil {
-			done += len(rows)
-			continue
+		if !ok {
+			// Out of budget waiting for the GPU: the next run embeds the rest.
+			return done, failed, nil
 		}
-		fmt.Fprintf(d.Log, "embed batch of %d: %v; retrying one at a time\n", len(rows), embedErr)
-		for _, r := range rows {
-			embedErr, dbErr := embedRows(ctx, d, []store.ChunkRow{r})
-			switch {
-			case dbErr != nil:
-				return done, failed, dbErr
-			case ctx.Err() != nil:
-				return done, failed, ctx.Err()
-			case embedErr != nil:
-				fmt.Fprintf(d.Log, "embed chunk %d: %v\n", r.ID, embedErr)
-				failed++
-			default:
-				done++
-			}
+		bd, bf, berr := d.embedBatchRows(ctx, rows)
+		release()
+		done, failed = done+bd, failed+bf
+		if berr != nil {
+			return done, failed, berr
 		}
 	}
+}
+
+// acquire takes one GPU slot for a batch. ok false means the budget ran out
+// (or ctx ended) before a slot came free: the rows stay pending.
+func (d Deps) acquire(ctx context.Context) (release func(), ok bool, err error) {
+	if d.Gate == nil {
+		return func() {}, true, nil
+	}
+	by := d.Deadline
+	if by.IsZero() {
+		by = time.Now().Add(24 * time.Hour)
+	}
+	return d.Gate.Acquire(ctx, gate.Batch, by)
+}
+
+// embedBatchRows embeds one batch, retrying one chunk at a time when the
+// batch fails, so one chunk the provider rejects costs only itself: it stays
+// pending (stale in status) and no error is returned. An error is a database
+// failure, or a context that ended.
+func (d Deps) embedBatchRows(ctx context.Context, rows []store.ChunkRow) (done, failed int, err error) {
+	embedErr, dbErr := embedRows(ctx, d, rows)
+	if dbErr != nil {
+		return done, failed, dbErr
+	}
+	if embedErr == nil {
+		return len(rows), 0, nil
+	}
+	fmt.Fprintf(d.Log, "embed batch of %d: %v; retrying one at a time\n", len(rows), embedErr)
+	for _, r := range rows {
+		embedErr, dbErr := embedRows(ctx, d, []store.ChunkRow{r})
+		switch {
+		case dbErr != nil:
+			return done, failed, dbErr
+		case ctx.Err() != nil:
+			return done, failed, ctx.Err()
+		case embedErr != nil:
+			fmt.Fprintf(d.Log, "embed chunk %d: %v\n", r.ID, embedErr)
+			failed++
+		default:
+			done++
+		}
+	}
+	return done, failed, nil
 }
 
 // embedRows embeds and stores rows. It separates the provider's failure,

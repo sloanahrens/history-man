@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/sloanahrens/history-man/internal/gate"
 	"github.com/sloanahrens/history-man/internal/store"
 	hmsync "github.com/sloanahrens/history-man/internal/sync"
 )
@@ -46,7 +47,8 @@ func cmdReindex(ctx context.Context, args []string, out *Output) error {
 	}
 	defer release()
 	rep := reindexReport{Model: d.embedder.Model()}
-	rep.Embedded, rep.EmbedFailed, err = hmsync.EmbedPending(ctx, hmsync.Deps{Store: d.store, Embedder: d.embedder, Log: os.Stderr})
+	rep.Embedded, rep.EmbedFailed, err = hmsync.EmbedPending(ctx, hmsync.Deps{Store: d.store, Embedder: d.embedder, Log: os.Stderr,
+		Gate: gate.NewPG(d.store.Pool(), d.cfg.Gate.Slots)})
 	if err != nil {
 		return ExitError{2, err}
 	}

@@ -41,23 +41,34 @@ const (
 )
 
 type Report struct {
-	DB               string            `json:"db"`
-	DBError          string            `json:"db_error,omitempty"`
-	SchemaVersion    int               `json:"schema_version"`
-	SchemaLatest     int               `json:"schema_latest"`
-	Sources          []SourceRow       `json:"sources"`
-	Chunks           int               `json:"chunks"`
-	Embedded         map[string]int    `json:"embedded_by_model"`
-	CurrentModel     string            `json:"current_model"`
-	StaleModelChunks int               `json:"stale_model_chunks"`
-	IndexPresent     bool              `json:"index_present"`
-	Queries          *store.QueryStats `json:"queries,omitempty"` // interactive calls in the last hour; nil when the store could not be read
-	Embed            health.Runtime    `json:"embed"`
-	Rerank           health.Runtime    `json:"rerank"`
-	Healthy          bool              `json:"healthy"`
-	Problems         []string          `json:"problems,omitempty"` // why not healthy
-	Warnings         []string          `json:"warnings,omitempty"` // worth knowing; not unhealthy
+	DB               string         `json:"db"`
+	DBError          string         `json:"db_error,omitempty"`
+	SchemaVersion    int            `json:"schema_version"`
+	SchemaLatest     int            `json:"schema_latest"`
+	Sources          []SourceRow    `json:"sources"`
+	Chunks           int            `json:"chunks"`
+	Embedded         map[string]int `json:"embedded_by_model"`
+	CurrentModel     string         `json:"current_model"`
+	StaleModelChunks int            `json:"stale_model_chunks"`
+	// OldestUnembeddedAge is how long the oldest chunk without a vector for
+	// the current model has waited; empty when nothing is pending.
+	OldestUnembeddedAge string            `json:"oldest_unembedded_age,omitempty"`
+	IndexPresent        bool              `json:"index_present"`
+	Queries             *store.QueryStats `json:"queries,omitempty"` // interactive calls in the last hour; nil when the store could not be read
+	Embed               health.Runtime    `json:"embed"`
+	Rerank              health.Runtime    `json:"rerank"`
+	Healthy             bool              `json:"healthy"`
+	Problems            []string          `json:"problems,omitempty"` // why not healthy
+	Warnings            []string          `json:"warnings,omitempty"` // worth knowing; not unhealthy
+
+	// oldestPending is the age it took OldestUnembeddedAge from; judge turns
+	// it into a problem past PendingMaxAge.
+	oldestPending time.Duration
 }
+
+// PendingMaxAge is how long a chunk may wait for its vector before status
+// calls it a problem: the embedder is down, or sync is starved by queries.
+const PendingMaxAge = 30 * time.Minute
 
 // Input is what Collect reads. Store is nil when the database could not be
 // opened; DBErr then says why. Model is the current embedder's own name
@@ -112,6 +123,14 @@ func Collect(ctx context.Context, in Input, now time.Time) (Report, error) {
 	}
 	if r.StaleModelChunks, err = in.Store.StaleChunks(ctx, in.Model); err != nil {
 		return r, err
+	}
+	if r.StaleModelChunks > 0 {
+		// Best-effort age: reporting only, and a store too old to have
+		// chunks.created_at is already flagged (schema behind the binary).
+		if oldest, ok, err := in.Store.OldestUnembedded(ctx, in.Model); err == nil && ok {
+			r.oldestPending = now.Sub(oldest)
+			r.OldestUnembeddedAge = r.oldestPending.Round(time.Minute).String()
+		}
 	}
 	if r.IndexPresent, err = in.Store.HasIndex(ctx, in.Model); err != nil {
 		return r, err
@@ -237,7 +256,11 @@ func (r Report) judge() Report {
 		}
 	}
 	if r.StaleModelChunks > 0 {
-		w = append(w, fmt.Sprintf("%d chunks lack a %s vector (embedded by the next sync)", r.StaleModelChunks, r.CurrentModel))
+		if r.oldestPending > PendingMaxAge {
+			p = append(p, fmt.Sprintf("%d chunks unembedded for %s (embedder down, or sync starved by queries)", r.StaleModelChunks, r.OldestUnembeddedAge))
+		} else {
+			w = append(w, fmt.Sprintf("%d chunks lack a %s vector (embedded by the next sync)", r.StaleModelChunks, r.CurrentModel))
+		}
 	}
 	if r.DB == DBOK && !r.IndexPresent && r.Embedded[r.CurrentModel] > 0 {
 		w = append(w, "no vector index for "+r.CurrentModel+": run hm reindex")

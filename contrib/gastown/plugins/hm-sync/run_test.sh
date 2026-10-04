@@ -18,6 +18,7 @@ chmod +x "$tmp/bin/hm"
 export FAKE_HM_LOG="$tmp/log"
 fail() { echo "FAIL: $*"; exit 1; }
 export HM_PAUSE_FILE="$tmp/paused"
+export HM_SYNC_STATE_DIR="$tmp/state" # not the script's own .state, which the deployed plugin uses
 run() { : > "$FAKE_HM_LOG"; HM_BIN="$tmp/bin/hm" "$here/run.sh" >/dev/null 2>&1; }
 
 # paused (services-down): no hm calls at all, exit 0
@@ -45,6 +46,18 @@ grep -q '^status --json' "$FAKE_HM_LOG" || fail "status must still be reported a
 # never hm up
 FAKE_SYNC_EXIT=2 FAKE_STATUS_EXIT=1 run
 grep -q '^up' "$FAKE_HM_LOG" && fail "must never run hm up"
+
+# two consecutive unhealthy statuses notify (exit 1); a healthy one clears it
+rm -rf "$HM_SYNC_STATE_DIR"
+FAKE_STATUS_EXIT=1 run; rc=$?
+[ "$rc" -eq 0 ] || fail "first unhealthy status must not fail the run (got $rc)"
+err=$(FAKE_STATUS_EXIT=1 HM_BIN="$tmp/bin/hm" "$here/run.sh" 2>&1 >/dev/null); rc=$?
+[ "$rc" -eq 1 ] || fail "second consecutive unhealthy status must exit 1 (got $rc)"
+case "$err" in *"two consecutive runs"*) ;; *) fail "second unhealthy run must say why, got: $err";; esac
+run; rc=$?
+[ "$rc" -eq 0 ] || fail "a healthy status must clear the marker (got $rc)"
+FAKE_STATUS_EXIT=1 run; rc=$?
+[ "$rc" -eq 0 ] || fail "marker cleared: this unhealthy run is a first (got $rc)"
 
 # hm missing: exit 2
 HM_BIN="$tmp/nope" "$here/run.sh" >/dev/null 2>&1; rc=$?

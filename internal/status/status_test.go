@@ -197,6 +197,25 @@ func TestStatusReportsRecentQueries(t *testing.T) {
 	}
 }
 
+// A chunk left without a vector for longer than PendingMaxAge is a problem,
+// not a warning: the embedder is down, or sync is starved by queries.
+func TestOldPendingChunksAreAProblem(t *testing.T) {
+	s := testdb.New(t)
+	seed(t, s) // 3 chunks, 2 embedded: 1 pending
+	in := input(s)
+	if _, err := s.Pool().Exec(context.Background(),
+		`update chunks set created_at = now() - interval '45 minutes'`); err != nil {
+		t.Fatal(err)
+	}
+	r, err := Collect(context.Background(), in, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Healthy || !strings.Contains(strings.Join(r.Problems, ";"), "unembedded") || r.OldestUnembeddedAge == "" {
+		t.Fatalf("%+v", r)
+	}
+}
+
 func containsWarning(ws []string, s string) bool {
 	for _, w := range ws {
 		if strings.Contains(w, s) {

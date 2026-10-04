@@ -1,7 +1,9 @@
-// Package verdicts ingests om review verdicts from the git notes the
-// refinery writes under refs/notes/om. It reads the root's git dir only —
-// never fetches, never writes, and never reads refs/notes/quality-review-om
-// (the plugin's private copy).
+// Package verdicts ingests om review verdicts from the two places gastown
+// records them: the git notes the refinery wrote under refs/notes/om, and the
+// MERGE REJECTION / LANDING RECORD blocks the landing worker appends to a work
+// bead's notes (see notes.go). It reads the root's git dir and the root's bd —
+// never fetches, never writes, and never reads
+// refs/notes/quality-review-om (the plugin's private copy).
 package verdicts
 
 import (
@@ -27,15 +29,23 @@ import (
 )
 
 // Verdicts is the verdict source. One value serves one run: List reads every
-// note of a root with one `notes list` and one `cat-file --batch`, and the
-// parsed verdicts are cached so Fetch spawns nothing.
+// note of a root with one `notes list` and one `cat-file --batch`, and every
+// work bead's notes with one `bd list`, and the parsed verdicts are cached so
+// Fetch spawns nothing.
 type Verdicts struct {
 	Git      string    // git binary; "git" when empty
 	Prefixes []string  // bead id prefixes worth recording (see beadref)
 	Log      io.Writer // where skipped notes are reported; discarded when nil
+	// BD is the bd the work-bead notes are read through. It is set explicitly
+	// because empty means this source reads the git notes only — what the
+	// tests that predate bead notes construct. deps.go always sets it, so a
+	// deployed source never quietly stops seeing the reviews land records: an
+	// id a listing omits is tombstoned.
+	BD string
 
 	mu    sync.Mutex
-	cache map[string]map[string]*verdict // git dir → source id → verdict
+	cache map[string]map[string]*verdict     // git dir → source id → git-note verdict
+	notes map[string]map[string]*noteVerdict // git dir → source id → bead-note verdict
 }
 
 func (*Verdicts) Name() string     { return "verdicts" }
@@ -105,14 +115,29 @@ func (v *Verdicts) git(ctx context.Context, root config.Root, stdin io.Reader, a
 	return out.Bytes(), nil
 }
 
+// List is every verdict of the root: the git notes, plus the reviews land
+// recorded on work beads. A review both stores hold is listed once — from the
+// git note, which carries the findings' ids, the prior-findings ledger and the
+// patch id the bead block does not.
 func (v *Verdicts) List(ctx context.Context, root config.Root) ([]source.Listing, error) {
 	byID, err := v.load(ctx, root)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]source.Listing, 0, len(byID))
+	notes, err := v.loadNotes(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]source.Listing, 0, len(byID)+len(notes))
 	for id, vd := range byID {
 		out = append(out, source.Listing{ID: id, UpdatedAt: vd.updated})
+	}
+	for id, nv := range notes {
+		if _, dup := byID[id]; dup {
+			v.logf("verdicts %s: %s: the git note holds review %s; the bead block is not listed\n", root.Name, nv.bead, id)
+			continue
+		}
+		out = append(out, source.Listing{ID: id, UpdatedAt: nv.updated})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil
@@ -120,19 +145,28 @@ func (v *Verdicts) List(ctx context.Context, root config.Root) ([]source.Listing
 
 func (v *Verdicts) Fetch(ctx context.Context, root config.Root, id string) (model.Document, error) {
 	v.mu.Lock()
-	byID, ok := v.cache[root.GitDir]
+	byID, loaded := v.cache[root.GitDir]
+	notes, notesLoaded := v.notes[root.GitDir]
 	v.mu.Unlock()
-	if !ok {
+	if !loaded {
 		var err error
 		if byID, err = v.load(ctx, root); err != nil {
 			return model.Document{}, err
 		}
 	}
-	vd, ok := byID[id]
-	if !ok {
-		return model.Document{}, fmt.Errorf("verdict %s: no such note in %s", id, root.GitDir)
+	if !notesLoaded && v.BD != "" {
+		var err error
+		if notes, err = v.loadNotes(ctx, root); err != nil {
+			return model.Document{}, err
+		}
 	}
-	return render(root, id, vd), nil
+	if vd, ok := byID[id]; ok {
+		return render(root, id, vd), nil
+	}
+	if nv, ok := notes[id]; ok {
+		return renderNote(root, id, nv), nil
+	}
+	return model.Document{}, fmt.Errorf("verdict %s: no such note in %s", id, root.GitDir)
 }
 
 // load reads every om note of the root and replaces the cached set: a
@@ -327,7 +361,8 @@ func short(sha string) string {
 // cursor for this source only; bump it when render changes.
 // 2: titles lead with the most severe finding.
 // 3: Metadata.Beads from the reviewed head's and landed commit's messages.
-func (*Verdicts) Version() string { return "3" }
+// 4: verdicts recorded on work-bead notes are read too (notes.go).
+func (*Verdicts) Version() string { return "4" }
 
 // addBeads records, on each verdict, the bead ids its reviewed head's and
 // landed commit's messages name (a land commit names its polecat branch's

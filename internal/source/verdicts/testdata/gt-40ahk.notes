@@ -1,0 +1,18 @@
+READY TO LAND
+Branch: polecat/ruby/gt-40ahk+muo4vipz
+Head: 6c789621361d4df1c21b14fd39a8886af93a99b7
+Target: main
+Worker: ruby
+LANDING RECORD
+bead: gt-40ahk
+rig: gastown
+branch: polecat/ruby/gt-40ahk+muo4vipz
+head: 6c789621
+target: main
+base: 6db29a35
+landed_commit: 8c4e2bd4
+patch_id: a40a1e1d2b67
+gate_result: build+lint (suite skipped per Sloan 2026-09-29)
+om_verdict: skipped
+route: overseer-manual (landing worker gt-v4ssj.2 not built)
+landed_at: 2026-09-30T13:41:48Z

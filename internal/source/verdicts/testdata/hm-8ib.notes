@@ -1,0 +1,4 @@
+MERGE REJECTION (attempt 1): om-editorial - findings on MR bead [deleted:hm-wisp-p0g] (score 0.58 < 0.60; 2 major: byte-offset cuts split UTF-8 runes; Window falls back to offset 0 for overlapped chunks)
+Branch: polecat/furiosa/hm-8ib+mtwj9v3s
+Target: main
+MR: [deleted:hm-wisp-p0g]

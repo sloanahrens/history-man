@@ -1,0 +1,4 @@
+MERGE REJECTION (attempt 1): tests - internal/storage/dolt/cli_dir_verify_test.go:59 TestParseDoltLogHash/ansi-colored_commit_line: got "a0qnu7rg47sr7vmcuj8t23o6s2d8hlhc Initialize data repository", want "a0qnu7rg47sr7vmcuj8t23o6s2d8hlhc" — the ANSI-tolerant dolt log parser keeps the commit message after the hash. Deterministic; branch-owned test. om-editorial APPROVED this head (0.72) with a major finding (racy server/local head compare + remediation text; see bd show [deleted:be-wisp-u88]) worth addressing in the same fix. Pre-existing on main, not yours: be-5or, be-wgs.
+Branch: polecat/dust/be-aru+mtvs4lv4
+Target: main
+MR: [deleted:be-wisp-u88]

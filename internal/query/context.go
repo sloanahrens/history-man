@@ -235,11 +235,11 @@ func Context(ctx context.Context, d Deps, in ContextInput, limit int) (ContextRe
 	}
 	for _, r := range refs {
 		take(model.Hit{Kind: r.Kind, Rig: r.Rig, ID: r.SourceID, Title: r.Title, Body: r.Body,
-			Provenance: r.Provenance, Via: ViaRef})
+			Provenance: r.Provenance, Via: ViaRef, Synthetic: true})
 	}
 	for _, v := range mrVerdicts {
 		take(model.Hit{Kind: v.Kind, Rig: v.Rig, ID: v.SourceID, Title: v.Title, Body: v.Body,
-			Provenance: v.Provenance, Via: ViaMR})
+			Provenance: v.Provenance, Via: ViaMR, Synthetic: true})
 	}
 	for _, h := range found {
 		take(h)

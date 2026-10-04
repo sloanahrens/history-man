@@ -38,6 +38,9 @@ func town(t *testing.T, dsn string) (bdDir, rigRoot string) {
 		"database_url": dsn, "town_root": dir, "extra_repos": []string{},
 		"embed":  map[string]any{"provider": "stub", "model": "stub", "dim": 8},
 		"rerank": map[string]any{"provider": "stub"},
+		// Off by default: tests must not contend on a live GPU gate. Tests
+		// that exercise the gate set slots themselves.
+		"gate": map[string]any{"slots": 0},
 	}
 	b, _ := json.Marshal(cfg)
 	cfgPath := filepath.Join(dir, "config.json")

@@ -98,7 +98,7 @@ func Related(ctx context.Context, d Deps, beadID, rig string, limit int) ([]mode
 		}
 		body, truncated := chunk.Window(nd.Body, "")
 		out = append(out, model.Hit{Kind: model.KindBead, Rig: rig, ID: n, Title: nd.Title, Body: body, Truncated: truncated,
-			Provenance: nd.Provenance, Via: ViaDep})
+			Provenance: nd.Provenance, Via: ViaDep, Synthetic: true})
 	}
 	for i := range out {
 		out[i].Rank = i + 1

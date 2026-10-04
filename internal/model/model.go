@@ -91,9 +91,20 @@ type Hit struct {
 	Provenance      Provenance `json:"provenance"`
 	ChildProvenance Provenance `json:"child_provenance"`
 	Via             string     `json:"via,omitempty"` // related only: semantic | dep+semantic | dep
-	docID           int64
-	chunkID         int64
-	childText       string
+	// Reranked is true when the cross-encoder scored this answer. It is
+	// false for a degraded answer (the GPU was busy past the call's
+	// deadline: order and score are retrieval's fused rank alone) and for a
+	// synthetic hit, which was never a candidate to score. Read it with
+	// Synthetic; a hit false/false is a degraded one.
+	Reranked bool `json:"reranked"`
+	// Synthetic is true for a hit placed without scoring: a bead a change
+	// names or an MR verdict pinned for it (hm context via ref|mr), or a
+	// dependency neighbour appended after the scored hits (hm related via
+	// dep). Score is 0 and Reranked says nothing about the GPU.
+	Synthetic bool `json:"synthetic"`
+	docID     int64
+	chunkID   int64
+	childText string
 }
 
 // SetIDs is how store fills the unexported ids; callers above store use

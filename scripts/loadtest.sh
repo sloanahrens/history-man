@@ -29,5 +29,9 @@ ts=sorted(float(t) for _,t in rows)
 codes={}
 for c,_ in rows: codes[c]=codes.get(c,0)+1
 p=lambda q: ts[min(len(ts)-1,int(q*len(ts)))]
-print("calls %d  p50 %.2fs  p95 %.2fs  max %.2fs  exit codes %s" % (len(ts), p(0.5), p(0.95), ts[-1], codes))'
-grep -l '"reranked": false' "$tmp"/out.* 2>/dev/null | wc -l | xargs echo "degraded answers:"
+print("calls %d  p50 %.2fs  p95 %.2fs  max %.2fs  exit codes %s" % (len(ts), p(0.5), p(0.95), ts[-1], codes))' || {
+  echo "loadtest: no timing rows collected — nothing was measured" >&2; exit 1; }
+# grep exits 1 when nothing is unreranked: that is the clean case, not a failure,
+# so its status must not reach the script's (pipefail). Count via a file instead.
+grep -l '"reranked": false' "$tmp"/out.* 2>/dev/null > "$tmp/degraded" || true
+wc -l < "$tmp/degraded" | xargs echo "degraded answers:"

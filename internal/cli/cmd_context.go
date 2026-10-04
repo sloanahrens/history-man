@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/sloanahrens/history-man/internal/config"
 	"github.com/sloanahrens/history-man/internal/eval"
@@ -42,6 +43,7 @@ func cmdContext(ctx context.Context, args []string, out *Output) error {
 	priorFile := fs.String("prior-findings", "", "JSON array of prior findings (om's --prior-findings file)")
 	limit := fs.Int("limit", 6, "hits to return")
 	maxChars := fs.Int("max-chars", query.DefaultMaxChars, "body cap per hit, in bytes")
+	caller := fs.String("caller", callerDefault(), "who is asking (query_log), default $HM_CALLER")
 	if err := fs.Parse(args); err != nil {
 		return ExitError{2, err}
 	}
@@ -81,6 +83,7 @@ func cmdContext(ctx context.Context, args []string, out *Output) error {
 		}
 	}
 
+	start := time.Now()
 	d, err := loadDeps(ctx)
 	if err != nil {
 		return err
@@ -90,8 +93,10 @@ func cmdContext(ctx context.Context, args []string, out *Output) error {
 	if err != nil {
 		return err
 	}
+	tr := &query.Trace{}
 	res, err := query.Context(ctx, query.Deps{Store: d.store, Embedder: d.embedder, Reranker: rr, MinScore: d.cfg.MinScore,
-		QueryPrefix: d.cfg.Embed.QueryPrefix}, in, *limit)
+		QueryPrefix: d.cfg.Embed.QueryPrefix, Trace: tr}, in, *limit)
+	logQuery(ctx, d.store, "context", *caller, res.Query.Text, tr, start, len(res.Hits), err)
 	if err != nil {
 		return ExitError{2, err}
 	}

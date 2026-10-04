@@ -41,21 +41,22 @@ const (
 )
 
 type Report struct {
-	DB               string         `json:"db"`
-	DBError          string         `json:"db_error,omitempty"`
-	SchemaVersion    int            `json:"schema_version"`
-	SchemaLatest     int            `json:"schema_latest"`
-	Sources          []SourceRow    `json:"sources"`
-	Chunks           int            `json:"chunks"`
-	Embedded         map[string]int `json:"embedded_by_model"`
-	CurrentModel     string         `json:"current_model"`
-	StaleModelChunks int            `json:"stale_model_chunks"`
-	IndexPresent     bool           `json:"index_present"`
-	Embed            health.Runtime `json:"embed"`
-	Rerank           health.Runtime `json:"rerank"`
-	Healthy          bool           `json:"healthy"`
-	Problems         []string       `json:"problems,omitempty"` // why not healthy
-	Warnings         []string       `json:"warnings,omitempty"` // worth knowing; not unhealthy
+	DB               string            `json:"db"`
+	DBError          string            `json:"db_error,omitempty"`
+	SchemaVersion    int               `json:"schema_version"`
+	SchemaLatest     int               `json:"schema_latest"`
+	Sources          []SourceRow       `json:"sources"`
+	Chunks           int               `json:"chunks"`
+	Embedded         map[string]int    `json:"embedded_by_model"`
+	CurrentModel     string            `json:"current_model"`
+	StaleModelChunks int               `json:"stale_model_chunks"`
+	IndexPresent     bool              `json:"index_present"`
+	Queries          *store.QueryStats `json:"queries,omitempty"` // interactive calls in the last hour; nil when the store could not be read
+	Embed            health.Runtime    `json:"embed"`
+	Rerank           health.Runtime    `json:"rerank"`
+	Healthy          bool              `json:"healthy"`
+	Problems         []string          `json:"problems,omitempty"` // why not healthy
+	Warnings         []string          `json:"warnings,omitempty"` // worth knowing; not unhealthy
 }
 
 // Input is what Collect reads. Store is nil when the database could not be
@@ -114,6 +115,11 @@ func Collect(ctx context.Context, in Input, now time.Time) (Report, error) {
 	}
 	if r.IndexPresent, err = in.Store.HasIndex(ctx, in.Model); err != nil {
 		return r, err
+	}
+	// Best-effort: the queries line is reporting, not health. A store too
+	// old to have query_log (schema behind the binary) is already flagged.
+	if st, err := in.Store.QueryStats(ctx, now.Add(-time.Hour)); err == nil {
+		r.Queries = &st
 	}
 	return r.judge().withFetch(in, now), nil
 }

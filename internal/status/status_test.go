@@ -175,6 +175,28 @@ func TestUnfetchedCloneIsAWarning(t *testing.T) {
 	}
 }
 
+// The last hour's interactive calls are reported, so "why is the GPU busy"
+// has an answer inside hm status.
+func TestStatusReportsRecentQueries(t *testing.T) {
+	s := testdb.New(t)
+	ctx := context.Background()
+	for _, r := range []store.QueryLogRow{
+		{Command: "query", Caller: "om", Query: "a", Outcome: "full", Total: time.Second, Hits: 6},
+		{Command: "context", Caller: "polecat", Query: "b", Outcome: "degraded", Total: time.Second, Hits: 6},
+	} {
+		if err := s.LogQuery(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r, err := Collect(ctx, input(s), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Queries == nil || r.Queries.N != 2 || r.Queries.ByCaller["om"] != 1 || r.Queries.ByCaller["polecat"] != 1 {
+		t.Fatalf("%+v %v", r.Queries, err)
+	}
+}
+
 func containsWarning(ws []string, s string) bool {
 	for _, w := range ws {
 		if strings.Contains(w, s) {

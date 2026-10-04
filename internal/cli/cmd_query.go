@@ -101,6 +101,7 @@ func cmdQuery(ctx context.Context, args []string, out *Output) error {
 	maxChars := fs.Int("max-chars", query.DefaultMaxChars, "body window per hit, in bytes, centred on the match")
 	var minScore floatFlag
 	fs.Var(&minScore, "min-score", "drop hits reranked below this (default: config min_score)")
+	caller := fs.String("caller", callerDefault(), "who is asking (query_log), default $HM_CALLER")
 	fs.BoolVar(&f.IncludeDeleted, "include-deleted", false, "include tombstoned documents")
 	if err := fs.Parse(args); err != nil {
 		return ExitError{2, err}
@@ -118,6 +119,7 @@ func cmdQuery(ctx context.Context, args []string, out *Output) error {
 	f.Rigs, f.Kinds, f.Statuses, f.Labels, f.Paths, f.Types = rigs, kinds, statuses, labels, paths, types
 	f.Priority, f.Since, f.Until = priority.v, since.t, until.t
 
+	start := time.Now()
 	d, err := loadDeps(ctx)
 	if err != nil {
 		return err
@@ -127,11 +129,13 @@ func cmdQuery(ctx context.Context, args []string, out *Output) error {
 	if err != nil {
 		return err
 	}
-	qd := query.Deps{Store: d.store, Embedder: d.embedder, Reranker: rr, MinScore: d.cfg.MinScore, QueryPrefix: d.cfg.Embed.QueryPrefix, BodyChars: *maxChars}
+	tr := &query.Trace{}
+	qd := query.Deps{Store: d.store, Embedder: d.embedder, Reranker: rr, MinScore: d.cfg.MinScore, QueryPrefix: d.cfg.Embed.QueryPrefix, BodyChars: *maxChars, Trace: tr}
 	if minScore.v != nil {
 		qd.MinScore = *minScore.v
 	}
 	hits, err := query.Query(ctx, qd, text, f, *limit)
+	logQuery(ctx, d.store, "query", *caller, text, tr, start, len(hits), err)
 	if err != nil {
 		return ExitError{2, err}
 	}

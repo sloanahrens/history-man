@@ -60,6 +60,11 @@ func cmdSync(ctx context.Context, args []string, out *Output) error {
 	if runErr != nil {
 		return ExitError{2, runErr}
 	}
+	if n, err := d.store.PurgeQueryLog(ctx, time.Now().Add(-30*24*time.Hour)); err != nil {
+		fmt.Fprintf(os.Stderr, "hm sync: purge query_log: %v\n", err)
+	} else if n > 0 {
+		fmt.Fprintf(os.Stderr, "hm sync: purged %d query_log rows older than 30 days\n", n)
+	}
 	return nil
 }
 

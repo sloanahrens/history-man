@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/sloanahrens/history-man/internal/query"
 )
@@ -18,6 +19,7 @@ func cmdRelated(ctx context.Context, args []string, out *Output) error {
 	fs.SetOutput(io.Discard)
 	rig := fs.String("rig", "", "the bead's rig, when its id is in more than one")
 	limit := fs.Int("limit", 6, "semantic hits to return (dependency neighbours are added after)")
+	caller := fs.String("caller", callerDefault(), "who is asking (query_log), default $HM_CALLER")
 	if err := fs.Parse(args); err != nil {
 		return ExitError{2, err}
 	}
@@ -27,6 +29,7 @@ func cmdRelated(ctx context.Context, args []string, out *Output) error {
 	if *limit < 1 {
 		return ExitError{2, fmt.Errorf("--limit must be at least 1")}
 	}
+	start := time.Now()
 	d, err := loadDeps(ctx)
 	if err != nil {
 		return err
@@ -36,8 +39,10 @@ func cmdRelated(ctx context.Context, args []string, out *Output) error {
 	if err != nil {
 		return err
 	}
-	hits, err := query.Related(ctx, query.Deps{Store: d.store, Embedder: d.embedder, Reranker: rr, MinScore: d.cfg.MinScore, QueryPrefix: d.cfg.Embed.QueryPrefix},
+	tr := &query.Trace{}
+	hits, err := query.Related(ctx, query.Deps{Store: d.store, Embedder: d.embedder, Reranker: rr, MinScore: d.cfg.MinScore, QueryPrefix: d.cfg.Embed.QueryPrefix, Trace: tr},
 		fs.Arg(0), *rig, *limit)
+	logQuery(ctx, d.store, "related", *caller, fs.Arg(0), tr, start, len(hits), err)
 	if err != nil {
 		return ExitError{2, err}
 	}

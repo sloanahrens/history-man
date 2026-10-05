@@ -18,6 +18,7 @@ test-contrib:
 	bash contrib/gastown/plugins/hm-sync/run_test.sh
 	bash contrib/gastown/deploy_test.sh
 	bash scripts/services_test.sh
+	bash scripts/loadtest_test.sh
 lint:
 	go vet ./...
 	@test -z "$$(gofmt -l . | tee /dev/stderr)"

@@ -241,7 +241,8 @@ Deadline sweep (2026-10-05, same script, sync paused, 3 rounds): at 6 concurrent
 the 5 s default degraded 6 of 18 answers (p50 3.55 s, p95 5.06 s) and `--deadline 8s`
 degraded none (p50 4.12 s, p95 7.26 s); at 12 callers 5 s degraded 24 of 36 and 8 s
 16 of 36 (p95 7.49 s). Every exit code was 0. The default for `query` and `related` is
-therefore 8 s; `context` keeps 20 s. `scripts/loadtest.sh` drives `hm query` only: `hm
+therefore 8 s; `context` keeps 20 s. `scripts/loadtest.sh` drives `hm query`;
+`scripts/loadtest.sh 12 3 context` drives `hm context` over recent landings, and `hm
 context` is not yet measured under load.
 
 `hm eval`: a first reading taken at the time of the load run was query 0.88, change 0.55

@@ -237,13 +237,11 @@ The unreranked answers are the 5 s deadline degrading rather than queueing, not 
 every exit code was 0. One run taken while unrelated host load was high reached p95
 5.05 s. A single query: p50 1.22 s over 20 calls.
 
-`hm eval`: query 0.88, change 0.55. Query sits just inside its budget (≥ 0.876); change
-is below its own (≥ 0.636) and below the 0.887 / 0.636 recorded at `f8d617a`, where the
-top-30 / 800-char cut landed. All five misses are gastown commit ranges — the cases the
-verdict-pinning ranking was added for, so that ranking looks to have been defeated by a
-later landing. Recorded, not tuned (hm-8uq). It was not the ranking: the duplicated
-verdicts hm-vxc fixed were crowding the answers out, and a store synced with that fix
-scores 0.887 / 0.636.
+`hm eval`: a first reading taken at the time of the load run was query 0.88, change 0.55
+(change under its ≥ 0.636 budget). The cause was not the ranking: duplicated verdicts
+(fixed by hm-vxc) were crowding the answers out. With that fix installed and the store
+re-synced it reads query 0.89 / change 0.64 (2026-10-04, unchanged on 2026-10-05), inside
+both budgets.
 
 A sync started 3 s before a 12-way burst finished in 78 s inside its 2 m budget,
 embedding 236 chunks with no failures. `hm sync` prints no per-batch timestamps, so how

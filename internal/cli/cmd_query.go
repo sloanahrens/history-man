@@ -103,7 +103,7 @@ func cmdQuery(ctx context.Context, args []string, out *Output) error {
 	var minScore floatFlag
 	fs.Var(&minScore, "min-score", "drop hits reranked below this (default: config min_score)")
 	caller := fs.String("caller", callerDefault(), "who is asking (query_log), default $HM_CALLER")
-	deadline := fs.Duration("deadline", 5*time.Second, "answer within this long; past it, unreranked or exit 3")
+	deadline := fs.Duration("deadline", interactiveDeadline, "answer within this long; past it, unreranked or exit 3")
 	fs.BoolVar(&f.IncludeDeleted, "include-deleted", false, "include tombstoned documents")
 	if err := fs.Parse(args); err != nil {
 		return ExitError{2, err}

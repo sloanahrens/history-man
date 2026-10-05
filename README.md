@@ -94,7 +94,7 @@ failing for every rig, a reranker that is down or misbehaves); only `status` use
 where one rig's source failed exits 0 — the next run retries it — and `hm status` shows that
 rig as failing (exit 1).
 
-`query`, `context` and `related` also use exit 3 (busy): the call's `--deadline` (5 s for
+`query`, `context` and `related` also use exit 3 (busy): the call's `--deadline` (8 s for
 `query` and `related`, 20 s for `context`) passed before there was anything worth returning,
 i.e. before even the query could be embedded. Past the deadline a rerank that never got a
 GPU slot, or one that outran the deadline, is not an error: the call degrades — it answers
@@ -233,9 +233,16 @@ not judgement calls; re-run `hm eval` after any model or pipeline change.
 
 `scripts/loadtest.sh 12 3` with the reranker service (2 slots) and no sync running:
 p50 3.0–3.8 s and p95 4.5–4.6 s over three runs, 24 of 36 answers unreranked, 0 busy.
-The unreranked answers are the 5 s deadline degrading rather than queueing, not errors —
+The unreranked answers are the 5 s deadline (the default then; 8 s since 2026-10-05) degrading rather than queueing, not errors —
 every exit code was 0. One run taken while unrelated host load was high reached p95
 5.05 s. A single query: p50 1.22 s over 20 calls.
+
+Deadline sweep (2026-10-05, same script, sync paused, 3 rounds): at 6 concurrent callers
+the 5 s default degraded 6 of 18 answers (p50 3.55 s, p95 5.06 s) and `--deadline 8s`
+degraded none (p50 4.12 s, p95 7.26 s); at 12 callers 5 s degraded 24 of 36 and 8 s
+16 of 36 (p95 7.49 s). Every exit code was 0. The default for `query` and `related` is
+therefore 8 s; `context` keeps 20 s. `scripts/loadtest.sh` drives `hm query` only: `hm
+context` is not yet measured under load.
 
 `hm eval`: a first reading taken at the time of the load run was query 0.88, change 0.55
 (change under its ≥ 0.636 budget). The cause was not the ranking: duplicated verdicts

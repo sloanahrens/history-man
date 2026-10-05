@@ -21,7 +21,7 @@ func cmdRelated(ctx context.Context, args []string, out *Output) error {
 	rig := fs.String("rig", "", "the bead's rig, when its id is in more than one")
 	limit := fs.Int("limit", 6, "semantic hits to return (dependency neighbours are added after)")
 	caller := fs.String("caller", callerDefault(), "who is asking (query_log), default $HM_CALLER")
-	deadline := fs.Duration("deadline", 5*time.Second, "answer within this long; past it, unreranked or exit 3")
+	deadline := fs.Duration("deadline", interactiveDeadline, "answer within this long; past it, unreranked or exit 3")
 	if err := fs.Parse(args); err != nil {
 		return ExitError{2, err}
 	}

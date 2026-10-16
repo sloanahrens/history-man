@@ -7,6 +7,7 @@ package testdb
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"os/exec"
@@ -30,6 +31,11 @@ import (
 const (
 	image    = "pgvector/pgvector:pg17"
 	template = "hm_template"
+	// The container's database and credentials, which are also the DSN's.
+	pgUser     = "hm"
+	pgPassword = "hm"
+	pgDB       = "hm"
+	pgPort     = "5432/tcp"
 )
 
 const (
@@ -37,6 +43,10 @@ const (
 	// package's tests fail; startTimeout is each attempt's readiness wait.
 	startAttempts = 3
 	startTimeout  = 60 * time.Second
+	// portTimeout bounds the wait for pgPort's host mapping once postgres has
+	// logged readiness; portPoll is how often the mapping is re-read.
+	portTimeout = 20 * time.Second
+	portPoll    = 100 * time.Millisecond
 )
 
 // retry runs fn up to attempts times, sleeping a growing 2 s, 4 s, ... between
@@ -55,6 +65,40 @@ func retry(attempts int, sleep func(time.Duration), fn func(attempt int) error) 
 		}
 	}
 	return fmt.Errorf("%d attempts failed: %s", attempts, strings.Join(causes, " | "))
+}
+
+// awaitEndpoint polls read until it yields a host:port endpoint, and returns the
+// last cause if none appears within timeout.
+//
+// A container is ready when its wait strategies pass, and start()'s strategy
+// watches postgres's log — but on Docker Desktop the port mapping can still be
+// unpublished at that instant. Reading it once raced Docker publishing it:
+// internal/eval's DSN read straight after readiness failed with port "5432/tcp"
+// not found, failing four tests through testdb's sticky initErr (hm-1td, main
+// 66acaec8). Polling with a deadline turns that into a short wait, and a mapping
+// that never appears into a start failure naming the cause instead of a lookup
+// error surfacing from whichever test asked first.
+func awaitEndpoint(ctx context.Context, timeout, every time.Duration, read func(context.Context) (string, error)) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	var last error
+	for {
+		endpoint, err := read(ctx)
+		if err == nil && endpoint != "" {
+			return endpoint, nil
+		}
+		if err == nil {
+			err = errors.New("empty endpoint")
+		}
+		last = err
+		select {
+		case <-ctx.Done():
+			return "", fmt.Errorf("no endpoint within %s: %w", timeout, last)
+		case <-tick.C:
+		}
+	}
 }
 
 // logTail is a log consumer that keeps the last of a container's output, so a
@@ -130,6 +174,7 @@ func start() {
 	}
 	ctx := context.Background()
 	var c *postgres.PostgresContainer
+	var hostPort string
 	// go test runs package binaries in parallel and they share one ryuk
 	// reaper, and a container start can stall (2026-10-04: one start ran past
 	// the 60 s readiness wait while another container suite ran beside it).
@@ -141,9 +186,21 @@ func start() {
 		tail := &logTail{}
 		var runErr error
 		c, runErr = postgres.Run(ctx, image,
-			postgres.WithDatabase("hm"), postgres.WithUsername("hm"), postgres.WithPassword("hm"),
+			postgres.WithDatabase(pgDB), postgres.WithUsername(pgUser), postgres.WithPassword(pgPassword),
 			testcontainers.WithLogConsumers(tail),
 			testcontainers.WithWaitStrategy(wait.ForLog("database system is ready to accept connections").WithOccurrence(2).WithStartupTimeout(startTimeout)))
+		if runErr == nil {
+			// The log strategy proves postgres is up, not that Docker has
+			// published the port the host-side DSN dials (hm-1td), so a start is
+			// finished only once the mapping is there too — a container whose port
+			// never appears is as unusable as one that never started.
+			hostPort, runErr = awaitEndpoint(ctx, portTimeout, portPoll, func(ctx context.Context) (string, error) {
+				return c.PortEndpoint(ctx, pgPort, "")
+			})
+			if runErr != nil {
+				runErr = fmt.Errorf("%s mapping: %w", pgPort, runErr)
+			}
+		}
 		if runErr != nil {
 			if c != nil {
 				_ = testcontainers.TerminateContainer(c) // a half-started container must not linger
@@ -157,10 +214,10 @@ func start() {
 		initErr = fmt.Errorf("start %s: %w", image, err)
 		return
 	}
-	if baseDSN, err = c.ConnectionString(ctx, "sslmode=disable"); err != nil {
-		initErr = err
-		return
-	}
+	// Built from the same constants the container is configured with, rather than
+	// c.ConnectionString, which re-reads the mapping this step just waited for —
+	// the unchecked read that raced Docker publishing it (hm-1td).
+	baseDSN = fmt.Sprintf("postgres://%s:%s@%s/%s?sslmode=disable", pgUser, pgPassword, hostPort, pgDB)
 	if err := exec1(ctx, baseDSN, "create database "+template); err != nil {
 		initErr = err
 		return

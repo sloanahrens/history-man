@@ -24,13 +24,35 @@ const (
 type pg struct {
 	pool  *pgxpool.Pool
 	slots int
+	// after returns the channel a caller waits on before its next attempt; nil
+	// is time.After. Polling is the only wait between attempts, so injecting a
+	// clock lets a test say when each caller retries instead of sleeping.
+	after func(kind Kind, d time.Duration) <-chan time.Time
 }
 
-func NewPG(pool *pgxpool.Pool, slots int) Gate {
+func NewPG(pool *pgxpool.Pool, slots int) Gate { return newPG(pool, slots, nil) }
+
+// NewPGClock is NewPG with the poll clock injected: after is handed the waiting
+// caller's kind and the interval it will wait, and returns the channel that
+// fires its next attempt. Tests drive the interleaving of callers through it,
+// where NewPG waits on the wall clock.
+func NewPGClock(pool *pgxpool.Pool, slots int, after func(kind Kind, d time.Duration) <-chan time.Time) Gate {
+	return newPG(pool, slots, after)
+}
+
+func newPG(pool *pgxpool.Pool, slots int, after func(Kind, time.Duration) <-chan time.Time) Gate {
 	if slots <= 0 {
 		return Open()
 	}
-	return pg{pool, slots}
+	return pg{pool: pool, slots: slots, after: after}
+}
+
+// pollAfter is the channel the caller waits on before it tries again.
+func (g pg) pollAfter(kind Kind, d time.Duration) <-chan time.Time {
+	if g.after == nil {
+		return time.After(d)
+	}
+	return g.after(kind, d)
 }
 
 func (g pg) Acquire(ctx context.Context, kind Kind, by time.Time) (func(), bool, error) {
@@ -101,7 +123,7 @@ func (g pg) Acquire(ctx context.Context, kind Kind, by time.Time) (func(), bool,
 		select {
 		case <-ctx.Done():
 			return nil, false, nil
-		case <-time.After(poll):
+		case <-g.pollAfter(kind, poll):
 		}
 	}
 }

@@ -59,24 +59,92 @@ func TestSlotsFillAndTimeOut(t *testing.T) {
 	r3()
 }
 
+// pollClock is the gate's poll clock under the test's control: a caller that
+// finds no slot hands the test the channel its next attempt waits on, so the
+// test says which caller retries and when. No ordering rests on a wall-clock
+// wait, and the 20 ms / 250 ms poll intervals never enter the test.
+type pollClock struct {
+	// asks is buffered, so a caller parks on its own channel rather than inside
+	// the clock: a test that stops reading cannot wedge a caller.
+	asks chan ask
+}
+
+type ask struct {
+	kind gate.Kind
+	fire chan time.Time
+}
+
+func newPollClock() *pollClock { return &pollClock{asks: make(chan ask, 8)} }
+
+// after is gate.NewPGClock's clock.
+func (c *pollClock) after(kind gate.Kind, _ time.Duration) <-chan time.Time {
+	fire := make(chan time.Time, 1)
+	c.asks <- ask{kind, fire}
+	return fire
+}
+
+// fire lets a parked caller make its next attempt.
+func (c *pollClock) fire(a ask) { a.fire <- time.Now() }
+
+// callerWait bounds a wait for a caller to reach the state the test drove it to,
+// long enough that only a gate which never refuses or never grants a caller runs
+// into it.
+const callerWait = 10 * time.Second
+
+// parked waits for a caller to have tried and been refused and returns it, so
+// the test can let it retry. granted, when not nil, is that caller's own "I have
+// the slot" channel: receiving from it means the caller was let in, which is the
+// failure the wait exists to catch. A caller of another kind parking, or none
+// doing so, is a failed expectation too, not something to sleep past.
+func (c *pollClock) parked(t *testing.T, kind gate.Kind, granted <-chan time.Time) ask {
+	t.Helper()
+	select {
+	case a := <-c.asks:
+		if a.kind != kind {
+			t.Fatalf("%s parked, want the %s", kindName(a.kind), kindName(kind))
+		}
+		return a
+	case <-granted:
+		t.Fatalf("the %s took the slot; the test expected it refused", kindName(kind))
+	case <-time.After(callerWait):
+		t.Fatalf("the %s neither parked nor took a slot", kindName(kind))
+	}
+	return ask{}
+}
+
+func kindName(k gate.Kind) string {
+	if k == gate.Interactive {
+		return "interactive caller"
+	}
+	return "batch caller"
+}
+
 func TestBatchWaitsForInteractiveWaiters(t *testing.T) {
 	p := pool(t)
-	g := gate.NewPG(p, 1)
-	ctx := context.Background()
+	clock := newPollClock()
+	g := gate.NewPGClock(p, 1, clock.after)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel) // a caller still parked when the test ends gives up its connection
 	hold, ok, _ := g.Acquire(ctx, gate.Interactive, time.Now().Add(time.Second))
 	if !ok {
 		t.Fatal("first acquire")
 	}
 	waiterDone := make(chan bool)
+	waiterHasSlot := make(chan struct{})
+	releaseWaiter := make(chan struct{})
 	go func() { // an interactive waiter queues behind the holder
 		rel, ok, _ := g.Acquire(ctx, gate.Interactive, time.Now().Add(3*time.Second))
 		if ok {
-			time.Sleep(300 * time.Millisecond)
+			close(waiterHasSlot)
+			<-releaseWaiter // keep the slot until the batch caller has been refused it
 			rel()
 		}
 		waiterDone <- ok
 	}()
-	time.Sleep(100 * time.Millisecond)
+	// The waiter parking means it found no slot: it is queued, and the only slot
+	// is the holder's.
+	waiter := clock.parked(t, gate.Interactive, nil)
+
 	batchGot := make(chan time.Time)
 	go func() {
 		rel, ok, _ := g.Acquire(ctx, gate.Batch, time.Now().Add(5*time.Second))
@@ -85,11 +153,28 @@ func TestBatchWaitsForInteractiveWaiters(t *testing.T) {
 			rel()
 		}
 	}()
-	time.Sleep(200 * time.Millisecond)
-	hold() // the slot frees: the interactive waiter must win it, not the batch
+	// The batch caller parking means it tried while the interactive waiter was
+	// queued and was refused, so it is already polling when the slot frees.
+	batch := clock.parked(t, gate.Batch, nil)
+
+	hold()                                        // the only slot frees
+	clock.fire(batch)                             // the batch caller's next attempt lands on it
+	batch = clock.parked(t, gate.Batch, batchGot) // refused: the queued waiter goes first
+
+	clock.fire(waiter) // the waiter takes the slot now: it wins it, not the batch
+	select {
+	case <-waiterHasSlot:
+	case a := <-clock.asks: // parked again: it never took the freed slot
+		t.Fatalf("the %s parked: the interactive waiter never got the freed slot", kindName(a.kind))
+	case <-time.After(callerWait):
+		t.Fatal("the interactive waiter neither took the freed slot nor parked")
+	}
+
+	close(releaseWaiter)
 	if !<-waiterDone {
 		t.Fatal("interactive waiter never got the slot")
 	}
+	clock.fire(batch) // the waiter is done: the batch caller gets the slot
 	select {
 	case <-batchGot:
 	case <-time.After(3 * time.Second):

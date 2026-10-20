@@ -1,10 +1,13 @@
 package register
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/sloanahrens/history-man/internal/config"
 	"github.com/sloanahrens/history-man/internal/provider"
+	"github.com/sloanahrens/history-man/internal/provider/jev"
 )
 
 // TestRegistersRealProviders guards the one thing init() exists for: after this
@@ -27,6 +30,31 @@ func TestRegistersRealProviders(t *testing.T) {
 	}
 	if rr.Model() != d.Rerank.Model {
 		t.Fatalf("rerank model = %q, want %q", rr.Model(), d.Rerank.Model)
+	}
+}
+
+// Selecting jev is config alone: {"rerank":{"provider":"jev","model":"jev-1.13.0"}}
+// must resolve, and with no key file on the host (the key is read at rerank time).
+func TestJevRerankerIsRegisteredAndSelectedByConfig(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	path := filepath.Join(t.TempDir(), "c.json")
+	if err := os.WriteFile(path, []byte(`{"rerank":{"provider":"jev","model":"jev-1.13.0"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rr, err := provider.NewReranker(c.Rerank)
+	if err != nil {
+		t.Fatalf("rerank %q: %v", c.Rerank.Provider, err)
+	}
+	if _, ok := rr.(*jev.Reranker); !ok || rr.Model() != "jev-1.13.0" {
+		t.Fatalf("reranker = %T model %q, want *jev.Reranker jev-1.13.0", rr, rr.Model())
+	}
+	// The default config is untouched by the new provider.
+	if d := config.Default().Rerank.Provider; d != "llamacpp" {
+		t.Fatalf("default rerank provider = %q, want llamacpp", d)
 	}
 }
 

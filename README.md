@@ -54,6 +54,15 @@ load; later starts take seconds. llama.cpp ships no service; `make rerank-servic
 `make rerank-serve` runs the same server in the foreground. `ollama` rerank is implemented but unselected: the spike found it scores
 flat. Rationale, scored pairs and latency: `docs/spikes/2026-09-rerank-runtime.md`.
 
+`jev` rerank is implemented but unselected: `{"rerank": {"provider": "jev", "model": "jev-1.13.0"}}`
+(no `url`; it posts to TypeSafe's hosted `/v1/systemone`) sends the query and up to 40 candidates
+(1500 runes each) in one request with one Noul question per candidate, and the returned
+probabilities are the scores. The key is read when a rerank runs, from `JEV_API_KEY` (or gastown's
+`TYPESAFE_API_KEY`) in `$XDG_CONFIG_HOME/gt/jev.env` or `~/.config/gt/jev.env`, mode 0600. Each
+request appends its token counts to `~/gt/.runtime/jev/usage.jsonl` (`$GT_TOWN_ROOT` moves the
+town) as caller `hm-rerank`, so `gt jev spend` prices it. Grade it with
+`HM_CONFIG=<file with the rerank above> hm eval -k 6` against the default's run.
+
 ## Config
 
 `~/.config/hm/config.json` (or `$HM_CONFIG`); every key is optional and defaults as

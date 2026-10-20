@@ -54,14 +54,26 @@ load; later starts take seconds. llama.cpp ships no service; `make rerank-servic
 `make rerank-serve` runs the same server in the foreground. `ollama` rerank is implemented but unselected: the spike found it scores
 flat. Rationale, scored pairs and latency: `docs/spikes/2026-09-rerank-runtime.md`.
 
-`jev` rerank is implemented but unselected: `{"rerank": {"provider": "jev", "model": "jev-1.13.0"}}`
-(no `url`; it posts to TypeSafe's hosted `/v1/systemone`) sends the query and up to 40 candidates
-(1500 runes each) in one request with one Noul question per candidate, and the returned
-probabilities are the scores. The key is read when a rerank runs, from `JEV_API_KEY` (or gastown's
-`TYPESAFE_API_KEY`) in `$XDG_CONFIG_HOME/gt/jev.env` or `~/.config/gt/jev.env`, mode 0600. Each
-request appends its token counts to `~/gt/.runtime/jev/usage.jsonl` (`$GT_TOWN_ROOT` moves the
-town) as caller `hm-rerank`, so `gt jev spend` prices it. Grade it with
-`HM_CONFIG=<file with the rerank above> hm eval -k 6` against the default's run.
+**Default reranker: Jev, with llamacpp as the fallback.** Out of the box `hm query` reranks
+with Jev (`jev-1.13.0`) and falls back to the local llamacpp reranker above when Jev cannot
+answer (decision 2026-10-20 on the hm-4ds eval: recall@6 0.86 against 0.82, change queries
+0.68 against 0.55). The key is `JEV_API_KEY` (or gastown's `TYPESAFE_API_KEY`) in
+`$XDG_CONFIG_HOME/gt/jev.env` or `~/.config/gt/jev.env`, mode 0600, read when a rerank runs.
+A query costs about 0.03 cent: the eval's 130 Jev calls came to 0.036 USD. Each request appends
+its token counts to `~/gt/.runtime/jev/usage.jsonl` (`$GT_TOWN_ROOT` moves the town) as caller
+`hm-rerank`, so `gt jev spend` prices it. To stay fully local, name llamacpp:
+`{"rerank": {"provider": "llamacpp"}}`; a config that already names it, or has a rerank block
+with no provider, loads as the local reranker exactly as before.
+
+`make eval-compare` runs `hm eval -k 6` over `eval/golden.jsonl` twice, once with jev alone and
+once with llamacpp alone, and prints both recall lines and the cases where they differ. It needs
+the key file and the host services up, exits non-zero if either run fails, and is not part of
+the gate: run it weekly to check that Jev still earns its place.
+
+`jev` alone, `{"rerank": {"provider": "jev", "model": "jev-1.13.0"}}` (no `url`; it posts to
+TypeSafe's hosted `/v1/systemone`), sends the query and up to 40 candidates (1500 runes each) in
+one request with one Noul question per candidate, and the returned probabilities are the scores;
+a failed jev call is then a failed rerank.
 
 `jev+llamacpp` runs jev first and the local llamacpp reranker when jev cannot answer, so a
 missing key file, a network failure, a timeout (4s) or a non-2xx from jev never fails a query:
@@ -73,7 +85,7 @@ failure class (`no-key`, `connection-refused`, `timeout`, `http-5xx`, `http-4xx`
 both rows (`rerank jev ok   fallback llamacpp ok`, JSON `rerank` and `rerank_fallback`): jev reads
 `ok` when a usable key file is there and `key-missing` when not, which `hm status` reports as a
 warning; a fallback that is down is a warning while jev can answer and a problem when it cannot.
-The default stays `llamacpp`.
+This is the default config.
 
 ## Config
 
@@ -89,7 +101,8 @@ shown. `hm` never reads the file's absence as an error.
   "doc_globs": ["docs/**/*.md", "CONTEXT.md"],
   "embed":  {"provider": "ollama",   "model": "qwen3-embedding:4b-q8_0", "url": "http://localhost:11434", "dim": 2560,
              "query_prefix": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:"},
-  "rerank": {"provider": "llamacpp", "model": "qwen3-reranker-0.6b",  "url": "http://localhost:8012"},
+  "rerank": {"provider": "jev+llamacpp", "model": "jev-1.13.0",
+             "rerank_fallback": {"provider": "llamacpp", "model": "qwen3-reranker-0.6b", "url": "http://localhost:8012"}},
   "sync_interval": "15m",
   "min_score": 0.05
 }

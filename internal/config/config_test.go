@@ -14,8 +14,12 @@ func TestDefaults(t *testing.T) {
 	if c.Embed.Model != "qwen3-embedding:4b-q8_0" || c.Embed.Dim != 2560 {
 		t.Fatalf("embed %+v", c.Embed)
 	}
-	if c.Rerank.Provider != "llamacpp" || c.Rerank.URL != "http://localhost:8012" || c.SyncInterval.String() != "15m0s" || c.MinScore != 0.05 {
+	if c.Rerank.Provider != "jev+llamacpp" || c.Rerank.Model != "jev-1.13.0" || c.SyncInterval.String() != "15m0s" || c.MinScore != 0.05 {
 		t.Fatalf("rerank %+v interval %s", c.Rerank, c.SyncInterval)
+	}
+	fb, ok := c.Rerank.Fallback()
+	if !ok || fb != (Provider{Provider: "llamacpp", Model: "qwen3-reranker-0.6b", URL: "http://localhost:8012"}) {
+		t.Fatalf("fallback %+v ok %v, want the local llamacpp reranker", fb, ok)
 	}
 	if c.Gate.Slots != 2 {
 		t.Fatalf("gate slots %d, want 2", c.Gate.Slots)
@@ -62,7 +66,7 @@ func TestLoadOverridesAndExpandsTilde(t *testing.T) {
 	if c.Embed.Provider != "stub" || c.Embed.Dim != 8 {
 		t.Fatalf("embed %+v", c.Embed)
 	}
-	if c.Rerank.Model != "qwen3-reranker-0.6b" {
+	if c.Rerank.Provider != "jev+llamacpp" || c.Rerank.Model != "jev-1.13.0" {
 		t.Fatal("unset sections keep defaults")
 	}
 }
@@ -113,27 +117,37 @@ func TestQueryPrefixDefaultsOnlyForQwen3Embedding(t *testing.T) {
 	}
 }
 
-// The default rerank url is the local llama-server's; a config that switches to
-// a provider without naming a url must not send that provider there.
-func TestRerankURLDefaultsOnlyForTheDefaultProvider(t *testing.T) {
-	want := Default().Rerank.URL
+// A config that names llamacpp, or a rerank block that names no provider,
+// loads as the local llama-server reranker exactly as it did before jev became
+// the default; a provider that is not llamacpp must not be sent to its url or
+// model.
+func TestRerankBlocksLoadOnTheirOwnProvider(t *testing.T) {
+	local := LocalRerank()
 	for name, tc := range map[string]struct {
-		json, want string
+		json string
+		want Provider
 	}{
-		"no file section":    {`{}`, want},
-		"model only":         {`{"rerank":{"model":"qwen3-reranker-4b"}}`, want},
-		"jev without url":    {`{"rerank":{"provider":"jev","model":"jev-1.13.0"}}`, ""},
-		"jev with url":       {`{"rerank":{"provider":"jev","url":"http://localhost:9"}}`, "http://localhost:9"},
-		"default by name":    {`{"rerank":{"provider":"llamacpp"}}`, want},
-		"explicit empty url": {`{"rerank":{"url":""}}`, ""},
+		"no file section":    {`{}`, Default().Rerank},
+		"llamacpp by name":   {`{"rerank":{"provider":"llamacpp"}}`, local},
+		"llamacpp full":      {`{"rerank":{"provider":"llamacpp","model":"qwen3-reranker-0.6b","url":"http://localhost:8012"}}`, local},
+		"llamacpp other url": {`{"rerank":{"provider":"llamacpp","url":"http://localhost:9"}}`, Provider{Provider: "llamacpp", Model: local.Model, URL: "http://localhost:9"}},
+		"model only":         {`{"rerank":{"model":"qwen3-reranker-4b"}}`, Provider{Provider: "llamacpp", Model: "qwen3-reranker-4b", URL: local.URL}},
+		"explicit empty url": {`{"rerank":{"url":""}}`, Provider{Provider: "llamacpp", Model: local.Model}},
+		"jev without url":    {`{"rerank":{"provider":"jev","model":"jev-1.13.0"}}`, Provider{Provider: "jev", Model: "jev-1.13.0"}},
+		"jev with url":       {`{"rerank":{"provider":"jev","url":"http://localhost:9"}}`, Provider{Provider: "jev", URL: "http://localhost:9"}},
+		"ollama":             {`{"rerank":{"provider":"ollama","model":"qwen3-reranker:0.6b","url":"http://localhost:11434"}}`, Provider{Provider: "ollama", Model: "qwen3-reranker:0.6b", URL: "http://localhost:11434"}},
+		"null section":       {`{"rerank":null}`, Default().Rerank},
 	} {
 		p := filepath.Join(t.TempDir(), "c.json")
 		if err := os.WriteFile(p, []byte(tc.json), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		c, err := Load(p)
-		if err != nil || c.Rerank.URL != tc.want {
-			t.Errorf("%s: url %q err %v; want %q", name, c.Rerank.URL, err, tc.want)
+		if err != nil || c.Rerank.Provider != tc.want.Provider || c.Rerank.Model != tc.want.Model || c.Rerank.URL != tc.want.URL {
+			t.Errorf("%s: rerank %+v err %v; want %+v", name, c.Rerank, err, tc.want)
+		}
+		if _, ok := c.Rerank.Fallback(); ok != (tc.want.Provider == JevLlamacpp) {
+			t.Errorf("%s: fallback present = %v for provider %q", name, ok, c.Rerank.Provider)
 		}
 	}
 }
@@ -249,12 +263,12 @@ func TestRerankFallbackBlock(t *testing.T) {
 		}
 		return c
 	}
-	def := Default().Rerank
+	def := LocalRerank()
 
 	c := load(`{"rerank":{"provider":"jev+llamacpp"}}`)
 	primary := c.Rerank.Primary()
 	fb, ok := c.Rerank.Fallback()
-	if !ok || primary.Provider != "jev" || primary.URL != "" || primary.Model != "" {
+	if !ok || primary.Provider != "jev" || primary.URL != "" || primary.Model != "jev-1.13.0" {
 		t.Fatalf("primary %+v: jev must not inherit the local url or model", primary)
 	}
 	if fb != (Provider{Provider: def.Provider, Model: def.Model, URL: def.URL}) {
@@ -269,7 +283,16 @@ func TestRerankFallbackBlock(t *testing.T) {
 		t.Fatalf("primary model %q", got)
 	}
 
-	if _, ok := load(`{}`).Rerank.Fallback(); ok {
-		t.Fatal("the default llamacpp provider has no fallback")
+	if _, ok := load(`{"rerank":{"provider":"llamacpp"}}`).Rerank.Fallback(); ok {
+		t.Fatal("the llamacpp provider has no fallback")
+	}
+
+	// A block naming only a fallback keeps jev as the primary.
+	c = load(`{"rerank":{"rerank_fallback":{"model":"qwen3-reranker-4b"}}}`)
+	if c.Rerank.Provider != JevLlamacpp || c.Rerank.Primary().Model != "jev-1.13.0" {
+		t.Fatalf("rerank %+v, want the default jev+llamacpp", c.Rerank)
+	}
+	if fb, _ := c.Rerank.Fallback(); fb != (Provider{Provider: def.Provider, Model: "qwen3-reranker-4b", URL: def.URL}) {
+		t.Fatalf("fallback %+v", fb)
 	}
 }

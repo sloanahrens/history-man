@@ -9,6 +9,17 @@ Qwen3-Reranker-0.6B, so that `hm query` can rerank from day one?
 cannot rerank with any Qwen3-Reranker GGUF it can pull today. `config.Default().Rerank`
 stays `{provider: llamacpp, model: qwen3-reranker-0.6b, url: http://localhost:8012}`.
 
+**Update 2026-10-20 (hm-75m): the default is now `jev+llamacpp`.** `config.Default().Rerank`
+is `{provider: jev+llamacpp, model: jev-1.13.0}` with this llamacpp block as its fallback, so
+every query reranks with Jev and the local server above answers when Jev cannot (no key file,
+network failure, timeout, non-2xx). The hm-4ds eval earned it: recall@6 0.86 against 0.82, change
+queries 0.68 against 0.55, for 130 calls costing 0.036 USD, about 0.03 cent a query. This is
+the one thing hm now sends off the machine: each query's text and its candidate passages go to
+TypeSafe. The key is `JEV_API_KEY` (gastown's `TYPESAFE_API_KEY` also works) in
+`~/.config/gt/jev.env` (or `$XDG_CONFIG_HOME/gt/jev.env`), mode 0600. A config that names
+`llamacpp` is unchanged and stays local, and the runtime below is still required, as the
+fallback. `make eval-compare` reruns the comparison.
+
 ## Evidence
 
 | Runtime | Model | Outcome |

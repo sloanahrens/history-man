@@ -54,10 +54,6 @@ func TestJevRerankerIsRegisteredAndSelectedByConfig(t *testing.T) {
 	if _, ok := rr.(*jev.Reranker); !ok || rr.Model() != "jev-1.13.0" {
 		t.Fatalf("reranker = %T model %q, want *jev.Reranker jev-1.13.0", rr, rr.Model())
 	}
-	// The default config is untouched by the new provider.
-	if d := config.Default().Rerank.Provider; d != "llamacpp" {
-		t.Fatalf("default rerank provider = %q, want llamacpp", d)
-	}
 }
 
 // Ollama rerank is implemented but unselected; it must still resolve.
@@ -113,8 +109,17 @@ func TestJevLlamacppIsRegisteredAndSelectedByConfig(t *testing.T) {
 		t.Fatalf("secondary = %#v, want the configured rerank_fallback", ll)
 	}
 
-	if d := config.Default().Rerank; d.Provider != "llamacpp" || d.RerankFallback != nil {
-		t.Fatalf("default rerank = %+v, want llamacpp with no fallback block", d)
+	// The compiled default is this composite with the local fallback.
+	rr, err = provider.NewReranker(config.Default().Rerank)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fb, ok = rr.(*fallback.Reranker)
+	if !ok || fb.Primary.Model() != "jev-1.13.0" {
+		t.Fatalf("default reranker = %T, want *fallback.Reranker on jev-1.13.0", rr)
+	}
+	if ll, ok := fb.Secondary.(*llamacpp.Reranker); !ok || ll.URL != "http://localhost:8012" {
+		t.Fatalf("default secondary = %#v, want the local llamacpp reranker", fb.Secondary)
 	}
 }
 

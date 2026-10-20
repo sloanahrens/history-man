@@ -31,6 +31,12 @@ type Provider struct {
 // llamacpp.
 const JevLlamacpp = "jev+llamacpp"
 
+// LocalRerank is the local llama-server reranker: what a rerank block naming
+// llamacpp starts from, and what jev+llamacpp falls back to.
+func LocalRerank() Provider {
+	return Provider{Provider: "llamacpp", Model: "qwen3-reranker-0.6b", URL: "http://localhost:8012"}
+}
+
 // Primary is the provider a composite one tries first: jev for "jev+llamacpp",
 // with the block's model and url; any other provider is its own primary.
 func (p Provider) Primary() Provider {
@@ -47,7 +53,7 @@ func (p Provider) Fallback() (Provider, bool) {
 	if p.Provider != JevLlamacpp {
 		return Provider{}, false
 	}
-	fb, def := Provider{}, Default().Rerank
+	fb, def := Provider{}, LocalRerank()
 	if p.RerankFallback != nil {
 		fb = *p.RerankFallback
 	}
@@ -104,6 +110,7 @@ func (d *Duration) UnmarshalJSON(b []byte) error {
 const QwenQueryPrefix = "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:"
 
 func Default() Config {
+	local := LocalRerank()
 	return Config{
 		DatabaseURL: "postgres://hm:hm@localhost:5433/hm",
 		TownRoot:    expand("~/gt"),
@@ -113,7 +120,13 @@ func Default() Config {
 			// Qwen3-Embedding's documented query instruction. hm eval: recall@6
 			// 0.890 -> 0.940 over the 50-case golden file (2026-09-29).
 			QueryPrefix: QwenQueryPrefix},
-		Rerank:       Provider{Provider: "llamacpp", Model: "qwen3-reranker-0.6b", URL: "http://localhost:8012"},
+		// Jev first, the local reranker when jev cannot answer. Jev is hosted:
+		// every query posts the query text and up to 40 candidate passages
+		// (1500 runes each) to TypeSafe's /v1/systemone, so this default is
+		// also the one that takes text off the machine. A rerank block naming
+		// llamacpp keeps everything local. hm eval -k 6 (hm-4ds, 2026-10-20):
+		// recall@6 0.86 against 0.82 for llamacpp alone.
+		Rerank:       Provider{Provider: JevLlamacpp, Model: "jev-1.13.0", RerankFallback: &local},
 		SyncInterval: Duration{15 * time.Minute},
 		MinScore:     0.05,
 		Gate:         GateConfig{Slots: 2},
@@ -157,20 +170,13 @@ func Load(path string) (Config, error) {
 	// inherit it: another model would embed the instruction as query text.
 	var raw struct {
 		Embed  map[string]json.RawMessage `json:"embed"`
-		Rerank map[string]json.RawMessage `json:"rerank"`
+		Rerank json.RawMessage            `json:"rerank"`
 	}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return c, err
 	}
-	// Likewise the default rerank url is the local llama-server's. A config
-	// that names another provider without a url (a hosted one such as jev
-	// has its own endpoint) must not inherit it.
-	if _, set := raw.Rerank["url"]; !set && c.Rerank.Provider != Default().Rerank.Provider {
-		c.Rerank.URL = ""
-	}
-	// And its model name is the local reranker's: jev would be sent it.
-	if _, set := raw.Rerank["model"]; !set && c.Rerank.Provider == JevLlamacpp {
-		c.Rerank.Model = ""
+	if err := c.decodeRerank(raw.Rerank); err != nil {
+		return c, err
 	}
 	if _, set := raw.Embed["query_prefix"]; !set && !strings.HasPrefix(c.Embed.Model, "qwen3-embedding") {
 		c.Embed.QueryPrefix = ""
@@ -180,6 +186,42 @@ func Load(path string) (Config, error) {
 		c.ExtraRepos[i] = expand(r)
 	}
 	return c, nil
+}
+
+// decodeRerank sets c.Rerank from the file's rerank block. The compiled
+// default is jev+llamacpp, but a block is read on the base its provider
+// implies, so nothing leaks from a provider it did not choose: llamacpp gets
+// the local model and url (a block naming no provider is the local reranker,
+// as it was before jev became the default), jev+llamacpp gets jev's model
+// and the local fallback, and any other provider gets only what the block
+// says (a hosted provider has its own endpoint, jev its own model).
+func (c *Config) decodeRerank(raw json.RawMessage) error {
+	if raw == nil || string(raw) == "null" {
+		return nil
+	}
+	var block map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &block); err != nil {
+		return err
+	}
+	var name string
+	if v, ok := block["provider"]; ok {
+		if err := json.Unmarshal(v, &name); err != nil {
+			return err
+		}
+	}
+	_, hasFallback := block["rerank_fallback"]
+	var base Provider
+	switch {
+	case name == JevLlamacpp, name == "" && hasFallback:
+		base = Default().Rerank
+	case name == "", name == LocalRerank().Provider:
+		base = LocalRerank()
+	}
+	if err := json.Unmarshal(raw, &base); err != nil {
+		return err
+	}
+	c.Rerank = base
+	return nil
 }
 
 type Root struct {

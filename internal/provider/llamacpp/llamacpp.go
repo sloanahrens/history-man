@@ -70,8 +70,8 @@ func (r *Reranker) Rerank(ctx context.Context, query string, docs []string) ([]f
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return nil, fmt.Errorf("llamacpp %s model %s: status %d: %s",
-			r.URL, r.ModelName, resp.StatusCode, strings.TrimSpace(string(msg)))
+		return nil, fmt.Errorf("llamacpp %s model %s: %w: %s",
+			r.URL, r.ModelName, &provider.StatusError{Code: resp.StatusCode}, strings.TrimSpace(string(msg)))
 	}
 	var out rerankResponse
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {

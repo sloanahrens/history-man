@@ -236,3 +236,40 @@ func TestRootsTownJSONWithoutRegistryIsAnError(t *testing.T) {
 		t.Fatal("a town.json with no registry must not read as no rigs")
 	}
 }
+
+func TestRerankFallbackBlock(t *testing.T) {
+	load := func(json string) Config {
+		p := filepath.Join(t.TempDir(), "c.json")
+		if err := os.WriteFile(p, []byte(json), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		c, err := Load(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	def := Default().Rerank
+
+	c := load(`{"rerank":{"provider":"jev+llamacpp"}}`)
+	primary := c.Rerank.Primary()
+	fb, ok := c.Rerank.Fallback()
+	if !ok || primary.Provider != "jev" || primary.URL != "" || primary.Model != "" {
+		t.Fatalf("primary %+v: jev must not inherit the local url or model", primary)
+	}
+	if fb != (Provider{Provider: def.Provider, Model: def.Model, URL: def.URL}) {
+		t.Fatalf("fallback %+v, want the default llamacpp reranker", fb)
+	}
+
+	c = load(`{"rerank":{"provider":"jev+llamacpp","model":"jev-1.13.0","rerank_fallback":{"model":"qwen3-reranker-4b"}}}`)
+	if fb, _ := c.Rerank.Fallback(); fb != (Provider{Provider: def.Provider, Model: "qwen3-reranker-4b", URL: def.URL}) {
+		t.Fatalf("partial block gave %+v, want the named model on the default server", fb)
+	}
+	if got := c.Rerank.Primary().Model; got != "jev-1.13.0" {
+		t.Fatalf("primary model %q", got)
+	}
+
+	if _, ok := load(`{}`).Rerank.Fallback(); ok {
+		t.Fatal("the default llamacpp provider has no fallback")
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/sloanahrens/history-man/internal/config"
+	"github.com/sloanahrens/history-man/internal/health"
 	"github.com/sloanahrens/history-man/internal/model"
 	"github.com/sloanahrens/history-man/internal/store"
 	"github.com/sloanahrens/history-man/internal/store/testdb"
@@ -223,4 +225,62 @@ func containsWarning(ws []string, s string) bool {
 		}
 	}
 	return false
+}
+
+func compositeInput(t *testing.T, withKey bool, llamaUp bool) Input {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	if withKey {
+		os.MkdirAll(filepath.Join(dir, "gt"), 0o700)
+		if err := os.WriteFile(filepath.Join(dir, "gt", "jev.env"), []byte("JEV_API_KEY=sk-secret-1234\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	if !llamaUp {
+		srv.Close()
+	} else {
+		t.Cleanup(srv.Close)
+	}
+	in := input(nil)
+	in.Config.Rerank = config.Provider{Provider: config.JevLlamacpp, Model: "jev-1.13.0",
+		RerankFallback: &config.Provider{Provider: "llamacpp", Model: "m", URL: srv.URL}}
+	return in
+}
+
+func hasPrefix(list []string, prefix string) bool {
+	for _, s := range list {
+		if strings.HasPrefix(s, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestMissingJevKeyBehindAFallbackIsAWarningNotAProblem(t *testing.T) {
+	r, err := Collect(context.Background(), compositeInput(t, false, true), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Rerank.Status != health.KeyMissing || r.RerankFallback == nil || r.RerankFallback.Status != health.OK {
+		t.Fatalf("rows: primary %+v fallback %+v", r.Rerank, r.RerankFallback)
+	}
+	if !hasPrefix(r.Warnings, "rerank jev has no usable key") || hasPrefix(r.Problems, "rerank") {
+		t.Fatalf("warnings %q problems %q", r.Warnings, r.Problems)
+	}
+	if strings.Contains(strings.Join(r.Warnings, "\n"), "sk-secret") {
+		t.Fatal("key in warnings")
+	}
+}
+
+func TestFallbackDownIsAProblemOnlyWhenThePrimaryCannotAnswer(t *testing.T) {
+	r, _ := Collect(context.Background(), compositeInput(t, true, false), time.Now())
+	if hasPrefix(r.Problems, "rerank") || !hasPrefix(r.Warnings, "rerank fallback llamacpp unreachable") {
+		t.Fatalf("primary ok, fallback down: warnings %q problems %q", r.Warnings, r.Problems)
+	}
+	r, _ = Collect(context.Background(), compositeInput(t, false, false), time.Now())
+	if !hasPrefix(r.Problems, "rerank fallback llamacpp unreachable") {
+		t.Fatalf("nothing can rerank: problems %q", r.Problems)
+	}
 }

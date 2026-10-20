@@ -77,8 +77,12 @@ func printStatus(w io.Writer, r status.Report) error {
 	if r.IndexPresent {
 		index = "yes"
 	}
-	fmt.Fprintf(w, "%s   chunks %d   embedded %s   stale-model %d   index %s   embed %s   rerank %s\n",
-		db, r.Chunks, strings.Join(models, ","), r.StaleModelChunks, index, r.Embed.Status, r.Rerank.Status)
+	rerank := "rerank " + r.Rerank.Status
+	if fb := r.RerankFallback; fb != nil {
+		rerank = fmt.Sprintf("rerank %s %s   fallback %s %s", r.Rerank.Provider, r.Rerank.Status, fb.Provider, fb.Status)
+	}
+	fmt.Fprintf(w, "%s   chunks %d   embedded %s   stale-model %d   index %s   embed %s   %s\n",
+		db, r.Chunks, strings.Join(models, ","), r.StaleModelChunks, index, r.Embed.Status, rerank)
 	if q := r.Queries; q != nil && q.N > 0 {
 		callers := make([]string, 0, len(q.ByCaller))
 		for c, n := range q.ByCaller {

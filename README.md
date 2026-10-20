@@ -63,6 +63,18 @@ request appends its token counts to `~/gt/.runtime/jev/usage.jsonl` (`$GT_TOWN_R
 town) as caller `hm-rerank`, so `gt jev spend` prices it. Grade it with
 `HM_CONFIG=<file with the rerank above> hm eval -k 6` against the default's run.
 
+`jev+llamacpp` runs jev first and the local llamacpp reranker when jev cannot answer, so a
+missing key file, a network failure, a timeout (4s) or a non-2xx from jev never fails a query:
+`{"rerank": {"provider": "jev+llamacpp", "model": "jev-1.13.0", "rerank_fallback": {"provider": "llamacpp", "model": "qwen3-reranker-0.6b", "url": "http://localhost:8012"}}}`.
+`rerank_fallback` is optional and defaults to exactly that llamacpp block; a partial block keeps
+the default for what it leaves out. Each fallback writes one line to stderr naming jev, the
+failure class (`no-key`, `connection-refused`, `timeout`, `http-5xx`, `http-4xx`, `network`,
+`error`), the milliseconds jev took and the fallback that answered. `hm status` and `hm up` show
+both rows (`rerank jev ok   fallback llamacpp ok`, JSON `rerank` and `rerank_fallback`): jev reads
+`ok` when a usable key file is there and `key-missing` when not, which `hm status` reports as a
+warning; a fallback that is down is a warning while jev can answer and a problem when it cannot.
+The default stays `llamacpp`.
+
 ## Config
 
 `~/.config/hm/config.json` (or `$HM_CONFIG`); every key is optional and defaults as

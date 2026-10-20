@@ -113,10 +113,17 @@ func Load(path string) (Config, error) {
 	// that names another embed model without saying query_prefix must not
 	// inherit it: another model would embed the instruction as query text.
 	var raw struct {
-		Embed map[string]json.RawMessage `json:"embed"`
+		Embed  map[string]json.RawMessage `json:"embed"`
+		Rerank map[string]json.RawMessage `json:"rerank"`
 	}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return c, err
+	}
+	// Likewise the default rerank url is the local llama-server's. A config
+	// that names another provider without a url (a hosted one such as jev
+	// has its own endpoint) must not inherit it.
+	if _, set := raw.Rerank["url"]; !set && c.Rerank.Provider != Default().Rerank.Provider {
+		c.Rerank.URL = ""
 	}
 	if _, set := raw.Embed["query_prefix"]; !set && !strings.HasPrefix(c.Embed.Model, "qwen3-embedding") {
 		c.Embed.QueryPrefix = ""

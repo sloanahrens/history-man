@@ -113,6 +113,31 @@ func TestQueryPrefixDefaultsOnlyForQwen3Embedding(t *testing.T) {
 	}
 }
 
+// The default rerank url is the local llama-server's; a config that switches to
+// a provider without naming a url must not send that provider there.
+func TestRerankURLDefaultsOnlyForTheDefaultProvider(t *testing.T) {
+	want := Default().Rerank.URL
+	for name, tc := range map[string]struct {
+		json, want string
+	}{
+		"no file section":    {`{}`, want},
+		"model only":         {`{"rerank":{"model":"qwen3-reranker-4b"}}`, want},
+		"jev without url":    {`{"rerank":{"provider":"jev","model":"jev-1.13.0"}}`, ""},
+		"jev with url":       {`{"rerank":{"provider":"jev","url":"http://localhost:9"}}`, "http://localhost:9"},
+		"default by name":    {`{"rerank":{"provider":"llamacpp"}}`, want},
+		"explicit empty url": {`{"rerank":{"url":""}}`, ""},
+	} {
+		p := filepath.Join(t.TempDir(), "c.json")
+		if err := os.WriteFile(p, []byte(tc.json), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		c, err := Load(p)
+		if err != nil || c.Rerank.URL != tc.want {
+			t.Errorf("%s: url %q err %v; want %q", name, c.Rerank.URL, err, tc.want)
+		}
+	}
+}
+
 // A rig's git dir is the town's bare .repo.git when it has one (the refinery
 // writes om notes there), else the clone's own .git; an extra repo's is its own.
 func TestRootsGitDir(t *testing.T) {

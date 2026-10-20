@@ -6,6 +6,10 @@ and embeds it locally, and stores it in Postgres + pgvector. `hm query` returns
 reranked parents with typed provenance. The CLI is the contract; om, the gastown sync
 plugin, and a later MCP server are callers.
 
+Reranking is the one step that is not local by default: `hm` sends the query and its
+candidate passages to Jev, a hosted API (see **Reranker** under Install for the cost and
+how to keep everything on the machine with `{"rerank": {"provider": "llamacpp"}}`).
+
 - Design: `docs/specs/2026-09-11-history-man-design.md`
 - Plans: `docs/specs/2026-09-11-history-man-plan.md` (M1),
   `docs/specs/2026-09-29-history-man-m2-plan.md` (M2; one task = one rig bead)
@@ -57,7 +61,11 @@ flat. Rationale, scored pairs and latency: `docs/spikes/2026-09-rerank-runtime.m
 **Default reranker: Jev, with llamacpp as the fallback.** Out of the box `hm query` reranks
 with Jev (`jev-1.13.0`) and falls back to the local llamacpp reranker above when Jev cannot
 answer (decision 2026-10-20 on the hm-4ds eval: recall@6 0.86 against 0.82, change queries
-0.68 against 0.55). The key is `JEV_API_KEY` (or gastown's `TYPESAFE_API_KEY`) in
+0.68 against 0.55). **Jev is a hosted service: on every query the query text and up to 40
+matched passages (title plus child, 1500 runes each) are posted to TypeSafe's `/v1/systemone`
+— text leaves this machine.** That is the one behaviour change from the previous local-only
+default; nothing but the rerank path talks to it, and a host that must stay offline names
+llamacpp (end of this paragraph). The key is `JEV_API_KEY` (or gastown's `TYPESAFE_API_KEY`) in
 `$XDG_CONFIG_HOME/gt/jev.env` or `~/.config/gt/jev.env`, mode 0600, read when a rerank runs.
 A query costs about 0.03 cent: the eval's 130 Jev calls came to 0.036 USD. Each request appends
 its token counts to `~/gt/.runtime/jev/usage.jsonl` (`$GT_TOWN_ROOT` moves the town) as caller

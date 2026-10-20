@@ -45,22 +45,31 @@ for name in jev llamacpp; do
   grep -Ev '^(✓|✗) recall=' "$tmp/$name.out"
 done
 
-# The per-case lines are "<mark> recall=<r>  <query>" in golden-file order, so
-# line N of one run is line N of the other.
+# The per-case lines are "<mark> recall=<r>  <query>" (or "change <type>"), so
+# the text after the recall is the case's identity. Pair the two runs on that
+# text, not on line number: a run that prints its cases in another order, or
+# drops one, must still pair the right cases and say what is missing.
 grep -E '^(✓|✗) recall=' "$tmp/jev.out" > "$tmp/jev.cases"
 grep -E '^(✓|✗) recall=' "$tmp/llamacpp.out" > "$tmp/llamacpp.cases"
 echo "== per case (jev vs llamacpp)"
 awk '
   function rec(l) { sub(/^[^ ]+ recall=/, "", l); return l + 0 }
   function txt(l) { sub(/^[^ ]+ recall=[0-9.]+  /, "", l); return l }
-  NR == FNR { a[FNR] = $0; n = FNR; next }
-  { b[FNR] = $0; m = FNR }
+  # A repeated label is numbered in the order it appears, so duplicates still
+  # pair one for one.
+  NR == FNR { t = txt($0); seenj[t]++; k = t SUBSEP seenj[t]; a[k] = $0; o[n++] = k; next }
+  { t = txt($0); seenl[t]++; k = t SUBSEP seenl[t]; b[k] = $0 }
   END {
-    if (n != m) { printf "eval-compare: jev scored %d cases, llamacpp %d\n", n, m > "/dev/stderr"; exit 1 }
-    for (i = 1; i <= n; i++) {
-      ra = rec(a[i]); rb = rec(b[i])
-      if (ra > rb) { win++; printf "win   jev %.2f  llamacpp %.2f  %s\n", ra, rb, txt(a[i]) }
-      else if (ra < rb) { loss++; printf "loss  jev %.2f  llamacpp %.2f  %s\n", ra, rb, txt(a[i]) }
+    for (i = 0; i < n; i++) {
+      k = o[i]
+      if (!(k in b)) { printf "eval-compare: llamacpp scores no \"%s\"\n", txt(a[k]) > "/dev/stderr"; bad = 1 }
+    }
+    for (k in b) if (!(k in a)) { printf "eval-compare: jev scores no \"%s\"\n", txt(b[k]) > "/dev/stderr"; bad = 1 }
+    if (bad) exit 1
+    for (i = 0; i < n; i++) {
+      k = o[i]; ra = rec(a[k]); rb = rec(b[k]); t = txt(a[k])
+      if (ra > rb) { win++; printf "win   jev %.2f  llamacpp %.2f  %s\n", ra, rb, t }
+      else if (ra < rb) { loss++; printf "loss  jev %.2f  llamacpp %.2f  %s\n", ra, rb, t }
       else tie++
     }
     printf "jev wins %d, loses %d, ties %d of %d\n", win, loss, tie, n

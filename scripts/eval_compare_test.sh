@@ -35,6 +35,28 @@ grep -qx 'jev eval --golden golden.jsonl --k 6' "$tmp/log" || fail "jev run: $(c
 grep -qx 'llamacpp eval --golden golden.jsonl --k 6' "$tmp/log" || fail "llamacpp run: $(cat "$tmp/log")"
 [ "$(jq -r .database_url "$HM_CONFIG")" = postgres://x/y ] || fail "the user's config was changed"
 
+# Cases pair by their text, not their line: a run that prints them in another
+# order gives the same wins and losses.
+mkdir -p "$tmp/reordered"
+cp "$tmp/answers/jev" "$tmp/reordered/jev"
+printf '%s\n' '✓ recall=1.00  delta' '✗ recall=0.00  gamma' '✓ recall=1.00  beta' '✗ recall=0.00  alpha' \
+  'mean recall@6 = 0.50 (n=4)' > "$tmp/reordered/llamacpp"
+out=$(FAKE_ANSWER_DIR=$tmp/reordered bash "$here/eval_compare.sh" 2>&1) || fail "reordered run failed: $out"
+grep -q '^jev wins 1, loses 1, ties 2 of 4$' <<<"$out" || fail "reordered tally wrong: $out"
+grep -q '^win   jev 1.00  llamacpp 0.00  alpha$' <<<"$out" || fail "reordered win wrong: $out"
+grep -q '^loss  jev 0.00  llamacpp 1.00  beta$' <<<"$out" || fail "reordered loss wrong: $out"
+
+# A case one run does not score is named, and the comparison fails rather than
+# pairing the remaining lines up wrong.
+mkdir -p "$tmp/short"
+cp "$tmp/answers/jev" "$tmp/short/jev"
+printf '%s\n' '✗ recall=0.00  alpha' '✓ recall=1.00  beta' '✓ recall=1.00  delta' \
+  'mean recall@6 = 0.50 (n=3)' > "$tmp/short/llamacpp"
+out=$(FAKE_ANSWER_DIR=$tmp/short bash "$here/eval_compare.sh" 2>&1); rc=$?
+[ "$rc" = 1 ] || fail "a case missing from one run: exit $rc, want 1: $out"
+grep -q 'llamacpp scores no "gamma"' <<<"$out" || fail "missing case named nowhere: $out"
+grep -q '^jev wins' <<<"$out" && fail "tally printed for runs that do not agree: $out"
+
 # Either run failing fails the target, and the other still runs.
 for bad in jev llamacpp; do
   : > "$tmp/log"

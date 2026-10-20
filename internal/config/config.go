@@ -120,8 +120,12 @@ func Default() Config {
 			// Qwen3-Embedding's documented query instruction. hm eval: recall@6
 			// 0.890 -> 0.940 over the 50-case golden file (2026-09-29).
 			QueryPrefix: QwenQueryPrefix},
-		// Jev first, the local reranker when jev cannot answer. hm eval -k 6
-		// (hm-4ds, 2026-10-20): recall@6 0.86 against 0.82 for llamacpp alone.
+		// Jev first, the local reranker when jev cannot answer. Jev is hosted:
+		// every query posts the query text and up to 40 candidate passages
+		// (1500 runes each) to TypeSafe's /v1/systemone, so this default is
+		// also the one that takes text off the machine. A rerank block naming
+		// llamacpp keeps everything local. hm eval -k 6 (hm-4ds, 2026-10-20):
+		// recall@6 0.86 against 0.82 for llamacpp alone.
 		Rerank:       Provider{Provider: JevLlamacpp, Model: "jev-1.13.0", RerankFallback: &local},
 		SyncInterval: Duration{15 * time.Minute},
 		MinScore:     0.05,

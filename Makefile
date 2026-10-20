@@ -7,7 +7,7 @@ RERANK_MODEL ?= $(HOME)/.cache/hm/models/Qwen3-Reranker-0.6B-ggml-Q8_0.gguf
 RERANK_PORT  ?= 8012
 RERANK_GGUF_URL := https://huggingface.co/ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF/resolve/main/qwen3-reranker-0.6b-q8_0.gguf
 
-.PHONY: build test test-contrib lint install clean eval-comparererank-serve rerank-service rerank-service-remove services-up services-down services-status
+.PHONY: build test test-contrib lint install clean eval-compare rerank-serve rerank-service rerank-service-remove services-up services-down services-status
 build:
 	go build -ldflags "$(LDFLAGS)" -o bin/hm ./cmd/hm
 test: test-contrib

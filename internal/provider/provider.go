@@ -4,6 +4,7 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/sloanahrens/history-man/internal/config"
@@ -20,6 +21,17 @@ type Reranker interface {
 	Rerank(ctx context.Context, query string, docs []string) ([]float64, error)
 	Model() string
 }
+
+// ErrNoKey is wrapped by the error a hosted provider returns when it has no
+// API key to send, so a caller can tell "no key" from a failed request.
+var ErrNoKey = errors.New("no api key")
+
+// StatusError is a non-2xx answer from a model runtime. Providers wrap it with
+// %w so a caller can tell a server fault from a client one without parsing
+// error text.
+type StatusError struct{ Code int }
+
+func (e *StatusError) Error() string { return fmt.Sprintf("status %d", e.Code) }
 
 type Generator interface {
 	Generate(ctx context.Context, prompt string) (string, error)

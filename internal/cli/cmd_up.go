@@ -48,12 +48,17 @@ func cmdUp(ctx context.Context, args []string, out *Output) error {
 		applied = []int{}
 	}
 	c := &http.Client{Timeout: 2 * time.Second}
-	return out.Print(map[string]any{
+	rerank, rerankFallback := health.CheckRerank(ctx, c, cfg.Rerank)
+	res := map[string]any{
 		"postgres":           "ready",
 		"migrations_applied": applied,
 		"embed":              health.Check(ctx, c, cfg.Embed),
-		"rerank":             health.Check(ctx, c, cfg.Rerank),
-	})
+		"rerank":             rerank,
+	}
+	if rerankFallback != nil {
+		res["rerank_fallback"] = rerankFallback
+	}
+	return out.Print(res)
 }
 
 // redact hides the password in a DSN before it reaches stderr or a log.

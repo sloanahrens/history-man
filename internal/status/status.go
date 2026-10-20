@@ -56,10 +56,13 @@ type Report struct {
 	IndexPresent        bool              `json:"index_present"`
 	Queries             *store.QueryStats `json:"queries,omitempty"` // interactive calls in the last hour; nil when the store could not be read
 	Embed               health.Runtime    `json:"embed"`
-	Rerank              health.Runtime    `json:"rerank"`
-	Healthy             bool              `json:"healthy"`
-	Problems            []string          `json:"problems,omitempty"` // why not healthy
-	Warnings            []string          `json:"warnings,omitempty"` // worth knowing; not unhealthy
+	Rerank              health.Runtime    `json:"rerank"` // the primary reranker
+	// RerankFallback is the reranker behind a composite provider
+	// (jev+llamacpp); nil when the config names a single one.
+	RerankFallback *health.Runtime `json:"rerank_fallback,omitempty"`
+	Healthy        bool            `json:"healthy"`
+	Problems       []string        `json:"problems,omitempty"` // why not healthy
+	Warnings       []string        `json:"warnings,omitempty"` // worth knowing; not unhealthy
 
 	// oldestPending is the age it took OldestUnembeddedAge from; judge turns
 	// it into a problem past PendingMaxAge.
@@ -89,7 +92,7 @@ type Input struct {
 func Collect(ctx context.Context, in Input, now time.Time) (Report, error) {
 	r := Report{CurrentModel: in.Model, Embedded: map[string]int{}}
 	r.Embed = health.Check(ctx, in.Client, in.Config.Embed)
-	r.Rerank = health.Check(ctx, in.Client, in.Config.Rerank)
+	r.Rerank, r.RerankFallback = health.CheckRerank(ctx, in.Client, in.Config.Rerank)
 	var err error
 	if r.SchemaLatest, err = store.LatestSchemaVersion(); err != nil {
 		return r, err
@@ -236,12 +239,28 @@ func (r Report) judge() Report {
 	case DBUnmigrated:
 		p = append(p, fmt.Sprintf("database schema %d behind binary %d: run hm up", r.SchemaVersion, r.SchemaLatest))
 	}
-	for _, rt := range []struct {
-		name string
-		h    health.Runtime
-	}{{"embed", r.Embed}, {"rerank", r.Rerank}} {
-		if rt.h.Status == health.Unreachable {
-			p = append(p, fmt.Sprintf("%s %s unreachable at %s", rt.name, rt.h.Provider, rt.h.URL))
+	if r.Embed.Status == health.Unreachable {
+		p = append(p, fmt.Sprintf("embed %s unreachable at %s", r.Embed.Provider, r.Embed.URL))
+	}
+	if r.Rerank.Status == health.Unreachable {
+		p = append(p, fmt.Sprintf("rerank %s unreachable at %s", r.Rerank.Provider, r.Rerank.URL))
+	}
+	// Behind a fallback a primary with no key is a warning: queries are still
+	// scored. A fallback that is down is a problem only while the primary
+	// cannot answer either; otherwise it is lost redundancy.
+	if fb := r.RerankFallback; fb != nil {
+		primaryUp := r.Rerank.Status == health.OK
+		if r.Rerank.Status == health.KeyMissing {
+			w = append(w, fmt.Sprintf("rerank %s has no usable key, so %s scores queries: %s",
+				r.Rerank.Provider, fb.Provider, r.Rerank.Error))
+		}
+		if fb.Status == health.Unreachable {
+			msg := fmt.Sprintf("rerank fallback %s unreachable at %s", fb.Provider, fb.URL)
+			if primaryUp {
+				w = append(w, msg)
+			} else {
+				p = append(p, msg)
+			}
 		}
 	}
 	for _, s := range r.Sources {

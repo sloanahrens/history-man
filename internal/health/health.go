@@ -9,10 +9,12 @@ import (
 	"net/http"
 
 	"github.com/sloanahrens/history-man/internal/config"
+	"github.com/sloanahrens/history-man/internal/provider/jev"
 )
 
 // Runtime is one model runtime's health. Status is the stable field for
-// machines: ok, unreachable, or skipped (a provider with nothing to reach,
+// machines: ok, unreachable, key-missing (a hosted provider whose API key
+// file is absent or unusable), or skipped (a provider with nothing to reach,
 // such as stub).
 type Runtime struct {
 	Status   string `json:"status"`
@@ -26,6 +28,7 @@ const (
 	OK          = "ok"
 	Unreachable = "unreachable"
 	Skipped     = "skipped"
+	KeyMissing  = "key-missing"
 )
 
 // paths maps a provider to the endpoint that answers 2xx once it can
@@ -35,9 +38,36 @@ var paths = map[string]struct{ path, hint string }{
 	"llamacpp": {"/health", "make rerank-serve; see docs/spikes/2026-09-rerank-runtime.md"},
 }
 
-// Check probes p's runtime with c.
+// CheckRerank probes the rerank block: its one runtime, or for a composite
+// provider (jev+llamacpp) the primary and then the fallback. A primary
+// that is jev reads key-missing, not unreachable: it has no endpoint hm
+// probes, and the fallback still answers.
+func CheckRerank(ctx context.Context, c *http.Client, p config.Provider) (primary Runtime, fallback *Runtime) {
+	fb, composite := p.Fallback()
+	primary = Check(ctx, c, p.Primary())
+	if !composite {
+		return primary, nil
+	}
+	if primary.Status == Unreachable && primary.Provider == "jev" {
+		primary.Status = KeyMissing
+	}
+	f := Check(ctx, c, fb)
+	return primary, &f
+}
+
+// Check probes p's runtime with c. Jev has no health endpoint; it reads
+// unreachable when no usable key file is there to send.
 func Check(ctx context.Context, c *http.Client, p config.Provider) Runtime {
 	r := Runtime{Provider: p.Provider, URL: p.URL}
+	if p.Provider == "jev" {
+		r.URL = ""
+		if err := jev.KeyPresent(); err != nil {
+			r.Status, r.Error, r.Hint = Unreachable, err.Error(), "create ~/.config/gt/jev.env with JEV_API_KEY=<key>, mode 600"
+			return r
+		}
+		r.Status = OK
+		return r
+	}
 	h, ok := paths[p.Provider]
 	if !ok {
 		r.Status, r.URL = Skipped, ""

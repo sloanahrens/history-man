@@ -3,8 +3,11 @@
 package register
 
 import (
+	"fmt"
+
 	"github.com/sloanahrens/history-man/internal/config"
 	"github.com/sloanahrens/history-man/internal/provider"
+	"github.com/sloanahrens/history-man/internal/provider/fallback"
 	"github.com/sloanahrens/history-man/internal/provider/jev"
 	"github.com/sloanahrens/history-man/internal/provider/llamacpp"
 	"github.com/sloanahrens/history-man/internal/provider/ollama"
@@ -23,4 +26,26 @@ func init() {
 	provider.RegisterReranker("llamacpp", func(p config.Provider) (provider.Reranker, error) {
 		return &llamacpp.Reranker{URL: p.URL, ModelName: p.Model}, nil
 	})
+	provider.RegisterReranker(config.JevLlamacpp, newJevLlamacpp)
+}
+
+// newJevLlamacpp builds the jev reranker from the rerank block and the
+// llamacpp one from its rerank_fallback.
+func newJevLlamacpp(p config.Provider) (provider.Reranker, error) {
+	fb, _ := p.Fallback()
+	if fb.Provider == config.JevLlamacpp {
+		return nil, fmt.Errorf("rerank_fallback of %s cannot be %s", config.JevLlamacpp, config.JevLlamacpp)
+	}
+	primary, err := provider.NewReranker(p.Primary())
+	if err != nil {
+		return nil, err
+	}
+	secondary, err := provider.NewReranker(fb)
+	if err != nil {
+		return nil, fmt.Errorf("rerank_fallback: %w", err)
+	}
+	return &fallback.Reranker{
+		Primary: primary, Secondary: secondary,
+		PrimaryName: p.Primary().Provider, SecondaryName: fb.Provider,
+	}, nil
 }

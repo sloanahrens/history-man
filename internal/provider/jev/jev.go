@@ -213,6 +213,10 @@ type rateLimitError struct{ retryAfter time.Duration }
 
 func (e *rateLimitError) Error() string { return "jev: rate limited (429)" }
 
+func (e *rateLimitError) Unwrap() error {
+	return &provider.StatusError{Code: http.StatusTooManyRequests}
+}
+
 func (r *Reranker) post(ctx context.Context, key string, body []byte) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
@@ -243,8 +247,8 @@ func (r *Reranker) post(ctx context.Context, key string, body []byte) ([]byte, e
 	case resp.StatusCode == http.StatusTooManyRequests:
 		return nil, &rateLimitError{retryAfter: retryAfter(resp.Header)}
 	case resp.StatusCode < 200 || resp.StatusCode > 299:
-		return nil, fmt.Errorf("jev: %s model %s: status %d: %s",
-			url, r.Model(), resp.StatusCode, errorMessage(data, key))
+		return nil, fmt.Errorf("jev: %s model %s: %w: %s",
+			url, r.Model(), &provider.StatusError{Code: resp.StatusCode}, errorMessage(data, key))
 	}
 	return data, nil
 }
@@ -350,6 +354,30 @@ func (r *Reranker) apiKey() (string, error) {
 			return "", err
 		}
 	}
+	key, err := lookupKey(paths)
+	if err != nil {
+		return "", err
+	}
+	r.key = key
+	return key, nil
+}
+
+var errNoKey = errors.New("no key line")
+
+// KeyPresent reports whether Rerank could read a key from the default key
+// files now: nil when it could, else the error Rerank would return. It never
+// returns the key.
+func KeyPresent() error {
+	paths, err := KeyPaths()
+	if err != nil {
+		return err
+	}
+	_, err = lookupKey(paths)
+	return err
+}
+
+// lookupKey is the first key found in paths.
+func lookupKey(paths []string) (string, error) {
 	for _, p := range paths {
 		key, err := readKeyFile(p)
 		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, errNoKey) {
@@ -358,14 +386,11 @@ func (r *Reranker) apiKey() (string, error) {
 		if err != nil {
 			return "", err
 		}
-		r.key = key
 		return key, nil
 	}
-	return "", fmt.Errorf("jev: no %s line in %s (create it with mode 600)",
-		envKeyPrimary, strings.Join(paths, " or "))
+	return "", fmt.Errorf("jev: no %s line in %s (create it with mode 600): %w",
+		envKeyPrimary, strings.Join(paths, " or "), provider.ErrNoKey)
 }
-
-var errNoKey = errors.New("no key line")
 
 // readKeyFile's errors name the path, never the key.
 func readKeyFile(path string) (string, error) {

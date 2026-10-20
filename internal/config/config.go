@@ -22,6 +22,49 @@ type Provider struct {
 	// chunks — before it is embedded. Instruction-tuned embedders such as
 	// Qwen3-Embedding expect "Instruct: <task>\nQuery:" there.
 	QueryPrefix string `json:"query_prefix,omitempty"`
+	// RerankFallback (rerank only, provider "jev+llamacpp") is the reranker
+	// that answers when jev cannot; nil means the default llamacpp one.
+	RerankFallback *Provider `json:"rerank_fallback,omitempty"`
+}
+
+// JevLlamacpp is the rerank provider that tries jev and falls back to
+// llamacpp.
+const JevLlamacpp = "jev+llamacpp"
+
+// Primary is the provider a composite one tries first: jev for "jev+llamacpp",
+// with the block's model and url; any other provider is its own primary.
+func (p Provider) Primary() Provider {
+	if p.Provider != JevLlamacpp {
+		return p
+	}
+	return Provider{Provider: "jev", Model: p.Model, URL: p.URL}
+}
+
+// Fallback is the provider a composite one falls back to, and whether it has
+// one. "jev+llamacpp" without rerank_fallback falls back to the default
+// llamacpp reranker.
+func (p Provider) Fallback() (Provider, bool) {
+	if p.Provider != JevLlamacpp {
+		return Provider{}, false
+	}
+	fb, def := Provider{}, Default().Rerank
+	if p.RerankFallback != nil {
+		fb = *p.RerankFallback
+	}
+	// A block that names only part of the provider keeps the local default
+	// for the rest, so {"model": "qwen3-reranker-4b"} still finds the server.
+	if fb.Provider == "" {
+		fb.Provider = def.Provider
+	}
+	if fb.Provider == def.Provider {
+		if fb.Model == "" {
+			fb.Model = def.Model
+		}
+		if fb.URL == "" {
+			fb.URL = def.URL
+		}
+	}
+	return fb, true
 }
 
 type Config struct {
@@ -124,6 +167,10 @@ func Load(path string) (Config, error) {
 	// has its own endpoint) must not inherit it.
 	if _, set := raw.Rerank["url"]; !set && c.Rerank.Provider != Default().Rerank.Provider {
 		c.Rerank.URL = ""
+	}
+	// And its model name is the local reranker's: jev would be sent it.
+	if _, set := raw.Rerank["model"]; !set && c.Rerank.Provider == JevLlamacpp {
+		c.Rerank.Model = ""
 	}
 	if _, set := raw.Embed["query_prefix"]; !set && !strings.HasPrefix(c.Embed.Model, "qwen3-embedding") {
 		c.Embed.QueryPrefix = ""

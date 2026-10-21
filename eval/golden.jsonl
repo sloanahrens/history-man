@@ -114,3 +114,7 @@
 {"query": "rebuilding unchanged source yields a different hash, which shouldn't count as drift", "expected": ["om:8fca605f3ac0629ecd1706721de6c83923ae2ea2"], "filters": {"kind": ["commit"]}}
 {"query": "a stopgap script blocks workers from touching files beyond their own checkout", "expected": [".claude:6b24e29872e3b86c2b062e1f4b101d713496bc8b"], "filters": {"kind": ["commit"]}}
 {"query": "script that records remaining API credit and warns when burning too fast", "expected": [".claude:a248939c6f1cf18375672edecfb8fb6af9aa3bac"], "filters": {"kind": ["commit"]}}
+{"query": "devops tests take 13 minutes and gt done times out on a docs-only branch", "expected": [".claude:docs/lessons/slow-tests-recur-across-rigs.md", "gastown:gt-z862q"]}
+{"query": "what is the standard for keeping go tests fast: unit tier versus integration tier and a policy test", "expected": ["gastown:docs/testing.md", ".claude:claude-a3e.2"]}
+{"query": "package test timed out so raise the timeout or split the package or cap parallelism", "expected": [".claude:docs/lessons/slow-tests-recur-across-rigs.md"]}
+{"query": "why do the host-rehearsal auth broker tests take so long", "expected": [".claude:docs/research/host-load-and-mango-2026-10-21.md", "devops:dv-h30u"]}

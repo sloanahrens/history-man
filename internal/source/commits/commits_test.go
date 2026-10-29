@@ -319,6 +319,33 @@ func TestGitDirWithoutOriginHEADReadsOriginMain(t *testing.T) {
 	}
 }
 
+// Two roots can name the same clone directory and still read different git
+// data. The cache keys on what is read, so listing one does not leave the
+// other's Fetch looking in the wrong history.
+func TestCacheKeyFollowsReadLocation(t *testing.T) {
+	r := newRepo(t)
+	base := r.commit("base", "a.go")
+	newer := r.commit("newer", "b.go")
+	clone := r.clone(base)
+	bare := r.bareRig("main")
+	readBare := config.Root{Name: "hm", Path: clone, IsRig: true, GitDir: bare}
+	readClone := config.Root{Name: "hm", Path: clone, IsRig: true}
+
+	c := src()
+	for _, root := range []config.Root{readBare, readClone} {
+		if _, err := c.List(context.Background(), root); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d, err := c.Fetch(context.Background(), readBare, newer)
+	if err != nil {
+		t.Fatalf("fetch of the bare repo's newest commit: %v", err)
+	}
+	if d.SourceID != newer {
+		t.Fatalf("fetched %s; want %s", d.SourceID, newer)
+	}
+}
+
 func contains(xs []string, s string) bool {
 	for _, x := range xs {
 		if x == s {

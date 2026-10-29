@@ -35,10 +35,23 @@ var DefaultSkip = []*regexp.Regexp{
 	regexp.MustCompile(`^land: `),
 }
 
-// refs are tried in order; the first that resolves is the listed history.
-// origin/HEAD is what the clone believes upstream is, independent of
-// whatever branch its worktree has checked out.
-var refs = []string{"refs/remotes/origin/HEAD", "refs/remotes/origin/main", "HEAD"}
+// refsFor names the refs tried in order; the first that resolves is the
+// listed history. origin/HEAD is what the repository believes upstream is,
+// independent of whatever branch is checked out.
+//
+// A root with a GitDir is a rig's shared bare .repo.git, whose own HEAD
+// still points at the main the town made it from, months old. Reading HEAD
+// there would index that stale history after an origin/main prune or a
+// renamed default branch, so a GitDir root reads only origin's refs and a
+// missing origin/main is the "no history" error. A root without a GitDir is
+// a plain clone at Path, where HEAD is its checked-out work and a fair last
+// resort.
+func refsFor(root config.Root) []string {
+	if root.GitDir != "" {
+		return []string{"refs/remotes/origin/HEAD", "refs/remotes/origin/main"}
+	}
+	return []string{"refs/remotes/origin/HEAD", "refs/remotes/origin/main", "HEAD"}
+}
 
 const (
 	bodyCap     = 64 * 1024 // bodies longer than this are truncated ...
@@ -129,15 +142,16 @@ func subcommand(args []string) string {
 }
 
 func (c *Commits) ref(ctx context.Context, root config.Root) (string, error) {
+	tried := refsFor(root)
 	var last error
-	for _, r := range refs {
+	for _, r := range tried {
 		out, err := c.run(ctx, root, "rev-parse", "--verify", "--quiet", r+"^{commit}")
 		if err == nil {
 			return strings.TrimSpace(string(out)), nil
 		}
 		last = err
 	}
-	return "", fmt.Errorf("no history to read (tried %s): %w", strings.Join(refs, ", "), last)
+	return "", fmt.Errorf("no history to read (tried %s): %w", strings.Join(tried, ", "), last)
 }
 
 func (c *Commits) load(ctx context.Context, root config.Root) (map[string]commit, error) {

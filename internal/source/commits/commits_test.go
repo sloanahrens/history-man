@@ -13,6 +13,7 @@ import (
 
 	"github.com/sloanahrens/history-man/internal/config"
 	"github.com/sloanahrens/history-man/internal/model"
+	"github.com/sloanahrens/history-man/internal/source"
 )
 
 // repo is a fixture repository with a deterministic identity and clock.
@@ -317,6 +318,89 @@ func TestGitDirWithoutOriginHEADReadsOriginMain(t *testing.T) {
 	if contains(got, tip) {
 		t.Fatalf("listing %v holds %s, which only the clone's HEAD has", got, tip)
 	}
+}
+
+// A rig's bare .repo.git keeps its own HEAD at the main the town made it
+// from, months old. A GitDir root must read only origin's refs, so a missing
+// origin/main is the "no history" error rather than that stale HEAD; a clone
+// at Path has no origin refs and still falls back to its checked-out HEAD.
+func TestGitDirRefsExcludeStaleHead(t *testing.T) {
+	r := newRepo(t)
+	base := r.commit("base", "a.go")
+	tip := r.commit("tip", "c.go")
+
+	// bare makes a .repo.git whose own HEAD is at tip, as the town's carry
+	// the local main, with origin/main at base when withOriginMain is set.
+	bare := func(withOriginMain bool) string {
+		dir := filepath.Join(t.TempDir(), "rig.git")
+		r.gitIn(filepath.Dir(dir), "init", "-q", "--bare", "rig.git")
+		r.gitIn(dir, "symbolic-ref", "HEAD", "refs/heads/main")
+		r.gitIn(r.dir, "push", "-q", dir, tip+":refs/heads/main")
+		if withOriginMain {
+			r.gitIn(r.dir, "push", "-q", dir, base+":refs/remotes/origin/main")
+		}
+		return dir
+	}
+	withMain, noMain := bare(true), bare(false)
+	for _, dir := range []string{withMain, noMain} {
+		if got := r.gitIn(dir, "rev-parse", "--verify", "refs/heads/main^{commit}"); got != tip {
+			t.Fatalf("fixture %s resolves HEAD's branch to %s; want %s", dir, got, tip)
+		}
+	}
+
+	cases := []struct {
+		name    string
+		root    config.Root
+		want    []string
+		wantErr string
+	}{
+		{
+			name: "GitDir reads origin/main over its stale HEAD",
+			root: config.Root{Name: "hm", Path: r.dir, IsRig: true, GitDir: withMain},
+			want: []string{base},
+		},
+		{
+			name:    "GitDir with no origin/main errors despite a present HEAD",
+			root:    config.Root{Name: "hm", Path: r.dir, IsRig: true, GitDir: noMain},
+			wantErr: "no history to read (tried refs/remotes/origin/HEAD, refs/remotes/origin/main)",
+		},
+		{
+			name: "Path root still falls back to HEAD",
+			root: r.root(),
+			want: []string{base, tip},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ls, err := src().List(context.Background(), tc.root)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("List error = %v; want %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(ls) != len(tc.want) {
+				t.Fatalf("listed %d commits; want %d", len(ls), len(tc.want))
+			}
+			for _, w := range tc.want {
+				if !hasID(ls, w) {
+					t.Fatalf("listing is missing %s", w)
+				}
+			}
+		})
+	}
+}
+
+func hasID(ls []source.Listing, id string) bool {
+	for _, l := range ls {
+		if l.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 // Two roots can name the same clone directory and still read different git

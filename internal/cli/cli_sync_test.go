@@ -53,11 +53,19 @@ func town(t *testing.T, dsn string) (bdDir, rigRoot string) {
 }
 
 // gitCommit makes dir a repository (if it is not one) and commits all of it.
+// origin follows each commit, as it would in a clone of the town's remote:
+// hm reads a root through its origin refs, so a fixture repo without them is
+// a rig hm cannot list.
 func gitCommit(t *testing.T, dir, msg string) {
 	t.Helper()
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}, {"-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "-m", msg}} {
+	for _, args := range [][]string{
+		{"init", "-q"}, {"add", "-A"},
+		{"-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "-m", msg},
+		{"update-ref", "refs/remotes/origin/main", "HEAD"},
+		{"symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"},
+	} {
 		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}

@@ -1,6 +1,8 @@
 // Package commits ingests commit messages from each repo's history: one
 // document per non-merge commit reachable from the repo's upstream ref.
-// hm reads what the clone already has; it never fetches or writes.
+// hm reads the root's git data — a rig's shared bare .repo.git, which the
+// town keeps current, not the mayor/rig clone nobody fetches — and never
+// fetches or writes.
 package commits
 
 import (
@@ -76,17 +78,39 @@ func (c *Commits) bin() string {
 	return c.GIT
 }
 
-func key(root config.Root) string { return root.Name + "\x00" + root.Path }
+// key identifies a root by what is read from it: the same commit history
+// is cached for one read location, not shared with a root that reads
+// somewhere else.
+func key(root config.Root) string { return root.Name + "\x00" + where(root) }
+
+// locate points git at the root's data: the bare .repo.git a rig has (or
+// the clone's own .git), which config.Roots resolves and the town keeps
+// current. A root built without a GitDir is read from its clone at Path —
+// the older behaviour, for a caller that passes a plain working tree.
+func locate(root config.Root) []string {
+	if root.GitDir != "" {
+		return []string{"--git-dir", root.GitDir}
+	}
+	return []string{"-C", root.Path}
+}
+
+// where names the git data locate points at, for error messages.
+func where(root config.Root) string {
+	if root.GitDir != "" {
+		return root.GitDir
+	}
+	return root.Path
+}
 
 func (c *Commits) run(ctx context.Context, root config.Root, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, c.bin(), append([]string{"-C", root.Path}, args...)...)
+	cmd := exec.CommandContext(ctx, c.bin(), append(locate(root), args...)...)
 	// Reading must not even refresh the index: a sync must never write to
 	// a clone other agents are using.
 	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("git %s in %s: %w: %s", subcommand(args), root.Path, err, strings.TrimSpace(errb.String()))
+		return nil, fmt.Errorf("git %s in %s: %w: %s", subcommand(args), where(root), err, strings.TrimSpace(errb.String()))
 	}
 	return out.Bytes(), nil
 }
@@ -128,7 +152,7 @@ func (c *Commits) load(ctx context.Context, root config.Root) (map[string]commit
 	}
 	all, err := parse(raw)
 	if err != nil {
-		return nil, fmt.Errorf("git log in %s: %w", root.Path, err)
+		return nil, fmt.Errorf("git log in %s: %w", where(root), err)
 	}
 	skip := c.Skip
 	if skip == nil {

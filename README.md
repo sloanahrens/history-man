@@ -166,9 +166,11 @@ after merge, so lean on `reviewed_sha` and `commit`. Commits carry `{"repo", "sh
 "paths"}`.
 
 **Sources and freshness.** Verdicts come from `refs/notes/om` in `<town>/<rig>/.repo.git`
-(the refinery's store; `mayor/rig` only fetches main), commits from each rig clone's
-`origin/HEAD`. hm reads both and never fetches: commit history is as fresh as the town's
-last fetch, and `hm status` warns when a clone has gone a day unfetched.
+(the refinery's store; `mayor/rig` only fetches main), and commits from that same store's
+`origin/HEAD`, not from each rig clone's. A rig with no `.repo.git` falls back to its clone's
+own `.git`. hm reads both and never fetches. Commit history is as fresh as the town's last
+fetch of `.repo.git`, not as old as any clone; `hm status` still warns when a clone has gone
+a day unfetched.
 
 | Command | What it does |
 |---|---|

@@ -130,6 +130,50 @@ func TestSyncIngestsThenSkipsThenTombstones(t *testing.T) {
 	}
 }
 
+// A work bead is hooked for the whole life of a polecat session. Sync
+// tombstones every stored id a listing omits, so a listing that never held
+// hooked beads would delete a bead sitting at the head of a dispatch queue —
+// its chunks and its embeddings — and pay to rebuild them once the session
+// ended. The bead must survive the status change, which it can only do if the
+// listing bd was asked for covers hooked at all.
+func TestSyncKeepsLiveBeadThatBecomesHooked(t *testing.T) {
+	e := newEnv(t)
+	log := filepath.Join(t.TempDir(), "argv.log")
+	t.Setenv("FAKEBD_LOG", log)
+	write(t, e.bdDir, "list.json", `[{"id":"gt-1","updated_at":"`+t1+`"}]`)
+	write(t, e.bdDir, "show_gt-1.json", show("gt-1", "Dolt hang", "push hung", t1))
+	if _, err := e.run(t, hmsync.Options{Source: "beads"}); err != nil {
+		t.Fatal(err)
+	}
+
+	write(t, e.bdDir, "list.json", `[{"id":"gt-1","updated_at":"`+t2+`"}]`)
+	write(t, e.bdDir, "show_gt-1.json", `[{"id":"gt-1","title":"Dolt hang","status":"hooked","issue_type":"bug","priority":1,"description":"push hung","updated_at":"`+t2+`"}]`)
+	r, err := e.run(t, hmsync.Options{Source: "beads"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := report(r, "beads", "gt"); b.Fetched != 1 || b.Tombstoned != 0 {
+		t.Fatalf("%+v; want the hooked bead refetched and nothing tombstoned", b)
+	}
+	if ids := live(t, e.s, model.KindBead, "gt"); ids["gt-1"] == "" {
+		t.Fatal("the bead that became hooked was tombstoned")
+	}
+	argv, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := ""
+	fields := strings.Fields(string(argv))
+	for i, f := range fields {
+		if f == "--status" && i+1 < len(fields) {
+			asked = fields[i+1]
+		}
+	}
+	if !strings.Contains(","+asked+",", ",hooked,") {
+		t.Fatalf("bd was called as %q; a listing that omits hooked never holds the bead", argv)
+	}
+}
+
 // A bead whose show fails is still listed: it must stay live, be counted,
 // be recorded in the cursor, and be fetched again on the next run.
 func TestFetchFailureNeitherTombstonesNorSkipsTheID(t *testing.T) {

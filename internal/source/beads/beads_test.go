@@ -29,9 +29,47 @@ func TestListUsesLimitZeroAndAllStatuses(t *testing.T) {
 		t.Fatalf("%v %v", ls, err)
 	}
 	argv, _ := os.ReadFile(log)
-	for _, want := range []string{"-C /town/gastown/mayor/rig", "list", "--json", "--limit 0", "--status open,in_progress,blocked,deferred,closed"} {
+	for _, want := range []string{"-C /town/gastown/mayor/rig", "list", "--json", "--limit 0", "--status open,in_progress,blocked,deferred,closed,pinned,hooked,staged_ready,staged_warnings"} {
 		if !strings.Contains(string(argv), want) {
 			t.Fatalf("argv %q lacks %q", argv, want)
+		}
+	}
+}
+
+// bd answers a listing with only the beads whose status it was asked for, and
+// sync tombstones every stored id a listing omits. A work bead is hooked for
+// the whole life of a polecat session and a pinned bead indefinitely, so a
+// request that leaves their statuses out is the bug: the beads are never
+// listed. The fake here answers whatever its fixture holds, whatever statuses
+// it was asked for, so the recorded request is what holds List to asking.
+func TestListAsksForHookedAndPinnedBeads(t *testing.T) {
+	b, root := fakeAt(t, map[string]string{
+		"list.json": `[{"id":"gt-hooked","status":"hooked","updated_at":"2026-09-10T10:00:00Z"},` +
+			`{"id":"gt-pinned","status":"pinned","updated_at":"2026-09-11T10:00:00Z"}]`,
+	})
+	log := filepath.Join(t.TempDir(), "argv.log")
+	t.Setenv("FAKEBD_LOG", log)
+	ls, err := b.List(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ls) != 2 || ls[0].ID != "gt-hooked" || ls[1].ID != "gt-pinned" {
+		t.Fatalf("listing %v; want the hooked and the pinned bead", ls)
+	}
+	argv, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := strings.Fields(string(argv))
+	asked := ""
+	for i, f := range fields {
+		if f == "--status" && i+1 < len(fields) {
+			asked = fields[i+1]
+		}
+	}
+	for _, want := range []string{"hooked", "pinned"} {
+		if !strings.Contains(","+asked+",", ","+want+",") {
+			t.Fatalf("bd was called as %q; the status argument must name %q", argv, want)
 		}
 	}
 }

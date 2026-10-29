@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -29,9 +30,45 @@ func TestListUsesLimitZeroAndAllStatuses(t *testing.T) {
 		t.Fatalf("%v %v", ls, err)
 	}
 	argv, _ := os.ReadFile(log)
-	for _, want := range []string{"-C /town/gastown/mayor/rig", "list", "--json", "--limit 0", "--status open,in_progress,blocked,deferred,closed"} {
+	for _, want := range []string{"-C /town/gastown/mayor/rig", "list", "--json", "--limit 0", "--all"} {
 		if !strings.Contains(string(argv), want) {
 			t.Fatalf("argv %q lacks %q", argv, want)
+		}
+	}
+}
+
+// Sync tombstones every stored id a listing omits, so a listing that filters
+// by status deletes the beads of every status it leaves out: hooked for the
+// life of a polecat session, pinned indefinitely, and any status a town
+// configures. List therefore asks for everything with --all and passes no
+// --status at all, so no hardcoded snapshot of bd's statuses can go stale. The
+// fake answers its fixture whatever it is asked, so the recorded request is
+// what holds List to this.
+func TestListAsksForEveryStatusAndNeverFiltersByStatus(t *testing.T) {
+	b, root := fakeAt(t, map[string]string{
+		"list.json": `[{"id":"gt-hooked","status":"hooked","updated_at":"2026-09-10T10:00:00Z"},` +
+			`{"id":"gt-pinned","status":"pinned","updated_at":"2026-09-11T10:00:00Z"}]`,
+	})
+	log := filepath.Join(t.TempDir(), "argv.log")
+	t.Setenv("FAKEBD_LOG", log)
+	ls, err := b.List(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ls) != 2 || ls[0].ID != "gt-hooked" || ls[1].ID != "gt-pinned" {
+		t.Fatalf("listing %v; want the hooked and the pinned bead", ls)
+	}
+	argv, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := strings.Fields(string(argv))
+	if !slices.Contains(fields, "--all") {
+		t.Fatalf("bd was called as %q; the listing must ask for every status with --all", argv)
+	}
+	for _, f := range fields {
+		if f == "--status" || strings.HasPrefix(f, "--status=") || f == "-s" {
+			t.Fatalf("bd was called as %q; a --status filter drops the beads of every status it leaves out", argv)
 		}
 	}
 }

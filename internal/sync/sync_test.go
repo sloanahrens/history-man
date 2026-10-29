@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -127,6 +128,46 @@ func TestSyncIngestsThenSkipsThenTombstones(t *testing.T) {
 	}
 	if ids := live(t, e.s, model.KindBead, "gt"); len(ids) != 1 || ids["gt-2"] == "" {
 		t.Fatalf("live beads %v; want only gt-2", ids)
+	}
+}
+
+// A work bead is hooked for the whole life of a polecat session. Sync
+// tombstones every stored id a listing omits, so a listing that never held
+// hooked beads would delete a bead sitting at the head of a dispatch queue —
+// its chunks and its embeddings — and pay to rebuild them once the session
+// ended. The bead must survive the status change, which it can only do if the
+// listing bd was asked for covers hooked at all.
+func TestSyncKeepsLiveBeadThatBecomesHooked(t *testing.T) {
+	e := newEnv(t)
+	log := filepath.Join(t.TempDir(), "argv.log")
+	t.Setenv("FAKEBD_LOG", log)
+	write(t, e.bdDir, "list.json", `[{"id":"gt-1","updated_at":"`+t1+`"}]`)
+	write(t, e.bdDir, "show_gt-1.json", show("gt-1", "Dolt hang", "push hung", t1))
+	if _, err := e.run(t, hmsync.Options{Source: "beads"}); err != nil {
+		t.Fatal(err)
+	}
+
+	write(t, e.bdDir, "list.json", `[{"id":"gt-1","updated_at":"`+t2+`"}]`)
+	write(t, e.bdDir, "show_gt-1.json", `[{"id":"gt-1","title":"Dolt hang","status":"hooked","issue_type":"bug","priority":1,"description":"push hung","updated_at":"`+t2+`"}]`)
+	r, err := e.run(t, hmsync.Options{Source: "beads"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := report(r, "beads", "gt"); b.Fetched != 1 || b.Tombstoned != 0 {
+		t.Fatalf("%+v; want the hooked bead refetched and nothing tombstoned", b)
+	}
+	if ids := live(t, e.s, model.KindBead, "gt"); ids["gt-1"] == "" {
+		t.Fatal("the bead that became hooked was tombstoned")
+	}
+	argv, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The fake lists its fixture whatever it is asked, so the recorded request is
+	// what distinguishes the fix: --all and no --status filter.
+	fields := strings.Fields(string(argv))
+	if !slices.Contains(fields, "--all") || slices.Contains(fields, "--status") {
+		t.Fatalf("bd was called as %q; a listing must ask for every status with --all and no --status filter", argv)
 	}
 }
 

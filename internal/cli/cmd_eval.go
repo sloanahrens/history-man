@@ -14,6 +14,7 @@ import (
 	"github.com/sloanahrens/history-man/internal/config"
 	"github.com/sloanahrens/history-man/internal/eval"
 	"github.com/sloanahrens/history-man/internal/query"
+	"github.com/sloanahrens/history-man/internal/source/beads"
 )
 
 func init() { Register("eval", cmdEval) }
@@ -135,7 +136,7 @@ func bdSearch(roots []config.Root) eval.BDSearch {
 			var issues []struct {
 				ID string `json:"id"`
 			}
-			if err := json.Unmarshal(raw, &issues); err != nil {
+			if err := json.Unmarshal(beads.UnwrapEnvelope(raw), &issues); err != nil {
 				return nil, 0, fmt.Errorf("bd %s json: %w", argv[2], err)
 			}
 			ids := make([]string, len(issues))

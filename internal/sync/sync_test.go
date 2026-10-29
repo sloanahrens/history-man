@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -162,15 +163,11 @@ func TestSyncKeepsLiveBeadThatBecomesHooked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	asked := ""
+	// The fake lists its fixture whatever it is asked, so the recorded request is
+	// what distinguishes the fix: --all and no --status filter.
 	fields := strings.Fields(string(argv))
-	for i, f := range fields {
-		if f == "--status" && i+1 < len(fields) {
-			asked = fields[i+1]
-		}
-	}
-	if !strings.Contains(","+asked+",", ",hooked,") {
-		t.Fatalf("bd was called as %q; a listing that omits hooked never holds the bead", argv)
+	if !slices.Contains(fields, "--all") || slices.Contains(fields, "--status") {
+		t.Fatalf("bd was called as %q; a listing must ask for every status with --all and no --status filter", argv)
 	}
 }
 

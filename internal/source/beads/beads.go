@@ -41,16 +41,16 @@ func (b Beads) run(ctx context.Context, root config.Root, args ...string) ([]byt
 	return out.Bytes(), nil
 }
 
-// statuses is every status bd recognizes: bd list --status with one it does
-// not know prints the list. All of them matter because sync tombstones every
-// stored id a listing omits — a work bead is hooked for the whole life of a
-// polecat session and a pinned bead indefinitely, so leaving hooked and pinned
-// out deletes their chunks and embeddings and pays to build them again the
-// moment the bead moves back out of those statuses.
-const statuses = "open,in_progress,blocked,deferred,closed,pinned,hooked,staged_ready,staged_warnings"
-
+// List asks bd for every bead with --all, not a status list. Sync tombstones
+// every stored id a listing omits, so a list that leaves a status out deletes
+// that status's beads: a work bead is hooked for the whole life of a polecat
+// session and a pinned bead indefinitely, and bd lets a town configure more
+// statuses (status.custom), so a hardcoded list is a snapshot that goes stale.
+// --all overrides bd's default filter and returns every status (checked against
+// the explicit nine-status list on a rig with hooked and deferred beads: the
+// same 5282 beads).
 func (b Beads) List(ctx context.Context, root config.Root) ([]source.Listing, error) {
-	raw, err := b.run(ctx, root, "list", "--json", "--limit", "0", "--status", statuses)
+	raw, err := b.run(ctx, root, "list", "--json", "--limit", "0", "--all")
 	if err != nil {
 		return nil, err
 	}

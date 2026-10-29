@@ -37,9 +37,11 @@ func newRepo(t *testing.T) *repo {
 	return r
 }
 
-func (r *repo) git(args ...string) string {
+// gitIn runs git in dir; the fixture helpers use it to build the clone and
+// the bare repo from the same source repo.
+func (r *repo) gitIn(dir string, args ...string) string {
 	r.t.Helper()
-	cmd := exec.Command("git", append([]string{"-C", r.dir}, args...)...)
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
 	date := fmt.Sprintf("2026-09-%02dT10:00:00Z", 1+r.tick)
 	cmd.Env = append(os.Environ(), "GIT_AUTHOR_DATE="+date, "GIT_COMMITTER_DATE="+date)
 	out, err := cmd.CombinedOutput()
@@ -48,6 +50,8 @@ func (r *repo) git(args ...string) string {
 	}
 	return strings.TrimSpace(string(out))
 }
+
+func (r *repo) git(args ...string) string { return r.gitIn(r.dir, args...) }
 
 // commit writes each path (content = its name plus the message) and
 // commits them with msg; it returns the new sha.
@@ -67,6 +71,27 @@ func (r *repo) commit(msg string, paths ...string) string {
 }
 
 func (r *repo) root() config.Root { return config.Root{Name: "hm", Path: r.dir, IsRig: true} }
+
+// clone makes a mayor/rig-style clone of r: a work tree checked out at r's
+// tip, with refs/remotes/origin/main at fetched — where the last fetch the
+// town ran for it left off.
+func (r *repo) clone(fetched string) string {
+	r.t.Helper()
+	dir := filepath.Join(r.t.TempDir(), "mayor-rig")
+	r.gitIn(filepath.Dir(dir), "clone", "-q", r.dir, "mayor-rig")
+	r.gitIn(dir, "update-ref", "refs/remotes/origin/main", fetched)
+	return dir
+}
+
+// bareRig makes what a rig's shared .repo.git holds: refs/remotes/origin/main
+// at ref and, as in the town, no refs/remotes/origin/HEAD.
+func (r *repo) bareRig(ref string) string {
+	r.t.Helper()
+	dir := filepath.Join(r.t.TempDir(), "rig.git")
+	r.gitIn(filepath.Dir(dir), "init", "-q", "--bare", "rig.git")
+	r.gitIn(r.dir, "push", "-q", dir, ref+":refs/remotes/origin/main")
+	return dir
+}
 
 func src() *Commits { return &Commits{Prefixes: []string{"hm", "gt", "hq", "claude"}} }
 
@@ -247,6 +272,50 @@ func TestRefPrefersOriginHEADThenOriginMainThenHEAD(t *testing.T) {
 	r.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
 	if got := ids(t, src(), root); len(got) != 1 || got[0] != a {
 		t.Fatalf("origin/HEAD: %v", got)
+	}
+}
+
+// A rig's clone stops at the last fetch the town ran for it; the shared
+// bare .repo.git is what the refinery keeps current. The listing must be
+// the bare repo's, or hm indexes history days out of date.
+func TestListReadsGitDirNotTheStaleClone(t *testing.T) {
+	r := newRepo(t)
+	base := r.commit("base", "a.go")
+	newer := r.commit("newer fix (hm-cam)", "b.go")
+	clone := r.clone(base) // the clone has not fetched since base
+	bare := r.bareRig("main")
+
+	// The fixture's clone really is behind, or the test proves nothing.
+	stale := ids(t, src(), config.Root{Name: "hm", Path: clone, IsRig: true})
+	if len(stale) != 1 || stale[0] != base {
+		t.Fatalf("clone listing %v; want only %s", stale, base)
+	}
+
+	got := ids(t, src(), config.Root{Name: "hm", Path: clone, IsRig: true, GitDir: bare})
+	if len(got) != 2 || !contains(got, newer) || !contains(got, base) {
+		t.Fatalf("listing %v; want the bare repo's %s and %s", got, base, newer)
+	}
+}
+
+// The town's bare repos carry no refs/remotes/origin/HEAD, so the listing
+// comes from their refs/remotes/origin/main by the ref ladder.
+func TestGitDirWithoutOriginHEADReadsOriginMain(t *testing.T) {
+	r := newRepo(t)
+	base := r.commit("base", "a.go")
+	mid := r.commit("mid", "b.go")
+	tip := r.commit("tip", "c.go")
+	bare := r.bareRig(mid)
+
+	if out, err := exec.Command("git", "--git-dir", bare, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/HEAD").Output(); err == nil {
+		t.Fatalf("the fixture bare repo has refs/remotes/origin/HEAD at %q", strings.TrimSpace(string(out)))
+	}
+
+	got := ids(t, src(), config.Root{Name: "hm", Path: r.dir, IsRig: true, GitDir: bare})
+	if len(got) != 2 || !contains(got, base) || !contains(got, mid) {
+		t.Fatalf("listing %v; want the bare repo's origin/main history %s, %s", got, base, mid)
+	}
+	if contains(got, tip) {
+		t.Fatalf("listing %v holds %s, which only the clone's HEAD has", got, tip)
 	}
 }
 

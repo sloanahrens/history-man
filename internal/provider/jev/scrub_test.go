@@ -123,6 +123,36 @@ var scrubCases = []struct {
 		want: "secret_count=[redacted]",
 	},
 	{
+		rule: "NAME=value: a counter beside a bare key is still a credential",
+		in:   "max_key=abc123 api_key_len=32 key_count=3",
+		want: "max_key=[redacted] api_key_len=[redacted] key_count=[redacted]",
+	},
+	{
+		rule: "NAME=value: a counter beside a run-together credential name is still a credential",
+		in:   "apikey_count=5",
+		want: "apikey_count=[redacted]",
+	},
+	{
+		rule: "NAME=value: a counted camelCase token is a quantity",
+		in:   "maxTokens=4096",
+		want: "maxTokens=4096",
+	},
+	{
+		rule: "NAME=value: each run-together credential name is redacted",
+		in:   "accesskey=a1 authtoken=a2 clientsecret=a3 sessiontoken=a4 webhooksecret=a5",
+		want: "accesskey=[redacted] authtoken=[redacted] clientsecret=[redacted] sessiontoken=[redacted] webhooksecret=[redacted]",
+	},
+	{
+		rule: "NAME=value: a run-together name ending in key is not a suffix match",
+		in:   "monkey=x turkey=1 keyboard=us",
+		want: "monkey=x turkey=1 keyboard=us",
+	},
+	{
+		rule: "NAME=value: an unquoted value runs past a stray quote",
+		in:   `password=abc"def ghi`,
+		want: "password=[redacted] ghi",
+	},
+	{
 		rule: "NAME=value after a CLI flag",
 		in:   "run --api-key=abcd1234efgh --token=zzzz9999",
 		want: "run --api-key=[redacted] --token=[redacted]",

@@ -134,9 +134,10 @@ func scrubAssignments(s string) string {
 // assignmentValue returns the end of the value that starts at pos and whether
 // it is quoted; end equals pos when no value follows. An unquoted value stops
 // at a space or a delimiter, the query string's & and ; among them, so the
-// parameters after it are left alone. A value in brackets is taken whole: it is
-// either a marker an earlier rule left or a list, and a marker must never be
-// half-matched.
+// parameters after it are left alone. A quote inside an unquoted value does not
+// end it: the tail after the quote is part of the value. A value in brackets is
+// taken whole: it is either a marker an earlier rule left or a list, and a
+// marker must never be half-matched.
 func assignmentValue(s string, pos int) (end int, quoted bool) {
 	if pos >= len(s) {
 		return pos, false
@@ -164,7 +165,7 @@ func assignmentValue(s string, pos int) (end int, quoted bool) {
 		return len(s), false
 	}
 	for i := pos; i < len(s); i++ {
-		if strings.ContainsRune(" \t\r\n\"';&,)]}", rune(s[i])) {
+		if strings.ContainsRune(" \t\r\n;&,)]}", rune(s[i])) {
 			return i, false
 		}
 	}
@@ -279,7 +280,7 @@ func credentialName(name string) bool {
 		return compoundCredentialNames[words[0]] || credentialWords[words[0]] || keyWords[words[0]]
 	}
 	for _, w := range words {
-		if credentialWords[w] || keyWords[w] {
+		if credentialWords[w] || keyWords[w] || compoundCredentialNames[w] {
 			return true
 		}
 	}
@@ -395,8 +396,9 @@ var counterWords = map[string]bool{
 var tokenWords = map[string]bool{"token": true, "tokens": true}
 
 // countedName reports whether words name a quantity: a counter word beside
-// only token(s) or key(s) ("token_count", "maxTokens", "input_tokens"). Any
-// other credential word in the name makes it a credential again.
+// only token(s) ("token_count", "maxTokens", "input_tokens"). Any other
+// credential word, a key word or a run-together credential name in the name
+// makes it a credential again ("max_key", "api_key_len", "key_count").
 func countedName(words []string) bool {
 	counted := false
 	for _, w := range words {
@@ -408,7 +410,7 @@ func countedName(words []string) bool {
 		return false
 	}
 	for _, w := range words {
-		if credentialWords[w] && !tokenWords[w] {
+		if (credentialWords[w] && !tokenWords[w]) || keyWords[w] || compoundCredentialNames[w] {
 			return false
 		}
 	}

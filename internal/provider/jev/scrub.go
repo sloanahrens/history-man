@@ -25,11 +25,18 @@ import (
 //   - a NAME=value or NAME: value whose name holds key, token, secret,
 //     password or credential as a whole word, case-insensitively, wherever the
 //     name sits: a CLI flag (--api-key=V), a query string (?api_key=V), a
-//     quoted JSON field or a header (X-Api-Key: V). The value stops at the
-//     query string's next & and at the other delimiters, so the parameters
-//     after it survive. A bare key or keys is a credential, and a name that
-//     counts a quantity (tokens_used, max_tokens) or only contains the letters
-//     (keyboard, passwordless) is kept;
+//     quoted JSON field or a header (X-Api-Key: V). The value is the
+//     credential's, so it runs to white space and is removed whole even when
+//     it holds ; , or &; the one exception is a parameter that follows ? or &
+//     in a query string, where the next & ends it and the parameters after it
+//     survive. A quoted value runs to its quote, and a value that opens a
+//     bracket runs to the matching close, so a list or an earlier rule's
+//     marker is taken whole. A ":" separator may continue onto the next line
+//     when that line is indented, which is how YAML writes a value ("password:"
+//     then "  hunter2"); an "=" never does. A bare key or keys is a credential,
+//     and a name that counts a quantity with a counter word beside its token
+//     word (tokens_used, max_tokens) or only contains the letters (keyboard,
+//     passwordless) is kept;
 //   - key material: a base64-like run of 40 or more characters that mixes
 //     upper case, lower case and digits. A single-case path, slug or
 //     identifier and a bare 40 or 64 character hex string (a commit id, kept
@@ -81,10 +88,13 @@ var (
 		`|\bAIza[0-9A-Za-z_-]{35}`)
 	// assignmentStart matches the name and the separator of a NAME=value or
 	// NAME: value assignment. The name may follow a space, a delimiter, a query
-	// string's ? or &, a bracket or backtick, or the dashes of a command-line
-	// flag (--api-key=VALUE). The value is consumed separately by
-	// assignmentValue, so a query string's later parameters survive.
-	assignmentStart = regexp.MustCompile("(^|[\\s;,&?(\\[{`\"'-])([\"']?)([A-Za-z0-9_][A-Za-z0-9_.\\-]*)([\"']?)([ \\t]*[:=][ \\t]*)")
+	// string's ? or &, a bracket or backtick, the dashes of a command-line flag
+	// (--api-key=VALUE), or the start of the scan, which is where a name that
+	// follows another name's separator sits (x=1;password=2). A ":" separator
+	// may continue onto the next line when that line is indented; an "=" never
+	// does. The value is consumed separately by assignmentValue, so a query
+	// string's later parameters survive.
+	assignmentStart = regexp.MustCompile("(^|[\\s;,&?(\\[{`\"'-])([\"']?)([A-Za-z0-9_][A-Za-z0-9_.\\-]*)([\"']?)(?:[ \\t]*:[ \\t]*(?:\\r?\\n[ \\t]+)?|[ \\t]*=[ \\t]*)")
 	longToken       = regexp.MustCompile(`[A-Za-z0-9+/=_-]{40,}`)
 	// credentialBefore matches a credential word that directly precedes a
 	// token: only separators between the word and the token.
@@ -99,46 +109,58 @@ var (
 
 // scrubAssignments replaces the value of an assignment whose name names a
 // credential, keeping the name, its quotes and the separator.
+//
+// The scan runs left to right. A credential assignment consumes its value; any
+// other name consumes only its own name and separator, so the scan resumes at
+// the character after them and a credential name that follows directly still
+// finds the start it needs (x=1;password=2, a=b,token=c).
 func scrubAssignments(s string) string {
-	matches := assignmentStart.FindAllStringSubmatchIndex(s, -1)
-	if len(matches) == 0 {
-		return s
-	}
 	var b strings.Builder
 	b.Grow(len(s))
-	last := 0
-	for _, m := range matches {
-		if m[0] < last {
-			continue // inside a value this rule already replaced
+	pos := 0
+	for pos < len(s) {
+		m := assignmentStart.FindStringSubmatchIndex(s[pos:])
+		if m == nil {
+			break
 		}
-		b.WriteString(s[last:m[1]])
-		last = m[1]
-		if !credentialName(s[m[6]:m[7]]) {
+		name := s[pos+m[6] : pos+m[7]]
+		// The boundary character tells a query string's parameter from a
+		// bare assignment: only there does an & end the value.
+		boundary := s[pos+m[2] : pos+m[3]]
+		start := pos + m[1] // the end of the name and its separator
+		b.WriteString(s[pos:start])
+		pos = start
+		if !credentialName(name) {
 			continue
 		}
-		if end, quoted := assignmentValue(s, last); end > last {
+		query := boundary == "?" || boundary == "&"
+		if end, quoted := assignmentValue(s, start, query); end > start {
 			if quoted {
-				b.WriteString(s[last : last+1])
+				b.WriteString(s[start : start+1])
 				b.WriteString(redactedValue)
 				b.WriteString(s[end-1 : end])
 			} else {
 				b.WriteString(redactedValue)
 			}
-			last = end
+			pos = end
 		}
 	}
-	b.WriteString(s[last:])
+	b.WriteString(s[pos:])
 	return b.String()
 }
 
 // assignmentValue returns the end of the value that starts at pos and whether
-// it is quoted; end equals pos when no value follows. An unquoted value stops
-// at a space or a delimiter, the query string's & and ; among them, so the
-// parameters after it are left alone. A quote inside an unquoted value does not
-// end it: the tail after the quote is part of the value. A value in brackets is
-// taken whole: it is either a marker an earlier rule left or a list, and a
-// marker must never be half-matched.
-func assignmentValue(s string, pos int) (end int, quoted bool) {
+// it is quoted; end equals pos when no value follows.
+//
+// A quoted value runs to its closing quote or the end of the line, and a quote
+// inside an unquoted value is just a character of it. A value that opens a
+// bracket runs to the matching close by depth, or the end of the line, so a
+// nested list is taken whole and a marker an earlier rule left is never
+// half-matched. Any other value belongs to a credential name: it runs to white
+// space, so a value that holds ; , or & is removed whole instead of half, with
+// the query string's next & the one exception (query), where the parameters
+// after it must survive.
+func assignmentValue(s string, pos int, query bool) (end int, quoted bool) {
 	if pos >= len(s) {
 		return pos, false
 	}
@@ -158,19 +180,39 @@ func assignmentValue(s string, pos int) (end int, quoted bool) {
 			}
 		}
 		return len(s), false
-	case '[':
-		if i := strings.IndexByte(s[pos:], ']'); i >= 0 {
-			return pos + i + 1, false
+	case '[', '(', '{':
+		closing := closingBracket[q]
+		depth := 0
+		for i := pos; i < len(s); i++ {
+			switch {
+			case s[i] == q:
+				depth++
+			case s[i] == closing:
+				if depth--; depth == 0 {
+					return i + 1, false
+				}
+			case s[i] == '\n' || s[i] == '\r':
+				return i, false // a bracket value ends with its line
+			}
 		}
 		return len(s), false
 	}
 	for i := pos; i < len(s); i++ {
-		if strings.ContainsRune(" \t\r\n;&,)]}", rune(s[i])) {
+		switch s[i] {
+		case ' ', '\t', '\r', '\n':
 			return i, false
+		case '&':
+			if query {
+				return i, false
+			}
 		}
 	}
 	return len(s), false
 }
+
+// closingBracket pairs the bracket a value may open in with the one that ends
+// it.
+var closingBracket = map[byte]byte{'[': ']', '(': ')', '{': '}'}
 
 // scrubLongTokens redacts the long runs that are key material and keeps the
 // ones that are ordinary text, deciding each with the text that precedes it.
@@ -395,26 +437,32 @@ var counterWords = map[string]bool{
 // tokenWords are the credential words a counter may count.
 var tokenWords = map[string]bool{"token": true, "tokens": true}
 
-// countedName reports whether words name a quantity: a counter word beside
-// only token(s) ("token_count", "maxTokens", "input_tokens"). Any other
-// credential word, a key word or a run-together credential name in the name
-// makes it a credential again ("max_key", "api_key_len", "key_count").
+// countedName reports whether words name a quantity: a counter word directly
+// beside a token word ("token_count", "maxTokens", "input_tokens"). The
+// counter has to touch the token word it counts, and every other credential
+// word in the name has to be a token word too: a key word, another credential
+// word or a run-together credential name makes it a credential again
+// ("max_key", "api_key_len", "secret_tokens_count").
 func countedName(words []string) bool {
-	counted := false
-	for _, w := range words {
-		if counterWords[w] {
-			counted = true
+	for i, w := range words {
+		if !tokenWords[w] {
+			continue
 		}
-	}
-	if !counted {
-		return false
-	}
-	for _, w := range words {
-		if (credentialWords[w] && !tokenWords[w]) || keyWords[w] || compoundCredentialNames[w] {
-			return false
+		adjacent := (i > 0 && counterWords[words[i-1]]) || (i+1 < len(words) && counterWords[words[i+1]])
+		if !adjacent {
+			continue
 		}
+		for _, other := range words {
+			if tokenWords[other] || counterWords[other] {
+				continue
+			}
+			if credentialWords[other] || keyWords[other] || compoundCredentialNames[other] {
+				return false
+			}
+		}
+		return true
 	}
-	return true
+	return false
 }
 
 // commitID reports whether s is a bare commit id: 40 or 64 hex characters,

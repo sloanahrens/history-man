@@ -210,7 +210,52 @@ var scrubCases = []struct {
 	{
 		rule: "NAME=value: a later assignment inside a replaced value is skipped",
 		in:   "password=(key=1)",
-		want: "password=[redacted])",
+		want: "password=[redacted]",
+	},
+	{
+		rule: "NAME=value: a bracketed value is taken to its matching close",
+		in:   "key=[outer [inner] tail]",
+		want: "key=[redacted]",
+	},
+	{
+		rule: "NAME=value: an unquoted credential value runs past a semicolon and a comma",
+		in:   "password=ab;cd,ef ghi",
+		want: "password=[redacted] ghi",
+	},
+	{
+		rule: "NAME=value in a query string: the next & still ends the value",
+		in:   "GET /v1/items?api_key=ab;cd&page=2",
+		want: "GET /v1/items?api_key=[redacted]&page=2",
+	},
+	{
+		rule: "NAME=value: a credential name that follows another name's separator",
+		in:   "x=1;password=2 a=b,token=c next=secret=y",
+		want: "x=1;password=[redacted] a=b,token=[redacted] next=secret=[redacted]",
+	},
+	{
+		rule: "colon form: a value on the next indented line",
+		in:   "password:\n  hunter2",
+		want: "password:\n  [redacted]",
+	},
+	{
+		rule: "colon form: a continuation line needs indentation, so the next name keeps its own value",
+		in:   "password:\nnext_key: x",
+		want: "password:\nnext_key: [redacted]",
+	},
+	{
+		rule: "colon form: an equals sign never continues onto the next line",
+		in:   "token=\nabc",
+		want: "token=\nabc",
+	},
+	{
+		rule: "NAME=value: a counter word apart from the token word does not exempt the name",
+		in:   "max_session_tokens=5",
+		want: "max_session_tokens=[redacted]",
+	},
+	{
+		rule: "NAME=value: a counter beside another credential word is a credential",
+		in:   "secret_tokens_count_leak=1",
+		want: "secret_tokens_count_leak=[redacted]",
 	},
 	{
 		rule: "long token",
@@ -337,7 +382,8 @@ func TestScrubIsIdempotent(t *testing.T) {
 // mustRedact is the sync fixture between this copy of the rule list and
 // gastown's internal/jev/scrub: both tests carry the same list, so a rule that
 // goes missing from either copy turns a row red in that copy. Keep the two
-// lists identical when either changes.
+// lists identical when either changes. The newline-separator and bracket-depth
+// rows are newer than gastown's copy, which is being ported after this change.
 var mustRedact = []string{
 	"-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk=\n-----END OPENSSH PRIVATE KEY-----",
 	"Authorization: Bearer abc123def456ghi",
@@ -356,6 +402,9 @@ var mustRedact = []string{
 	"write to alice@example.com for access",
 	"see /Users/alice/src/hm/README.md",
 	"open /Users/josé/app now",
+	"password:\n  hunter2",
+	"password=ab;cd,ef ghi",
+	"key=[outer [inner] tail]",
 }
 
 func TestScrubSyncFixture(t *testing.T) {

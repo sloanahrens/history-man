@@ -363,3 +363,45 @@ func TestEmbedPastDeadlineIsBusy(t *testing.T) {
 		t.Fatalf("got %v, want ErrBusy", err)
 	}
 }
+
+// faultEmbedder fails at once with a fixed error, so a test can tell a
+// provider fault from a deadline that ran out.
+type faultEmbedder struct {
+	stub.Embedder // Model and Dim, which an embed failure never reaches
+	err           error
+}
+
+func (f faultEmbedder) Embed(context.Context, []string) ([][]float32, error) {
+	return nil, f.err
+}
+
+// A provider fault under a deadline is the embedder's error, not contention:
+// only a deadline that has already expired makes it ErrBusy, so a down
+// embedder never reads as a busy one.
+func TestEmbedErrorUnderDeadlineIsNotBusy(t *testing.T) {
+	sentinel := errors.New("embed runtime down")
+	cases := []struct {
+		name     string
+		deadline time.Time
+	}{
+		{"deadline ahead", time.Now().Add(time.Hour)},
+		{"no deadline", time.Time{}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			// A bare Deps: the embed fails before Query reads the store, so
+			// this branch needs no database and runs without a container.
+			d := Deps{Embedder: faultEmbedder{err: sentinel}, Deadline: c.deadline, Trace: &Trace{}}
+			_, err := Query(context.Background(), d, "dolt", model.Filter{}, 6)
+			if !errors.Is(err, sentinel) {
+				t.Fatalf("got %v, want the embedder's error", err)
+			}
+			if errors.Is(err, ErrBusy) {
+				t.Fatalf("a provider fault under a deadline reported as ErrBusy: %v", err)
+			}
+			if d.Trace.Outcome == OutcomeBusy {
+				t.Fatalf("trace outcome %q for an embedder fault", d.Trace.Outcome)
+			}
+		})
+	}
+}

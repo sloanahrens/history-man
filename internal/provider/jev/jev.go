@@ -4,10 +4,12 @@
 // returns for each Noul is that candidate's score.
 //
 // The API key comes from a 0600 env file (see KeyPaths) and appears in neither
-// errors nor logs. Every request appends a token-count line to the town's jev
-// usage ledger, in the shape gastown's internal/jev writes, so `gt jev spend`
-// prices hm's calls. hm cannot import gastown (separate module), so the client
-// here is the small part of it a reranker needs.
+// errors nor logs. With Scrub set, the query and each passage are rewritten by
+// Scrub before they are sent, so a secret in indexed text does not reach the
+// hosted service either. Every request appends a token-count line to the
+// town's jev usage ledger, in the shape gastown's internal/jev writes, so
+// `gt jev spend` prices hm's calls. hm cannot import gastown (separate
+// module), so the client here is the small part of it a reranker needs.
 package jev
 
 import (
@@ -71,6 +73,10 @@ type Reranker struct {
 	// URL is the endpoint; empty means DefaultURL.
 	URL       string
 	ModelName string
+	// Scrub replaces secrets in the query and each passage with a placeholder
+	// before they are posted (see Scrub). Off, the request is byte for byte
+	// what it was before the switch existed.
+	Scrub bool
 
 	// KeyPaths overrides where the key is searched; nil means KeyPaths().
 	KeyPaths []string
@@ -84,8 +90,9 @@ type Reranker struct {
 	// so they neither sleep nor depend on the clock.
 	Wait func(ctx context.Context, d time.Duration) error
 
-	mu  sync.Mutex
-	key string
+	mu    sync.Mutex
+	key   string
+	calls int
 }
 
 func (r *Reranker) Model() string {
@@ -93,6 +100,26 @@ func (r *Reranker) Model() string {
 		return DefaultModel
 	}
 	return r.ModelName
+}
+
+// Redact returns text as rerankBatch sends it: scrubbed with Scrub set and
+// unchanged without it. Query applies it before it cuts a passage to its
+// window, so a secret that straddles the cut is rewritten whole rather than
+// posted as its first few characters (see provider.Redactor).
+func (r *Reranker) Redact(text string) string {
+	if !r.Scrub {
+		return text
+	}
+	return Scrub(text)
+}
+
+// Calls counts the Rerank calls that were answered: a measurement (hm eval
+// --scrub-compare) has to tell "the hosted reranker scored nothing" from "the
+// hosted reranker was never asked".
+func (r *Reranker) Calls() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.calls
 }
 
 type candidate struct {
@@ -148,6 +175,9 @@ func (r *Reranker) Rerank(ctx context.Context, query string, docs []string) ([]f
 		}
 		scores = append(scores, batch...)
 	}
+	r.mu.Lock()
+	r.calls++
+	r.mu.Unlock()
 	return scores, nil
 }
 
@@ -155,6 +185,7 @@ func (r *Reranker) Rerank(ctx context.Context, query string, docs []string) ([]f
 // the request; the numbered instruction is how the model tells candidates
 // apart, since the question ids are not shown to it.
 func (r *Reranker) rerankBatch(ctx context.Context, key, query string, docs []string) ([]float64, error) {
+	query = r.Redact(query)
 	req := request{
 		State:     state{Query: query, Candidates: make([]candidate, len(docs))},
 		Model:     r.Model(),
@@ -162,6 +193,7 @@ func (r *Reranker) rerankBatch(ctx context.Context, key, query string, docs []st
 	}
 	for i, d := range docs {
 		n := i + 1
+		d = r.Redact(d)
 		req.State.Candidates[i] = candidate{N: n, Text: capRunes(d, MaxCandidateRunes)}
 		req.Questions[strconv.Itoa(n)] = question{
 			Type:         "noul",

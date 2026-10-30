@@ -129,3 +129,46 @@ func TestJevLlamacppCannotFallBackToItself(t *testing.T) {
 		t.Fatal("want an error for a fallback that is itself jev+llamacpp")
 	}
 }
+
+// TestScrubReachesTheJevPrimaryOfTheDefaultComposite pins the wiring the switch
+// depends on: {"rerank":{"scrub":true}} on the default jev+llamacpp block (and on
+// an explicit composite) must reach the jev primary the composite builds, and a
+// block without it must leave the primary unscrubbed; the local fallback never
+// carries the flag (it never leaves the machine).
+func TestScrubReachesTheJevPrimaryOfTheDefaultComposite(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	primaryScrub := func(p config.Provider) bool {
+		t.Helper()
+		rr, err := provider.NewReranker(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fb, ok := rr.(*fallback.Reranker)
+		if !ok {
+			t.Fatalf("reranker = %T, want *fallback.Reranker", rr)
+		}
+		primary, ok := fb.Primary.(*jev.Reranker)
+		if !ok {
+			t.Fatalf("primary = %T, want *jev.Reranker", fb.Primary)
+		}
+		return primary.Scrub
+	}
+
+	d := config.Default().Rerank
+	if primaryScrub(d) {
+		t.Fatal("the default block scrubs: the switch must be off unless configured")
+	}
+	d.Scrub = true
+	if !primaryScrub(d) {
+		t.Fatal("scrub:true on the default composite block does not reach the jev primary")
+	}
+
+	explicit := config.Provider{Provider: config.JevLlamacpp, Model: "jev-1.13.0", Scrub: true}
+	if !primaryScrub(explicit) {
+		t.Fatal("scrub:true on an explicit jev+llamacpp block does not reach the jev primary")
+	}
+	explicit.Scrub = false
+	if primaryScrub(explicit) {
+		t.Fatal("scrub:false on an explicit composite block reaches the jev primary")
+	}
+}

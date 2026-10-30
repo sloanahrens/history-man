@@ -13,7 +13,7 @@ import (
 
 	"github.com/sloanahrens/history-man/internal/config"
 	"github.com/sloanahrens/history-man/internal/eval"
-	"github.com/sloanahrens/history-man/internal/query"
+	"github.com/sloanahrens/history-man/internal/provider"
 	"github.com/sloanahrens/history-man/internal/source/beads"
 )
 
@@ -29,6 +29,7 @@ func cmdEval(ctx context.Context, args []string, out *Output) error {
 	golden := fs.String("golden", "eval/golden.jsonl", "golden JSONL file")
 	k := fs.Int("k", 6, "recall at this many hits")
 	baseline := fs.String("baseline", "", `score a baseline instead of hm: "bd" (keyword bd search)`)
+	scrubCompare := fs.Bool("scrub-compare", false, "run the cases twice, unscrubbed and scrubbed, and report both")
 	if err := fs.Parse(args); err != nil {
 		return ExitError{2, err}
 	}
@@ -45,6 +46,12 @@ func cmdEval(ctx context.Context, args []string, out *Output) error {
 	if len(cases) == 0 {
 		// A mean over nothing would read as a real 0.00.
 		return ExitError{2, fmt.Errorf("%s holds no cases", *golden)}
+	}
+	if *scrubCompare {
+		if *baseline != "" {
+			return ExitError{2, fmt.Errorf("--scrub-compare scores hm, so it takes no --baseline")}
+		}
+		return runScrubCompare(ctx, cases, *k, out)
 	}
 	var res eval.Result
 	switch *baseline {
@@ -100,11 +107,92 @@ func runEval(ctx context.Context, cases []eval.Case, k int) (eval.Result, error)
 	if err != nil {
 		return eval.Result{}, err
 	}
-	res, err := eval.Run(ctx, query.Deps{Store: d.store, Embedder: d.embedder, Reranker: rr, MinScore: d.cfg.MinScore, QueryPrefix: d.cfg.Embed.QueryPrefix, BodyChars: query.DefaultMaxChars}, cases, k, readChange(d.roots))
+	res, err := eval.Run(ctx, d.queryDeps(rr), cases, k, readChange(d.roots))
 	if err != nil {
 		return eval.Result{}, ExitError{2, err}
 	}
 	return res, nil
+}
+
+// runScrubCompare scores the cases on the same index twice, with the rerank
+// block's scrub switch off and on, and prints the two recall lines and how
+// many cases changed. It prints no query or passage text, since the point of
+// the switch is to keep that off the wire.
+//
+// A local reranker is refused rather than measured: nothing is scrubbed on the
+// way to llama-server, so two identical runs would read as "scrubbing costs
+// nothing" when they only mean the switch had nothing to do. For the same
+// reason a run whose calls the jev+llamacpp fallback answered is refused after
+// it finishes: the fallback is local and never sees the switch.
+//
+// --json prints eval.Numbers, not the Compare: the same figures as the text,
+// with no per-case query or passage text.
+func runScrubCompare(ctx context.Context, cases []eval.Case, k int, out *Output) error {
+	cfg, err := config.Load("")
+	if err != nil {
+		return ExitError{2, err}
+	}
+	if got := cfg.Rerank.Primary().Provider; got != "jev" {
+		return ExitError{2, fmt.Errorf("--scrub-compare measures the hosted jev reranker; this host's rerank provider is %q, which is local", got)}
+	}
+	d, err := loadDeps(ctx)
+	if err != nil {
+		return err
+	}
+	defer d.store.Close()
+	plain, err := d.rerankerScrub(false)
+	if err != nil {
+		return err
+	}
+	scrubbed, err := d.rerankerScrub(true)
+	if err != nil {
+		return err
+	}
+	cmp, err := eval.RunCompare(ctx, d.queryDeps(plain), scrubbed, cases, k, readChange(d.roots))
+	if err != nil {
+		return ExitError{2, err}
+	}
+	if err := scrubCompareAnswered(plain, scrubbed); err != nil {
+		return err
+	}
+	if out.JSON {
+		return out.Print(cmp.Numbers())
+	}
+	_, err = io.WriteString(out.W, cmp.Summary())
+	return err
+}
+
+// scrubCompareAnswered refuses a comparison the hosted reranker did not carry.
+// Under jev+llamacpp a jev failure is answered by the local fallback, which
+// never sees the scrub switch; unseen, two fallback runs print the same
+// numbers and read as "scrubbing costs nothing" when jev answered neither. A
+// run that reranked nothing at all is refused too: an empty pool or an idle
+// reranker prints the same two zeros and measures no switch either.
+func scrubCompareAnswered(plain, scrubbed provider.Reranker) error {
+	for _, run := range []struct {
+		name string
+		rr   provider.Reranker
+	}{{"unscrubbed", plain}, {"scrubbed", scrubbed}} {
+		noCalls := ExitError{2, fmt.Errorf("--scrub-compare: the %s run made no rerank calls, so the comparison would measure nothing", run.name)}
+		if c, ok := run.rr.(interface {
+			Counts() (primary, secondary int)
+		}); ok {
+			primary, secondary := c.Counts()
+			switch {
+			case primary+secondary == 0:
+				return noCalls
+			case secondary == 0:
+				continue
+			case primary == 0:
+				return ExitError{2, fmt.Errorf("--scrub-compare: the %s run answered all %d rerank calls from the fallback reranker, not jev, so the comparison would measure nothing", run.name, secondary)}
+			}
+			return ExitError{2, fmt.Errorf("--scrub-compare: the %s run answered %d of %d rerank calls from the fallback reranker, so the comparison mixes two rerankers", run.name, secondary, primary+secondary)}
+		}
+		if c, ok := run.rr.(interface{ Calls() int }); ok && c.Calls() == 0 {
+			return noCalls // a hosted reranker with no fallback: it answered, errored, or was never asked
+		}
+	}
+	return nil
 }
 
 // bdSearch runs `bd -C <rig> search|list <args> --json -n 0` (all matches, as an

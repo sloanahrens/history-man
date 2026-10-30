@@ -54,6 +54,9 @@ const (
 type Deps struct {
 	Store    *store.Store
 	Embedder provider.Embedder
+	// Reranker scores the passages; nil is an error, never an unreranked
+	// answer, so a caller that forgot one cannot pass a degrade off as a
+	// result.
 	Reranker provider.Reranker
 	MinScore float64 // hits reranked below this are dropped; 0 keeps everything
 	// QueryPrefix is prepended to the query text for embedding only (full-text
@@ -165,7 +168,14 @@ func rerankAndCut(ctx context.Context, d Deps, text string, fused []store.Scored
 		if !ok {
 			continue // chunk replaced by a sync between search and load
 		}
-		passages = append(passages, capRunes(hmsync.EmbedText(h.Title, h.ChildText()), RerankMaxChars))
+		passage := hmsync.EmbedText(h.Title, h.ChildText())
+		if red, ok := d.Reranker.(provider.Redactor); ok {
+			// Redact before the cut, and cut the redacted text: scrubbing
+			// changes length, and a secret that crossed the cut would leave as
+			// its first few characters, which no rule can match.
+			passage = red.Redact(passage)
+		}
+		passages = append(passages, capRunes(passage, RerankMaxChars))
 		h.Body, h.Truncated = chunk.WindowN(h.Body, h.ChildText(), bodyChars)
 		hits = append(hits, h)
 	}
@@ -173,6 +183,12 @@ func rerankAndCut(ctx context.Context, d Deps, text string, fused []store.Scored
 		// Search found candidates and none could be loaded: a sync replaced
 		// every one of them mid-query. Not an empty answer — ask again.
 		return nil, fmt.Errorf("all %d candidates changed during the query; retry", len(fused))
+	}
+	if d.Reranker == nil {
+		// A caller that forgot its reranker is a bug, not a reason to answer
+		// unreranked: degrading here would hand back a worse answer that looks
+		// like a real one. Only a rerank the GPU could not fit degrades.
+		return nil, errors.New("query: no reranker configured")
 	}
 	scores, err := d.rerank(ctx, text, passages)
 	switch {

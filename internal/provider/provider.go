@@ -22,6 +22,16 @@ type Reranker interface {
 	Model() string
 }
 
+// Redactor is optionally implemented by a Reranker that rewrites the text it
+// sends: the hosted jev client with scrubbing on. The query path applies it to
+// a passage before it cuts the passage to its window, so a secret that crosses
+// the cut is rewritten whole instead of leaving as a prefix no rule matches.
+type Redactor interface {
+	// Redact returns text as the reranker will send it: secrets replaced with
+	// scrubbing on, the text unchanged with it off.
+	Redact(text string) string
+}
+
 // ErrNoKey is wrapped by the error a hosted provider returns when it has no
 // API key to send, so a caller can tell "no key" from a failed request.
 var ErrNoKey = errors.New("no api key")

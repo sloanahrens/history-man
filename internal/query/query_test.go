@@ -11,6 +11,7 @@ import (
 
 	"github.com/sloanahrens/history-man/internal/gate"
 	"github.com/sloanahrens/history-man/internal/model"
+	"github.com/sloanahrens/history-man/internal/provider/jev"
 	"github.com/sloanahrens/history-man/internal/provider/stub"
 	"github.com/sloanahrens/history-man/internal/store"
 	"github.com/sloanahrens/history-man/internal/store/testdb"
@@ -278,6 +279,84 @@ func TestNoSlotBeforeDeadlineGivesDegradedFusedOrder(t *testing.T) {
 	}
 	if d.Trace.Outcome != OutcomeDegraded {
 		t.Fatalf("outcome %q", d.Trace.Outcome)
+	}
+}
+
+// redactingReranker is the hosted client's shape at the query seam: Redact is
+// its rule list, and Rerank posts the scrubbed text it was given, as
+// rerankBatch does. posted is what would leave the machine.
+type redactingReranker struct{ posted []string }
+
+func (r *redactingReranker) Model() string { return "redacting" }
+
+func (r *redactingReranker) Redact(s string) string { return jev.Scrub(s) }
+
+func (r *redactingReranker) Rerank(_ context.Context, _ string, docs []string) ([]float64, error) {
+	r.posted = make([]string, len(docs))
+	for i, d := range docs {
+		r.posted[i] = jev.Scrub(d)
+	}
+	scores := make([]float64, len(docs))
+	for i := range scores {
+		scores[i] = 0.9
+	}
+	return scores, nil
+}
+
+// A secret that crosses the 800-character cut is scrubbed before the cut: cut
+// first and the request carries the first characters of the secret, which no
+// rule matches, so the switch would leak exactly what it exists to remove.
+func TestScrubRunsBeforeThePassageIsCut(t *testing.T) {
+	const (
+		jwt   = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.dBjftJeZ4CVPmB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+		title = "Deploy notes"
+	)
+	// The jwt starts 20 characters before the cut, so a cut-first order leaves
+	// its first 20 characters in the request. The space is the word boundary
+	// the jwt rule needs.
+	pad := RerankMaxChars - 20 - len(title) - len("\n\n") - 1
+	child := strings.Repeat("a", pad) + " " + jwt
+
+	var h model.Hit
+	h.ID, h.Rig, h.Title = "gt-1", "gt", title
+	h.SetIDs(10, 1, child)
+	rec := &redactingReranker{}
+	d := Deps{Reranker: rec}
+	fused := []store.Scored{{ChunkID: 1, DocID: 10, Score: 0.01}}
+	if _, err := rerankAndCut(context.Background(), d, "deploy", fused, map[int64]model.Hit{1: h}, 6); err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.posted) != 1 {
+		t.Fatalf("%d passages posted, want 1", len(rec.posted))
+	}
+	posted := rec.posted[0]
+	if len(posted) > RerankMaxChars {
+		t.Fatalf("posted %d bytes, over the %d window", len(posted), RerankMaxChars)
+	}
+	if !strings.Contains(posted, "[redacted jwt]") {
+		tail := posted[max(0, len(posted)-40):]
+		t.Fatalf("the passage holds no redacted jwt: it ends %q", tail)
+	}
+	for i := 0; i+6 <= len(jwt); i++ {
+		if frag := jwt[i : i+6]; strings.Contains(posted, frag) {
+			t.Fatalf("the posted passage carries %q, a fragment of the jwt", frag)
+		}
+	}
+}
+
+// A caller that forgot its reranker is a bug, not a degrade: answering
+// unreranked here would hide the missing reranker behind an answer that looks
+// scored. Only GPU contention degrades.
+func TestNoRerankerIsAnError(t *testing.T) {
+	d := Deps{MinScore: 0.05, Trace: &Trace{}}
+	fused := []store.Scored{{ChunkID: 1, DocID: 10, Score: 0.01}}
+	loaded := map[int64]model.Hit{1: {Kind: model.KindBead, ID: "gt-1", Rig: "gt", Title: "Bead", Body: "body"}}
+	hits, err := rerankAndCut(context.Background(), d, "dolt", fused, loaded, 6)
+	if err == nil || !strings.Contains(err.Error(), "no reranker configured") {
+		t.Fatalf("err %v, want the missing-reranker error", err)
+	}
+	if hits != nil || d.Trace.Outcome == OutcomeDegraded {
+		t.Fatalf("hits %v outcome %q, want no answer and no degraded mark", hits, d.Trace.Outcome)
 	}
 }
 

@@ -26,6 +26,41 @@ func TestDefaults(t *testing.T) {
 	}
 }
 
+// The scrub switch is off unless the rerank block asks for it, and it reaches
+// the jev primary of a composite block, which is the provider that posts the
+// text off the machine. A local block ignores it: its resolved provider is the
+// local default with the flag or without it, so the switch never leaks into a
+// provider that has nowhere to send text.
+func TestRerankScrubSwitch(t *testing.T) {
+	local := LocalRerank()
+	for name, tc := range map[string]struct {
+		json string
+		want Provider // the resolved primary
+	}{
+		"default off":          {`{}`, Provider{Provider: "jev", Model: "jev-1.13.0"}},
+		"jev on":               {`{"rerank":{"provider":"jev","scrub":true}}`, Provider{Provider: "jev", Scrub: true}},
+		"jev off":              {`{"rerank":{"provider":"jev","scrub":false}}`, Provider{Provider: "jev"}},
+		"jev+llamacpp on":      {`{"rerank":{"provider":"jev+llamacpp","scrub":true}}`, Provider{Provider: "jev", Model: "jev-1.13.0", Scrub: true}},
+		"jev+llamacpp default": {`{"rerank":{"provider":"jev+llamacpp"}}`, Provider{Provider: "jev", Model: "jev-1.13.0"}},
+		// The flag in the file, and the block it resolves to: the same local
+		// provider either way. A leak would show up as Scrub true here.
+		"local block, no effect":        {`{"rerank":{"provider":"llamacpp","scrub":true}}`, local},
+		"local block, flag not present": {`{"rerank":{"provider":"llamacpp"}}`, local},
+	} {
+		p := filepath.Join(t.TempDir(), "c.json")
+		if err := os.WriteFile(p, []byte(tc.json), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		c, err := Load(p)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := c.Rerank.Primary(); got != tc.want {
+			t.Errorf("%s: %+v primary = %+v, want %+v", name, c.Rerank, got, tc.want)
+		}
+	}
+}
+
 // gate.slots 0 is the documented escape hatch: it must read as 0, not fall
 // back to the default 2.
 func TestGateSlotsZeroDisables(t *testing.T) {

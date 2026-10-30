@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sloanahrens/history-man/internal/provider"
 	"github.com/sloanahrens/history-man/internal/provider/fallback"
 	"github.com/sloanahrens/history-man/internal/provider/jev"
 	"github.com/sloanahrens/history-man/internal/provider/llamacpp"
@@ -204,6 +205,45 @@ func TestModelFollowsTheLastAnswer(t *testing.T) {
 	}
 }
 
+// Counts counts every answer per provider, not just the last: one fallback
+// followed by primary answers still has to read as a run the primary did not
+// carry alone.
+func TestCountsCountEveryAnswer(t *testing.T) {
+	failing := true
+	srv := jevServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if failing {
+			http.Error(w, "down", http.StatusServiceUnavailable)
+			return
+		}
+		var req struct {
+			Questions map[string]any `json:"questions"`
+		}
+		json.NewDecoder(r.Body).Decode(&req)
+		answers := map[string]any{}
+		for id := range req.Questions {
+			answers[id] = map[string]any{"type": "noul", "noul": 0.5}
+		}
+		json.NewEncoder(w).Encode(map[string]any{"answers": answers})
+	})
+	rr, _ := build(t, srv.URL, true)
+	call := func() {
+		t.Helper()
+		if _, err := rr.Rerank(context.Background(), "q", docs); err != nil {
+			t.Fatal(err)
+		}
+	}
+	call()
+	failing = false
+	call()
+	call()
+	if p, s := rr.Counts(); p != 2 || s != 1 {
+		t.Fatalf("counts (%d, %d), want (2, 1): the fallback's one answer must survive the primary's later ones", p, s)
+	}
+	if rr.Answered() != "jev" {
+		t.Fatalf("answered by %q, want the last call's jev", rr.Answered())
+	}
+}
+
 func TestBothFailingReturnsAnErrorNamingBoth(t *testing.T) {
 	rr, _ := build(t, jevServer(t, nil).URL, false)
 	rr.Secondary = &llamacpp.Reranker{URL: "http://127.0.0.1:1", ModelName: "m"}
@@ -226,5 +266,31 @@ func TestCallerDeadlineIsNotFallenBackFrom(t *testing.T) {
 	}
 	if log.Len() != 0 || rr.Answered() != "jev" {
 		t.Fatalf("fell back after the caller gave up: log %q answered %q", log.String(), rr.Answered())
+	}
+}
+
+// Redact has to reach the hosted primary through the wrapper: the query path
+// asks the reranker it holds, and under the default jev+llamacpp block that is
+// this one. Without the forward the query path would cut a passage before the
+// primary scrubbed it, and the cut could split a secret.
+func TestRedactForwardsToThePrimary(t *testing.T) {
+	const text = "Authorization: Bearer abc123def456ghi"
+	hosted := &fallback.Reranker{
+		Primary:   &jev.Reranker{Scrub: true},
+		Secondary: &llamacpp.Reranker{URL: llamaServer(t).URL},
+	}
+	red, ok := any(hosted).(provider.Redactor)
+	if !ok {
+		t.Fatal("the fallback is not a provider.Redactor: a hosted primary's scrub would never reach the query path")
+	}
+	if got, want := red.Redact(text), "Authorization: [redacted]"; got != want {
+		t.Fatalf("Redact(%q) = %q, want %q", text, got, want)
+	}
+	local, ok := any(&fallback.Reranker{Primary: &llamacpp.Reranker{}}).(provider.Redactor)
+	if !ok {
+		t.Fatal("the fallback is not a provider.Redactor with a local primary")
+	}
+	if got := local.Redact(text); got != text {
+		t.Fatalf("Redact(%q) = %q over a local primary, want it untouched", text, got)
 	}
 }

@@ -45,11 +45,16 @@ func newFixture(t *testing.T, srv *httptest.Server) fixture {
 
 // answerAll replies with noul = (n)/100 for every question asked, so the score
 // of candidate n identifies it; ids come back in map (random) order on the wire.
+// answerAll runs inside an httptest handler goroutine, where t.Fatal is not
+// allowed: a decode failure is reported with t.Error and the request is
+// failed, which the client sees as an error.
 func answerAll(t *testing.T, w http.ResponseWriter, r *http.Request, in, out int) {
 	t.Helper()
 	var req request
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		t.Fatal(err)
+		t.Error(err)
+		http.Error(w, "decode", http.StatusBadRequest)
+		return
 	}
 	answers := map[string]any{}
 	for id := range req.Questions {

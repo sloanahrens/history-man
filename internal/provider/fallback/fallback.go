@@ -48,6 +48,11 @@ type Reranker struct {
 
 	mu       sync.Mutex
 	answered string
+	// primaryCalls and secondaryCalls count the calls each provider answered.
+	// Answered alone names only the last one, so a run in which the primary
+	// answered most calls and fell back on one would otherwise read as
+	// primary-only.
+	primaryCalls, secondaryCalls int
 }
 
 // Rerank scores with the primary and, when it fails, with the secondary. A
@@ -63,7 +68,7 @@ func (r *Reranker) Rerank(ctx context.Context, query string, docs []string) ([]f
 	scores, err := r.Primary.Rerank(pctx, query, docs)
 	cancel()
 	if err == nil {
-		r.setAnswered(r.PrimaryName)
+		r.setAnswered(r.PrimaryName, true)
 		return scores, nil
 	}
 	if ctx.Err() != nil {
@@ -78,14 +83,41 @@ func (r *Reranker) Rerank(ctx context.Context, query string, docs []string) ([]f
 	if serr != nil {
 		return nil, fmt.Errorf("%w; fallback %s: %v", err, r.SecondaryName, serr)
 	}
-	r.setAnswered(r.SecondaryName)
+	r.setAnswered(r.SecondaryName, false)
 	return scores, nil
 }
 
-func (r *Reranker) setAnswered(name string) {
+// Redact forwards to the primary: only a hosted primary rewrites text, and the
+// text it rewrites is the text the secondary would be sent too. Without the
+// forward the query path would not see the switch through this wrapper, and a
+// passage could be cut before it was scrubbed.
+func (r *Reranker) Redact(text string) string {
+	if red, ok := r.Primary.(provider.Redactor); ok {
+		return red.Redact(text)
+	}
+	return text
+}
+
+// setAnswered records who answered: by the primary flag rather than by
+// comparing names, which would misattribute a pair that share one.
+func (r *Reranker) setAnswered(name string, primary bool) {
 	r.mu.Lock()
 	r.answered = name
+	if primary {
+		r.primaryCalls++
+	} else {
+		r.secondaryCalls++
+	}
 	r.mu.Unlock()
+}
+
+// Counts returns how many calls each of the two providers answered: a
+// measurement that must be answered by the primary across a whole run reads
+// the secondary count, which Answered cannot give.
+func (r *Reranker) Counts() (primary, secondary int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.primaryCalls, r.secondaryCalls
 }
 
 // Answered names the provider that scored the last call; the primary before

@@ -88,7 +88,9 @@ they always were. The switch is only read for the hosted provider: a llamacpp bl
 either way, ignores it. `hm eval -k 6 --scrub-compare` runs the golden set twice on the same
 index, unscrubbed and scrubbed, and prints both recall lines and how many cases changed rank —
 no query or passage text — which is the measurement that decides whether to turn it on. It
-refuses a local rerank block, where there is nothing to scrub.
+refuses a local rerank block, where there is nothing to scrub, and it also refuses a run whose
+rerank calls were answered by the `jev+llamacpp` fallback, since the local fallback never sees
+the switch and two fallback runs would read as a free switch.
 `{"rerank": {"provider": "jev+llamacpp", "scrub": true}}` scrubs for the jev primary and not
 for the local fallback.
 

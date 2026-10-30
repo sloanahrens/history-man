@@ -281,32 +281,19 @@ func TestNoSlotBeforeDeadlineGivesDegradedFusedOrder(t *testing.T) {
 	}
 }
 
-// A caller with no reranker gets the fused order, marked unreranked. Nil is
-// the no-reranker path — eval measures the retrievers alone — and must not
-// be dereferenced.
-func TestNoRerankerAnswersUnreranked(t *testing.T) {
+// A caller that forgot its reranker is a bug, not a degrade: answering
+// unreranked here would hide the missing reranker behind an answer that looks
+// scored. Only GPU contention degrades.
+func TestNoRerankerIsAnError(t *testing.T) {
 	d := Deps{MinScore: 0.05, Trace: &Trace{}}
-	fused := []store.Scored{{ChunkID: 1, DocID: 10, Score: 0.01}, {ChunkID: 2, DocID: 20, Score: 0.03}}
-	mk := func(id string, cid int64) model.Hit {
-		h := model.Hit{Kind: model.KindBead, ID: id, Rig: "gt", Title: "Bead " + id, Body: "body"}
-		h.SetIDs(cid*10, cid, "body")
-		return h
-	}
-	loaded := map[int64]model.Hit{1: mk("gt-1", 1), 2: mk("gt-2", 2)}
+	fused := []store.Scored{{ChunkID: 1, DocID: 10, Score: 0.01}}
+	loaded := map[int64]model.Hit{1: {Kind: model.KindBead, ID: "gt-1", Rig: "gt", Title: "Bead", Body: "body"}}
 	hits, err := rerankAndCut(context.Background(), d, "dolt", fused, loaded, 6)
-	if err != nil || len(hits) != 2 {
-		t.Fatalf("%v %v", hits, err)
+	if err == nil || !strings.Contains(err.Error(), "no reranker configured") {
+		t.Fatalf("err %v, want the missing-reranker error", err)
 	}
-	if hits[0].ID != "gt-2" || hits[1].ID != "gt-1" {
-		t.Fatalf("order %s, %s: the fused order must stand", hits[0].ID, hits[1].ID)
-	}
-	for i, h := range hits {
-		if h.Reranked || h.Rank != i+1 {
-			t.Fatalf("hit %d: %+v", i, h)
-		}
-	}
-	if d.Trace.Outcome != OutcomeDegraded {
-		t.Fatalf("outcome %q", d.Trace.Outcome)
+	if hits != nil || d.Trace.Outcome == OutcomeDegraded {
+		t.Fatalf("hits %v outcome %q, want no answer and no degraded mark", hits, d.Trace.Outcome)
 	}
 }
 

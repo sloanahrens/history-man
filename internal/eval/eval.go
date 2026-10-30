@@ -265,6 +265,25 @@ func (c Compare) Summary() string {
 		c.Changed, len(c.Plain.Cases))
 }
 
+// Numbers is Compare in machine-readable form, the shape `--json` prints: the
+// same figures as Summary and nothing of the cases, so a JSON report carries
+// no query or passage text either. Compare's own fields are the two full
+// Results, and encoding those would print every case.
+type Numbers struct {
+	K          int     `json:"k"`
+	Unscrubbed float64 `json:"unscrubbed_mean_recall"`
+	Scrubbed   float64 `json:"scrubbed_mean_recall"`
+	Cases      int     `json:"cases"`
+	Changed    int     `json:"changed"`
+}
+
+func (c Compare) Numbers() Numbers {
+	return Numbers{
+		K: c.Plain.K, Unscrubbed: c.Plain.MeanRecall, Scrubbed: c.Scrubbed.MeanRecall,
+		Cases: len(c.Plain.Cases), Changed: c.Changed,
+	}
+}
+
 // changedRanks counts cases whose ranked hits differ. Both runs scored the
 // same case slice, so they pair by position.
 func changedRanks(a, b Result) int {

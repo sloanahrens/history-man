@@ -204,6 +204,45 @@ func TestModelFollowsTheLastAnswer(t *testing.T) {
 	}
 }
 
+// Counts counts every answer per provider, not just the last: one fallback
+// followed by primary answers still has to read as a run the primary did not
+// carry alone.
+func TestCountsCountEveryAnswer(t *testing.T) {
+	failing := true
+	srv := jevServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if failing {
+			http.Error(w, "down", http.StatusServiceUnavailable)
+			return
+		}
+		var req struct {
+			Questions map[string]any `json:"questions"`
+		}
+		json.NewDecoder(r.Body).Decode(&req)
+		answers := map[string]any{}
+		for id := range req.Questions {
+			answers[id] = map[string]any{"type": "noul", "noul": 0.5}
+		}
+		json.NewEncoder(w).Encode(map[string]any{"answers": answers})
+	})
+	rr, _ := build(t, srv.URL, true)
+	call := func() {
+		t.Helper()
+		if _, err := rr.Rerank(context.Background(), "q", docs); err != nil {
+			t.Fatal(err)
+		}
+	}
+	call()
+	failing = false
+	call()
+	call()
+	if p, s := rr.Counts(); p != 2 || s != 1 {
+		t.Fatalf("counts (%d, %d), want (2, 1): the fallback's one answer must survive the primary's later ones", p, s)
+	}
+	if rr.Answered() != "jev" {
+		t.Fatalf("answered by %q, want the last call's jev", rr.Answered())
+	}
+}
+
 func TestBothFailingReturnsAnErrorNamingBoth(t *testing.T) {
 	rr, _ := build(t, jevServer(t, nil).URL, false)
 	rr.Secondary = &llamacpp.Reranker{URL: "http://127.0.0.1:1", ModelName: "m"}

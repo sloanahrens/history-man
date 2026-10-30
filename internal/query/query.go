@@ -54,6 +54,9 @@ const (
 type Deps struct {
 	Store    *store.Store
 	Embedder provider.Embedder
+	// Reranker scores the passages; nil is an error, never an unreranked
+	// answer, so a caller that forgot one cannot pass a degrade off as a
+	// result.
 	Reranker provider.Reranker
 	MinScore float64 // hits reranked below this are dropped; 0 keeps everything
 	// QueryPrefix is prepended to the query text for embedding only (full-text
@@ -175,10 +178,10 @@ func rerankAndCut(ctx context.Context, d Deps, text string, fused []store.Scored
 		return nil, fmt.Errorf("all %d candidates changed during the query; retry", len(fused))
 	}
 	if d.Reranker == nil {
-		// No reranker configured (eval with none, a caller that measures the
-		// retrievers alone): the fused order is the answer, through the same
-		// unreranked path a rerank that missed its deadline takes.
-		return degraded(d, hits, fused, limit), nil
+		// A caller that forgot its reranker is a bug, not a reason to answer
+		// unreranked: degrading here would hand back a worse answer that looks
+		// like a real one. Only a rerank the GPU could not fit degrades.
+		return nil, errors.New("query: no reranker configured")
 	}
 	scores, err := d.rerank(ctx, text, passages)
 	switch {

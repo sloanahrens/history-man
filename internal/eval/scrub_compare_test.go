@@ -2,6 +2,7 @@ package eval
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -119,6 +120,29 @@ func TestCompareSummary(t *testing.T) {
 		"3 of 50 cases changed rank\n"
 	if got := cmp.Summary(); got != want {
 		t.Fatalf("summary:\n got %q\nwant %q", got, want)
+	}
+}
+
+// The JSON form holds the summary's figures and nothing of the cases: the
+// Compare itself carries every query, so encoding it would defeat the reason
+// the switch exists.
+func TestCompareNumbers(t *testing.T) {
+	cases := []CaseResult{{Query: "hunter2", Got: []string{"gt-4"}, Recall: 1}}
+	cmp := Compare{
+		Plain:    Result{K: 6, MeanRecall: 0.86, Cases: cases},
+		Scrubbed: Result{K: 6, MeanRecall: 0.84, Cases: cases},
+		Changed:  3,
+	}
+	n := cmp.Numbers()
+	if n.K != 6 || n.Unscrubbed != 0.86 || n.Scrubbed != 0.84 || n.Cases != 1 || n.Changed != 3 {
+		t.Fatalf("numbers %+v", n)
+	}
+	b, err := json.Marshal(n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "hunter2") {
+		t.Fatalf("the numbers carried case text: %s", b)
 	}
 }
 

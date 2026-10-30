@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 )
 
@@ -157,13 +158,24 @@ func TestRerankScrubSwitch(t *testing.T) {
 		t.Fatalf("scrubbed passage %q, want %q", Scrub(doc1), want)
 	}
 
+	// The handler runs in its own goroutine, where t.Fatal is not allowed; a
+	// read failure is recorded and checked from the test goroutine instead,
+	// and the bodies are guarded because the test reads them after the calls.
+	var mu sync.Mutex
 	var bodies []string
+	var readErr error
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, err := io.ReadAll(r.Body)
 		if err != nil {
-			t.Fatal(err)
+			mu.Lock()
+			readErr = err
+			mu.Unlock()
+			http.Error(w, "read", http.StatusBadRequest)
+			return
 		}
+		mu.Lock()
 		bodies = append(bodies, string(raw))
+		mu.Unlock()
 		r.Body = io.NopCloser(bytes.NewReader(raw))
 		answerAll(t, w, r, 1, 1)
 	}))
@@ -176,8 +188,15 @@ func TestRerankScrubSwitch(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if len(bodies) != 2 {
-		t.Fatalf("%d requests, want 2", len(bodies))
+	mu.Lock()
+	got := append([]string(nil), bodies...)
+	rdErr := readErr
+	mu.Unlock()
+	if rdErr != nil {
+		t.Fatalf("reading a request body: %v", rdErr)
+	}
+	if len(got) != 2 {
+		t.Fatalf("%d requests, want 2", len(got))
 	}
 	// Off: byte for byte the request the client sent before the switch.
 	const plain = `{"state":{"query":"why did JEV_API_KEY=abc123 fail for alice@example.com","candidates":[` +
@@ -186,8 +205,8 @@ func TestRerankScrubSwitch(t *testing.T) {
 		`"model":"jev-1.13.0","questions":{` +
 		`"1":{"type":"noul","instructions":"Candidate 1 answers the query"},` +
 		`"2":{"type":"noul","instructions":"Candidate 2 answers the query"}}}`
-	if bodies[0] != plain {
-		t.Fatalf("unscrubbed body:\n got %s\nwant %s", bodies[0], plain)
+	if got[0] != plain {
+		t.Fatalf("unscrubbed body:\n got %s\nwant %s", got[0], plain)
 	}
 	// On: the same request with the secrets and the home path replaced.
 	const scrubbed = `{"state":{"query":"why did JEV_API_KEY=[redacted] fail for [redacted email]","candidates":[` +
@@ -196,7 +215,7 @@ func TestRerankScrubSwitch(t *testing.T) {
 		`"model":"jev-1.13.0","questions":{` +
 		`"1":{"type":"noul","instructions":"Candidate 1 answers the query"},` +
 		`"2":{"type":"noul","instructions":"Candidate 2 answers the query"}}}`
-	if bodies[1] != scrubbed {
-		t.Fatalf("scrubbed body:\n got %s\nwant %s", bodies[1], scrubbed)
+	if got[1] != scrubbed {
+		t.Fatalf("scrubbed body:\n got %s\nwant %s", got[1], scrubbed)
 	}
 }

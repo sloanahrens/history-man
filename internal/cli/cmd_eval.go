@@ -117,7 +117,18 @@ func runEval(ctx context.Context, cases []eval.Case, k int) (eval.Result, error)
 // block's scrub switch off and on, and prints the two recall lines and how
 // many cases changed. It prints no query or passage text, since the point of
 // the switch is to keep that off the wire.
+//
+// A local reranker is refused rather than measured: nothing is scrubbed on the
+// way to llama-server, so two identical runs would read as "scrubbing costs
+// nothing" when they only mean the switch had nothing to do.
 func runScrubCompare(ctx context.Context, cases []eval.Case, k int, out *Output) error {
+	cfg, err := config.Load("")
+	if err != nil {
+		return ExitError{2, err}
+	}
+	if got := cfg.Rerank.Primary().Provider; got != "jev" {
+		return ExitError{2, fmt.Errorf("--scrub-compare measures the hosted jev reranker; this host's rerank provider is %q, which is local", got)}
+	}
 	d, err := loadDeps(ctx)
 	if err != nil {
 		return err

@@ -26,6 +26,39 @@ func TestDefaults(t *testing.T) {
 	}
 }
 
+// The scrub switch is off unless the rerank block asks for it, and it reaches
+// the jev primary of a composite block, which is the provider that posts the
+// text off the machine.
+func TestRerankScrubSwitch(t *testing.T) {
+	for name, tc := range map[string]struct {
+		json string
+		want bool // the jev primary's switch
+	}{
+		"default off":            {`{}`, false},
+		"jev on":                 {`{"rerank":{"provider":"jev","scrub":true}}`, true},
+		"jev off":                {`{"rerank":{"provider":"jev","scrub":false}}`, false},
+		"jev+llamacpp on":        {`{"rerank":{"provider":"jev+llamacpp","scrub":true}}`, true},
+		"jev+llamacpp default":   {`{"rerank":{"provider":"jev+llamacpp"}}`, false},
+		"local block, no effect": {`{"rerank":{"provider":"llamacpp","scrub":true}}`, false},
+	} {
+		p := filepath.Join(t.TempDir(), "c.json")
+		if err := os.WriteFile(p, []byte(tc.json), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		c, err := Load(p)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		primary := c.Rerank.Primary()
+		if primary.Provider == "llamacpp" {
+			primary = Provider{} // a local block has no jev primary to scrub
+		}
+		if primary.Scrub != tc.want {
+			t.Errorf("%s: %+v scrub = %v, want %v", name, c.Rerank, primary.Scrub, tc.want)
+		}
+	}
+}
+
 // gate.slots 0 is the documented escape hatch: it must read as 0, not fall
 // back to the default 2.
 func TestGateSlotsZeroDisables(t *testing.T) {

@@ -10,6 +10,7 @@ import (
 	"github.com/sloanahrens/history-man/internal/config"
 	"github.com/sloanahrens/history-man/internal/gate"
 	"github.com/sloanahrens/history-man/internal/provider"
+	"github.com/sloanahrens/history-man/internal/query"
 	"github.com/sloanahrens/history-man/internal/source"
 	"github.com/sloanahrens/history-man/internal/source/beads"
 	"github.com/sloanahrens/history-man/internal/source/commits"
@@ -88,11 +89,28 @@ func beadPrefixes(cfg config.Config) []string {
 }
 
 func (d *deps) reranker() (provider.Reranker, error) {
-	r, err := provider.NewReranker(d.cfg.Rerank)
+	return d.rerankerScrub(d.cfg.Rerank.Scrub)
+}
+
+// rerankerScrub builds the configured reranker with the scrub switch forced,
+// so `hm eval --scrub-compare` can run the same block both ways.
+func (d *deps) rerankerScrub(scrub bool) (provider.Reranker, error) {
+	p := d.cfg.Rerank
+	p.Scrub = scrub
+	r, err := provider.NewReranker(p)
 	if err != nil {
 		return nil, ExitError{2, err}
 	}
 	return r, nil
+}
+
+// queryDeps is one query path over this store with rr as the reranker.
+func (d *deps) queryDeps(rr provider.Reranker) query.Deps {
+	return query.Deps{
+		Store: d.store, Embedder: d.embedder, Reranker: rr,
+		MinScore: d.cfg.MinScore, QueryPrefix: d.cfg.Embed.QueryPrefix,
+		BodyChars: query.DefaultMaxChars,
+	}
 }
 
 // gate is the GPU gate the config asks for: off at gate.slots 0.

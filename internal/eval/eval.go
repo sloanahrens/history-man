@@ -11,9 +11,11 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/sloanahrens/history-man/internal/model"
+	"github.com/sloanahrens/history-man/internal/provider"
 	"github.com/sloanahrens/history-man/internal/query"
 )
 
@@ -225,6 +227,54 @@ func score(cr CaseResult, got []string) CaseResult {
 	}
 	cr.Recall = float64(cr.Hits) / float64(len(cr.Expected))
 	return cr
+}
+
+// Compare is one set of cases scored twice over the same index: with and
+// without the scrub switch in front of the reranker.
+type Compare struct {
+	Plain    Result `json:"plain"`
+	Scrubbed Result `json:"scrubbed"`
+	// Changed counts the cases whose ranked hits differ between the two runs:
+	// a case that changed rank and a case that lost or gained a hit alike.
+	Changed int `json:"changed"`
+}
+
+// RunCompare runs cases through d, then again with scrubbed as the reranker,
+// over the same index, and scores both. It is `hm eval --scrub-compare`: the
+// number that decides whether scrubbing may be turned on.
+func RunCompare(ctx context.Context, d query.Deps, scrubbed provider.Reranker, cases []Case, k int, rc ChangeReader) (Compare, error) {
+	plain, err := Run(ctx, d, cases, k, rc)
+	if err != nil {
+		return Compare{}, err
+	}
+	d.Reranker = scrubbed
+	scr, err := Run(ctx, d, cases, k, rc)
+	if err != nil {
+		return Compare{}, err
+	}
+	return Compare{Plain: plain, Scrubbed: scr, Changed: changedRanks(plain, scr)}, nil
+}
+
+// Summary is what `hm eval --scrub-compare` prints: the two recall lines and
+// how many cases changed. It holds numbers only — no query or passage text,
+// which is what the switch exists to keep off the wire.
+func (c Compare) Summary() string {
+	return fmt.Sprintf("unscrubbed: mean recall@%d = %.2f (n=%d)\nscrubbed:   mean recall@%d = %.2f (n=%d)\n%d of %d cases changed rank\n",
+		c.Plain.K, c.Plain.MeanRecall, len(c.Plain.Cases),
+		c.Scrubbed.K, c.Scrubbed.MeanRecall, len(c.Scrubbed.Cases),
+		c.Changed, len(c.Plain.Cases))
+}
+
+// changedRanks counts cases whose ranked hits differ. Both runs scored the
+// same case slice, so they pair by position.
+func changedRanks(a, b Result) int {
+	changed := 0
+	for i := range a.Cases {
+		if i >= len(b.Cases) || !slices.Equal(a.Cases[i].Got, b.Cases[i].Got) {
+			changed++
+		}
+	}
+	return changed
 }
 
 // summarize means recall and cost over all cases and per type.

@@ -25,6 +25,10 @@ type Provider struct {
 	// RerankFallback (rerank only, provider "jev+llamacpp") is the reranker
 	// that answers when jev cannot; nil means the default llamacpp one.
 	RerankFallback *Provider `json:"rerank_fallback,omitempty"`
+	// Scrub (rerank only, hosted jev) rewrites secrets in the query and the
+	// passages before they leave the machine. Off by default: with it off the
+	// request is what it always was.
+	Scrub bool `json:"scrub,omitempty"`
 }
 
 // JevLlamacpp is the rerank provider that tries jev and falls back to
@@ -38,12 +42,13 @@ func LocalRerank() Provider {
 }
 
 // Primary is the provider a composite one tries first: jev for "jev+llamacpp",
-// with the block's model and url; any other provider is its own primary.
+// with the block's model, url and scrub switch; any other provider is its own
+// primary.
 func (p Provider) Primary() Provider {
 	if p.Provider != JevLlamacpp {
 		return p
 	}
-	return Provider{Provider: "jev", Model: p.Model, URL: p.URL}
+	return Provider{Provider: "jev", Model: p.Model, URL: p.URL, Scrub: p.Scrub}
 }
 
 // Fallback is the provider a composite one falls back to, and whether it has

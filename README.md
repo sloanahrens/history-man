@@ -78,6 +78,19 @@ once with llamacpp alone, and prints both recall lines and the cases where they 
 the key file and the host services up, exits non-zero if either run fails, and is not part of
 the gate: run it weekly to check that Jev still earns its place.
 
+**Scrubbing before Jev.** `"scrub": true` in the rerank block rewrites the query and every
+passage before they are posted: private key blocks, Authorization and Bearer values, URL user
+info, JWTs, vendor key prefixes (`sk-`, `ghp_`), `NAME=value` assignments whose name holds
+key/token/secret/password/credential, hex or base64 runs of 40+ characters (a bare 40 or 64
+character commit id is kept), email addresses, and home directories (`/Users/<name>`,
+`/home/<name>` become `/~`). It is off by default, and with it off the request bytes are what
+they always were. The switch is only read for the hosted provider: a llamacpp block, local
+either way, ignores it. `hm eval -k 6 --scrub-compare` runs the golden set twice on the same
+index, unscrubbed and scrubbed, and prints both recall lines and how many cases changed rank —
+no query or passage text — which is the measurement that decides whether to turn it on.
+`{"rerank": {"provider": "jev+llamacpp", "scrub": true}}` scrubs for the jev primary and not
+for the local fallback.
+
 `jev` alone, `{"rerank": {"provider": "jev", "model": "jev-1.13.0"}}` (no `url`; it posts to
 TypeSafe's hosted `/v1/systemone`), sends the query and up to 40 candidates (1500 runes each) in
 one request with one Noul question per candidate, and the returned probabilities are the scores;
@@ -110,7 +123,8 @@ shown. `hm` never reads the file's absence as an error.
   "embed":  {"provider": "ollama",   "model": "qwen3-embedding:4b-q8_0", "url": "http://localhost:11434", "dim": 2560,
              "query_prefix": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:"},
   "rerank": {"provider": "jev+llamacpp", "model": "jev-1.13.0",
-             "rerank_fallback": {"provider": "llamacpp", "model": "qwen3-reranker-0.6b", "url": "http://localhost:8012"}},
+             "rerank_fallback": {"provider": "llamacpp", "model": "qwen3-reranker-0.6b", "url": "http://localhost:8012"},
+             "scrub": false},
   "sync_interval": "15m",
   "min_score": 0.05
 }

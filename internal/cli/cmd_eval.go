@@ -13,7 +13,6 @@ import (
 
 	"github.com/sloanahrens/history-man/internal/config"
 	"github.com/sloanahrens/history-man/internal/eval"
-	"github.com/sloanahrens/history-man/internal/query"
 	"github.com/sloanahrens/history-man/internal/source/beads"
 )
 
@@ -29,6 +28,7 @@ func cmdEval(ctx context.Context, args []string, out *Output) error {
 	golden := fs.String("golden", "eval/golden.jsonl", "golden JSONL file")
 	k := fs.Int("k", 6, "recall at this many hits")
 	baseline := fs.String("baseline", "", `score a baseline instead of hm: "bd" (keyword bd search)`)
+	scrubCompare := fs.Bool("scrub-compare", false, "run the cases twice, unscrubbed and scrubbed, and report both")
 	if err := fs.Parse(args); err != nil {
 		return ExitError{2, err}
 	}
@@ -45,6 +45,12 @@ func cmdEval(ctx context.Context, args []string, out *Output) error {
 	if len(cases) == 0 {
 		// A mean over nothing would read as a real 0.00.
 		return ExitError{2, fmt.Errorf("%s holds no cases", *golden)}
+	}
+	if *scrubCompare {
+		if *baseline != "" {
+			return ExitError{2, fmt.Errorf("--scrub-compare scores hm, so it takes no --baseline")}
+		}
+		return runScrubCompare(ctx, cases, *k, out)
 	}
 	var res eval.Result
 	switch *baseline {
@@ -100,11 +106,40 @@ func runEval(ctx context.Context, cases []eval.Case, k int) (eval.Result, error)
 	if err != nil {
 		return eval.Result{}, err
 	}
-	res, err := eval.Run(ctx, query.Deps{Store: d.store, Embedder: d.embedder, Reranker: rr, MinScore: d.cfg.MinScore, QueryPrefix: d.cfg.Embed.QueryPrefix, BodyChars: query.DefaultMaxChars}, cases, k, readChange(d.roots))
+	res, err := eval.Run(ctx, d.queryDeps(rr), cases, k, readChange(d.roots))
 	if err != nil {
 		return eval.Result{}, ExitError{2, err}
 	}
 	return res, nil
+}
+
+// runScrubCompare scores the cases on the same index twice, with the rerank
+// block's scrub switch off and on, and prints the two recall lines and how
+// many cases changed. It prints no query or passage text, since the point of
+// the switch is to keep that off the wire.
+func runScrubCompare(ctx context.Context, cases []eval.Case, k int, out *Output) error {
+	d, err := loadDeps(ctx)
+	if err != nil {
+		return err
+	}
+	defer d.store.Close()
+	plain, err := d.rerankerScrub(false)
+	if err != nil {
+		return err
+	}
+	scrubbed, err := d.rerankerScrub(true)
+	if err != nil {
+		return err
+	}
+	cmp, err := eval.RunCompare(ctx, d.queryDeps(plain), scrubbed, cases, k, readChange(d.roots))
+	if err != nil {
+		return ExitError{2, err}
+	}
+	if out.JSON {
+		return out.Print(cmp)
+	}
+	_, err = io.WriteString(out.W, cmp.Summary())
+	return err
 }
 
 // bdSearch runs `bd -C <rig> search|list <args> --json -n 0` (all matches, as an

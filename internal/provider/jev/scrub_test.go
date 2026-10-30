@@ -238,6 +238,26 @@ var scrubCases = []struct {
 		want: "password:\n  [redacted]",
 	},
 	{
+		rule: "colon form: a mapping nested under a credential key is redacted whole, every child's value",
+		in:   "credentials:\n  user: alice\n  pass: hunter2",
+		want: "credentials:\n  [redacted]",
+	},
+	{
+		rule: "colon form: the nested block stops at the first dedented line, which keeps its own value",
+		in:   "secrets:\n  db:\n    host: h\n    password: p\nnext: ok",
+		want: "secrets:\n  [redacted]\nnext: ok",
+	},
+	{
+		rule: "colon form: the nested block stops at a blank line and a CRLF line end is kept",
+		in:   "credentials:\r\n  user: alice\r\n\r\nmore: text",
+		want: "credentials:\r\n  [redacted]\r\n\r\nmore: text",
+	},
+	{
+		rule: "colon form: a mapping under a name that is not a credential is kept",
+		in:   "config:\n  user: alice\n  mode: fast",
+		want: "config:\n  user: alice\n  mode: fast",
+	},
+	{
 		rule: "colon form: a continuation line needs indentation, so the next name keeps its own value",
 		in:   "password:\nnext_key: x",
 		want: "password:\nnext_key: [redacted]",
@@ -403,6 +423,7 @@ var mustRedact = []string{
 	"see /Users/alice/src/hm/README.md",
 	"open /Users/josé/app now",
 	"password:\n  hunter2",
+	"credentials:\n  user: alice\n  pass: hunter2",
 	"password=ab;cd,ef ghi",
 	"key=[outer [inner] tail]",
 }

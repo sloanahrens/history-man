@@ -128,12 +128,20 @@ func scrubAssignments(s string) string {
 		// bare assignment: only there does an & end the value.
 		boundary := s[pos+m[2] : pos+m[3]]
 		start := pos + m[1] // the end of the name and its separator
+		sepFrom := pos + m[9]
 		b.WriteString(s[pos:start])
 		pos = start
 		if !credentialName(name) {
 			continue
 		}
 		query := boundary == "?" || boundary == "&"
+		if end := nestedMappingEnd(s, sepFrom, start); end > start {
+			// A mapping under a credential key: every value in it is the
+			// credential's, not only the first token.
+			b.WriteString(redactedValue)
+			pos = end
+			continue
+		}
 		if end, quoted := assignmentValue(s, start, query); end > start {
 			if quoted {
 				b.WriteString(s[start : start+1])
@@ -147,6 +155,45 @@ func scrubAssignments(s string) string {
 	}
 	b.WriteString(s[pos:])
 	return b.String()
+}
+
+// nestedMapping matches the first line of a YAML mapping nested under a key: a
+// name, its colon and a value or the end of the line.
+var nestedMapping = regexp.MustCompile("^[\"']?[A-Za-z0-9_][A-Za-z0-9_.\\-]*[\"']?[ \\t]*:(?:[ \\t]|\\r?\\n|$)")
+
+// nestedMappingEnd returns the end of a mapping nested under a credential key,
+// or start when the value is not one. sepFrom..start is the separator after the
+// key's name; it must have continued onto an indented next line whose first
+// content is itself a name and a colon. The block runs through every following
+// line indented at least as far as that first one, so `credentials:` over
+// `user: alice` and `pass: x` redacts both values and stops at the first line
+// that is dedented or blank.
+func nestedMappingEnd(s string, sepFrom, start int) int {
+	nl := strings.LastIndexByte(s[sepFrom:start], '\n')
+	if nl < 0 || !nestedMapping.MatchString(s[start:]) {
+		return start
+	}
+	indent := start - (sepFrom + nl + 1)
+	end := start
+	for {
+		eol := strings.IndexByte(s[end:], '\n')
+		if eol < 0 {
+			return len(s)
+		}
+		lineEnd := end + eol
+		next := lineEnd + 1
+		i := next
+		for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+			i++
+		}
+		if i-next < indent || i >= len(s) || s[i] == '\n' || s[i] == '\r' {
+			if lineEnd > start && s[lineEnd-1] == '\r' {
+				lineEnd--
+			}
+			return lineEnd
+		}
+		end = i
+	}
 }
 
 // assignmentValue returns the end of the value that starts at pos and whether

@@ -58,7 +58,7 @@ func (b Beads) List(ctx context.Context, root config.Root) ([]source.Listing, er
 		ID        string    `json:"id"`
 		UpdatedAt time.Time `json:"updated_at"`
 	}
-	if err := json.Unmarshal(raw, &rows); err != nil {
+	if err := json.Unmarshal(UnwrapEnvelope(raw), &rows); err != nil {
 		return nil, fmt.Errorf("bd list json: %w", err)
 	}
 	out := make([]source.Listing, len(rows))
@@ -74,7 +74,7 @@ func (b Beads) Fetch(ctx context.Context, root config.Root, id string) (model.Do
 		return model.Document{}, err
 	}
 	var arr []Issue
-	if err := json.Unmarshal(raw, &arr); err != nil {
+	if err := json.Unmarshal(UnwrapEnvelope(raw), &arr); err != nil {
 		return model.Document{}, fmt.Errorf("bd show %s: bad json: %w", id, err)
 	}
 	if len(arr) == 0 {

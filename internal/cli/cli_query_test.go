@@ -303,6 +303,76 @@ func TestEvalCLIBaselineBD(t *testing.T) {
 	}
 }
 
+// bd 0.x printed a --json result bare; the bd of be-bxjn wraps it as
+// {"schema_version": N, "data": <payload>}. --baseline bd must score a rig the
+// same on either, or the baseline silently scores 0 the day the host's bd is
+// upgraded. An object that is not a complete envelope, including one with a
+// pagination block (a truncated page), is a broken baseline (exit 2), not a
+// miss.
+func TestEvalCLIBaselineBDAcceptsBothResultShapes(t *testing.T) {
+	// --baseline bd reads no store and embeds nothing, so this test needs no
+	// database: a town_root with one rig is all config.Roots needs to name the
+	// rig the stub bd is asked about.
+	townRoot := t.TempDir()
+	if err := os.WriteFile(filepath.Join(townRoot, "rigs.json"), []byte(`{"rigs":{"gt":{}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(townRoot, "gt", "mayor", "rig"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := json.Marshal(map[string]any{"town_root": townRoot, "extra_repos": []string{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(townRoot, "config.json"), cfg, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HM_CONFIG", filepath.Join(townRoot, "config.json"))
+	dir := t.TempDir()
+	out := filepath.Join(dir, "bd.json")
+	stub := filepath.Join(dir, "bd")
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\ncat \"$BD_OUT\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HM_BD", stub)
+	t.Setenv("BD_OUT", out)
+	p := filepath.Join(dir, "g.jsonl")
+	if err := os.WriteFile(p, []byte(`{"query":"dolt hang","expected":["gt:gt-1"]}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, body string }{
+		{"bare", `[{"id":"gt-1"}]`},
+		{"enveloped", `{"schema_version":1,"data":[{"id":"gt-1"}]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(out, []byte(tc.body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			var stdout, errb bytes.Buffer
+			if code := Run([]string{"eval", "--baseline", "bd", "--golden", p}, &stdout, &errb); code != 0 ||
+				!strings.Contains(stdout.String(), "recall=1.00") {
+				t.Fatalf("exit %d\n%s%s", code, stdout.String(), errb.String())
+			}
+		})
+	}
+	for _, tc := range []struct{ name, body string }{
+		{"only a data key", `{"data":[{"id":"gt-1"}]}`},
+		{"a pagination block", `{"schema_version":1,"data":[{"id":"gt-1"}],"pagination":{"total":1,"limit":1,"offset":0,"has_more":false}}`},
+		{"data null", `{"schema_version":1,"data":null}`},
+		{"data an object", `{"schema_version":1,"data":{"id":"gt-1"}}`},
+	} {
+		t.Run("broken: "+tc.name, func(t *testing.T) {
+			if err := os.WriteFile(out, []byte(tc.body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			var stdout, errb bytes.Buffer
+			if code := Run([]string{"eval", "--baseline", "bd", "--golden", p}, &stdout, &errb); code != 2 {
+				t.Fatalf("%s is not a bd result: exit %d", tc.name, code)
+			}
+		})
+	}
+}
+
 // Every interactive call leaves one query_log row naming its caller, so hm
 // status can say who is asking.
 func TestInteractiveCallsWriteQueryLog(t *testing.T) {

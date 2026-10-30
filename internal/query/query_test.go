@@ -334,7 +334,8 @@ func TestScrubRunsBeforeThePassageIsCut(t *testing.T) {
 		t.Fatalf("posted %d bytes, over the %d window", len(posted), RerankMaxChars)
 	}
 	if !strings.Contains(posted, "[redacted jwt]") {
-		t.Fatalf("the passage holds no redacted jwt: it ends %q", posted[len(posted)-40:])
+		tail := posted[max(0, len(posted)-40):]
+		t.Fatalf("the passage holds no redacted jwt: it ends %q", tail)
 	}
 	for i := 0; i+6 <= len(jwt); i++ {
 		if frag := jwt[i : i+6]; strings.Contains(posted, frag) {

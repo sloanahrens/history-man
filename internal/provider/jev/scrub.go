@@ -22,21 +22,34 @@ import (
 //   - a URL's user info (scheme://user:password@host keeps only the host);
 //   - a JWT (three dot-separated base64url parts, the first starting eyJ);
 //   - a vendor key prefix: sk-, gh?_ and github_pat_, xox?- and AKIA keys;
-//   - a NAME=value whose name holds key, token, secret, password or
-//     credential, case-insensitively;
-//   - the colon forms of the same: JSON "password": "...", YAML password: ...
-//     and a header such as X-Api-Key: ..., where the key holds a credential
-//     word as a whole word (tokens_used, passwordless and keyboard are not
-//     credentials);
+//   - a NAME=value or NAME: value whose name holds key, token, secret,
+//     password or credential as a whole word, case-insensitively, wherever the
+//     name sits: a CLI flag (--api-key=V), a query string (?api_key=V), a
+//     quoted JSON field or a header (X-Api-Key: V). The value is the
+//     credential's, so it runs to white space and is removed whole even when
+//     it holds ; , or &; the one exception is a parameter that follows ? or &
+//     in a query string, where the next & ends it and the parameters after it
+//     survive. A quoted value runs to its quote, and a value that opens a
+//     bracket runs to the matching close, so a list or an earlier rule's
+//     marker is taken whole. A ":" separator may continue onto the next line
+//     when that line is indented, which is how YAML writes a value ("password:"
+//     then "  hunter2"); an "=" never does. A bare key or keys is a credential,
+//     and a name that counts a quantity with a counter word beside its token
+//     word (tokens_used, max_tokens) or only contains the letters (keyboard,
+//     passwordless) is kept;
 //   - key material: a base64-like run of 40 or more characters that mixes
 //     upper case, lower case and digits. A single-case path, slug or
 //     identifier and a bare 40 or 64 character hex string (a commit id, kept
-//     unless a credential word directly precedes it) are kept: redacting them
-//     would bias the measurement the switch exists for. Hex of any other
-//     length from 41 characters up is key material (a 48 or 128 digit key)
-//     and is redacted;
+//     unless a credential word directly precedes it or is glued to it:
+//     token0123...) are kept: redacting them would bias the measurement the
+//     switch exists for. Hex of any other length from 41 characters up is key
+//     material (a 48 or 128 digit key) and is redacted;
 //   - an email address;
-//   - a home directory (/Users/<name>, /home/<name>), rewritten to /~.
+//   - a home directory (/Users/<name>, /home/<name>), rewritten to /~/. It is
+//     matched at a boundary (white space, a quote, a bracket, a backtick, a
+//     pipe, a separator or a file:// scheme), so a URL's /home/ segment is not
+//     mistaken for one, and the account name runs to the next delimiter, so a
+//     non-ASCII name is removed whole.
 //
 // Later rules see the earlier rules' placeholders, so a value is rewritten
 // once and never half-matched.
@@ -50,13 +63,16 @@ func Scrub(s string) string {
 	s = urlUserInfo.ReplaceAllString(s, "${1}[redacted]@")
 	s = jwtShape.ReplaceAllString(s, "[redacted jwt]")
 	s = vendorKey.ReplaceAllString(s, "[redacted key]")
-	s = assignment.ReplaceAllString(s, "${1}=[redacted]")
-	s = colonAssignment.ReplaceAllStringFunc(s, redactColonForm)
+	s = scrubAssignments(s)
 	s = scrubLongTokens(s)
 	s = emailShape.ReplaceAllString(s, "[redacted email]")
-	s = homePrefix.ReplaceAllString(s, "/~")
+	s = homePrefix.ReplaceAllString(s, "${1}/~/")
 	return s
 }
+
+// redactedValue is what the assignment rule leaves in place of a value; the
+// other rules have markers of their own.
+const redactedValue = "[redacted]"
 
 var (
 	privateKeyBlock = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
@@ -70,18 +86,180 @@ var (
 		`|\bxox[abposr]-[A-Za-z0-9-]{10,}` +
 		`|\bAKIA[0-9A-Z]{16}\b` +
 		`|\bAIza[0-9A-Za-z_-]{35}`)
-	assignment = regexp.MustCompile(`(?i)\b([A-Za-z0-9_.-]*(?:key|token|secret|password|passwd|credential)[A-Za-z0-9_.-]*)\s*=\s*(?:"[^"]*"|'[^']*'|\S+)`)
-	longToken  = regexp.MustCompile(`[A-Za-z0-9+/=_-]{40,}`)
-	// colonAssignment finds KEY: value and "KEY": "value" where KEY merely
-	// contains a credential word; redactColonForm then decides whether the key
-	// holds one as a whole word.
-	colonAssignment = regexp.MustCompile(`(?i)("?)([A-Za-z0-9_.-]*(?:key|token|secret|password|passwd|credential)[A-Za-z0-9_.-]*)("?)\s*:\s*("[^"]*"|'[^']*'|[^\s,}\]]+)`)
+	// assignmentStart matches the name and the separator of a NAME=value or
+	// NAME: value assignment. The name may follow a space, a delimiter, a query
+	// string's ? or &, a bracket or backtick, the dashes of a command-line flag
+	// (--api-key=VALUE), or the start of the scan, which is where a name that
+	// follows another name's separator sits (x=1;password=2). A ":" separator
+	// may continue onto the next line when that line is indented; an "=" never
+	// does. The value is consumed separately by assignmentValue, so a query
+	// string's later parameters survive.
+	assignmentStart = regexp.MustCompile("(^|[\\s;,&?(\\[{`\"'-])([\"']?)([A-Za-z0-9_][A-Za-z0-9_.\\-]*)([\"']?)(?:[ \\t]*:[ \\t]*(?:\\r?\\n[ \\t]+)?|[ \\t]*=[ \\t]*)")
+	longToken       = regexp.MustCompile(`[A-Za-z0-9+/=_-]{40,}`)
 	// credentialBefore matches a credential word that directly precedes a
 	// token: only separators between the word and the token.
 	credentialBefore = regexp.MustCompile(`(?i)(?:key|token|secret|password|passwd|credential|auth)[\s"'=:_-]*$`)
 	emailShape       = regexp.MustCompile(`\b[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b`)
-	homePrefix       = regexp.MustCompile(`/(?:Users|home)/[^/\s]+`)
+	// homePrefix matches a home directory at a boundary: white space, an
+	// opening quote, bracket, backtick or angle bracket, a pipe, a separator,
+	// or a file:// scheme. The account name is every character up to the next
+	// delimiter, so a non-ASCII name is removed whole.
+	homePrefix = regexp.MustCompile("(^|[\\s\"'(=:,;`\\[{<>|]|file://)/(?:Users|home)/[^/\\s\"'`)\\]}>,;:]+/?")
 )
+
+// scrubAssignments replaces the value of an assignment whose name names a
+// credential, keeping the name, its quotes and the separator.
+//
+// The scan runs left to right. A credential assignment consumes its value; any
+// other name consumes only its own name and separator, so the scan resumes at
+// the character after them and a credential name that follows directly still
+// finds the start it needs (x=1;password=2, a=b,token=c).
+func scrubAssignments(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	pos := 0
+	for pos < len(s) {
+		m := assignmentStart.FindStringSubmatchIndex(s[pos:])
+		if m == nil {
+			break
+		}
+		name := s[pos+m[6] : pos+m[7]]
+		// The boundary character tells a query string's parameter from a
+		// bare assignment: only there does an & end the value.
+		boundary := s[pos+m[2] : pos+m[3]]
+		start := pos + m[1] // the end of the name and its separator
+		sepFrom := pos + m[9]
+		b.WriteString(s[pos:start])
+		pos = start
+		if !credentialName(name) {
+			continue
+		}
+		query := boundary == "?" || boundary == "&"
+		if end := nestedMappingEnd(s, sepFrom, start); end > start {
+			// A mapping under a credential key: every value in it is the
+			// credential's, not only the first token.
+			b.WriteString(redactedValue)
+			pos = end
+			continue
+		}
+		if end, quoted := assignmentValue(s, start, query); end > start {
+			if quoted {
+				b.WriteString(s[start : start+1])
+				b.WriteString(redactedValue)
+				b.WriteString(s[end-1 : end])
+			} else {
+				b.WriteString(redactedValue)
+			}
+			pos = end
+		}
+	}
+	b.WriteString(s[pos:])
+	return b.String()
+}
+
+// nestedMapping matches the first line of a YAML mapping nested under a key: a
+// name, its colon and a value or the end of the line.
+var nestedMapping = regexp.MustCompile("^[\"']?[A-Za-z0-9_][A-Za-z0-9_.\\-]*[\"']?[ \\t]*:(?:[ \\t]|\\r?\\n|$)")
+
+// nestedMappingEnd returns the end of a mapping nested under a credential key,
+// or start when the value is not one. sepFrom..start is the separator after the
+// key's name; it must have continued onto an indented next line whose first
+// content is itself a name and a colon. The block runs through every following
+// line indented at least as far as that first one, so `credentials:` over
+// `user: alice` and `pass: x` redacts both values and stops at the first line
+// that is dedented or blank.
+func nestedMappingEnd(s string, sepFrom, start int) int {
+	nl := strings.LastIndexByte(s[sepFrom:start], '\n')
+	if nl < 0 || !nestedMapping.MatchString(s[start:]) {
+		return start
+	}
+	indent := start - (sepFrom + nl + 1)
+	end := start
+	for {
+		eol := strings.IndexByte(s[end:], '\n')
+		if eol < 0 {
+			return len(s)
+		}
+		lineEnd := end + eol
+		next := lineEnd + 1
+		i := next
+		for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+			i++
+		}
+		if i-next < indent || i >= len(s) || s[i] == '\n' || s[i] == '\r' {
+			if lineEnd > start && s[lineEnd-1] == '\r' {
+				lineEnd--
+			}
+			return lineEnd
+		}
+		end = i
+	}
+}
+
+// assignmentValue returns the end of the value that starts at pos and whether
+// it is quoted; end equals pos when no value follows.
+//
+// A quoted value runs to its closing quote or the end of the line, and a quote
+// inside an unquoted value is just a character of it. A value that opens a
+// bracket runs to the matching close by depth, or the end of the line, so a
+// nested list is taken whole and a marker an earlier rule left is never
+// half-matched. Any other value belongs to a credential name: it runs to white
+// space, so a value that holds ; , or & is removed whole instead of half, with
+// the query string's next & the one exception (query), where the parameters
+// after it must survive.
+func assignmentValue(s string, pos int, query bool) (end int, quoted bool) {
+	if pos >= len(s) {
+		return pos, false
+	}
+	switch q := s[pos]; q {
+	case '"', '\'':
+		for i := pos + 1; i < len(s); i++ {
+			switch {
+			case s[i] == '\\' && q == '"':
+				i++
+			case s[i] == q:
+				if i == pos+1 {
+					return pos, false // an empty value holds nothing
+				}
+				return i + 1, true
+			case s[i] == '\n' || s[i] == '\r':
+				return i, false // an unterminated quote still hides its value
+			}
+		}
+		return len(s), false
+	case '[', '(', '{':
+		closing := closingBracket[q]
+		depth := 0
+		for i := pos; i < len(s); i++ {
+			switch {
+			case s[i] == q:
+				depth++
+			case s[i] == closing:
+				if depth--; depth == 0 {
+					return i + 1, false
+				}
+			case s[i] == '\n' || s[i] == '\r':
+				return i, false // a bracket value ends with its line
+			}
+		}
+		return len(s), false
+	}
+	for i := pos; i < len(s); i++ {
+		switch s[i] {
+		case ' ', '\t', '\r', '\n':
+			return i, false
+		case '&':
+			if query {
+				return i, false
+			}
+		}
+	}
+	return len(s), false
+}
+
+// closingBracket pairs the bracket a value may open in with the one that ends
+// it.
+var closingBracket = map[byte]byte{'[': ']', '(': ')', '{': '}'}
 
 // scrubLongTokens redacts the long runs that are key material and keeps the
 // ones that are ordinary text, deciding each with the text that precedes it.
@@ -109,11 +287,15 @@ func scrubLongTokens(s string) string {
 // path, a slug, an identifier or a commit id; before is the text ahead of it.
 // A hex run is a commit id only at exactly 40 or 64 digits and only when no
 // credential word directly precedes it: "key 1a2b..." names a key, and a hex
-// run of any other length is key material. Anything else is key material when
-// it mixes the classes: 40 characters of one case (a hyphenated slug, a
-// lowercase path) are ordinary history text, and redacting them would take
-// real query words out of the measurement.
+// run of any other length is key material. A credential word glued to a
+// commit-shaped hex run names a key too (token0123...). Anything else is key
+// material when it mixes the classes: 40 characters of one case (a hyphenated
+// slug, a lowercase path) are ordinary history text, and redacting them would
+// take real query words out of the measurement.
 func redactToken(s, before string) bool {
+	if credentialGluedHex(s) {
+		return true
+	}
 	if isHex(s) {
 		if commitID(s) {
 			return credentialBefore.MatchString(before)
@@ -134,6 +316,25 @@ func redactToken(s, before string) bool {
 	return upper && lower && digit
 }
 
+// gluedCredentialWords are the credential words a long run can start with,
+// longest first so a plural is tested before its singular.
+var gluedCredentialWords = []string{
+	"credentials", "credential", "passwords", "password", "passwd",
+	"secrets", "secret", "tokens", "token", "keys", "key", "auth",
+}
+
+// credentialGluedHex reports whether s is a credential word glued to a bare 40
+// or 64 digit hex value: token0123... names a token, not a commit id.
+func credentialGluedHex(s string) bool {
+	lower := strings.ToLower(s)
+	for _, word := range gluedCredentialWords {
+		if strings.HasPrefix(lower, word) && commitID(s[len(word):]) {
+			return true
+		}
+	}
+	return false
+}
+
 // isHex reports whether s is only hex digits.
 func isHex(s string) bool {
 	if s == "" {
@@ -149,57 +350,164 @@ func isHex(s string) bool {
 	return true
 }
 
-// credentialWords are the whole words that make a key a credential.
-var credentialWords = map[string]bool{
-	"key": true, "token": true, "secret": true, "password": true, "passwd": true, "credential": true,
-}
-
-// redactColonForm rewrites the value of one colonAssignment match when its key
-// holds a credential word as a whole word, and returns the match unchanged
-// otherwise.
-func redactColonForm(m string) string {
-	sm := colonAssignment.FindStringSubmatch(m)
-	if sm == nil || !credentialKey(sm[2]) {
-		return m
+// credentialName reports whether a field name names a credential, however its
+// words are separated: api_token, APIKey, db.password, apikey.
+//
+// A name made of a credential word and a counter is a count and is kept, and a
+// name with no credential word at all (keyboard, monkey, passwordless) is a
+// word that happens to hold the letters; every other shape holding a
+// credential word is redacted.
+func credentialName(name string) bool {
+	words := nameWords(name)
+	if len(words) == 0 {
+		return false
 	}
-	value := "[redacted]"
-	if strings.HasPrefix(sm[4], `"`) {
-		value = `"[redacted]"`
-	} else if strings.HasPrefix(sm[4], "'") {
-		value = "'[redacted]'"
+	if countedName(words) {
+		return false
 	}
-	return sm[1] + sm[2] + sm[3] + ": " + value
-}
-
-// credentialKey reports whether a key holds a credential word as a whole word:
-// the key split on _ - . and on camelCase humps, so x-api-key, apiKey and
-// API_KEY are credentials and tokens_used, passwordless and keyboard are not.
-func credentialKey(key string) bool {
-	var words []string
-	var cur []rune
-	flush := func() {
-		if len(cur) > 0 {
-			words = append(words, strings.ToLower(string(cur)))
-			cur = cur[:0]
-		}
+	if len(words) == 1 {
+		return compoundCredentialNames[words[0]] || credentialWords[words[0]] || keyWords[words[0]]
 	}
-	runes := []rune(key)
-	for i, r := range runes {
-		switch {
-		case r == '_' || r == '-' || r == '.':
-			flush()
-		case unicode.IsUpper(r) && i > 0 && unicode.IsLower(runes[i-1]):
-			flush()
-			cur = append(cur, r)
-		default:
-			cur = append(cur, r)
-		}
-	}
-	flush()
 	for _, w := range words {
-		if credentialWords[w] {
+		if credentialWords[w] || keyWords[w] || compoundCredentialNames[w] {
 			return true
 		}
+	}
+	return false
+}
+
+// nameWords splits a field name on non-alphanumeric runes and at camelCase
+// boundaries, returning lower-case words.
+func nameWords(name string) []string {
+	chunks := strings.FieldsFunc(name, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+	var words []string
+	for _, chunk := range chunks {
+		start := 0
+		runes := []rune(chunk)
+		for i := 1; i < len(runes); i++ {
+			prev, cur := runes[i-1], runes[i]
+			boundary := unicode.IsLower(prev) && unicode.IsUpper(cur)
+			if !boundary && unicode.IsUpper(prev) && unicode.IsUpper(cur) && i+1 < len(runes) && unicode.IsLower(runes[i+1]) {
+				boundary = true
+			}
+			if boundary {
+				words = append(words, strings.ToLower(string(runes[start:i])))
+				start = i
+			}
+		}
+		words = append(words, strings.ToLower(string(runes[start:])))
+	}
+	return words
+}
+
+// credentialWords name a credential on their own; a field name that contains
+// one of them as a word holds a credential. A bare "key" is a credential too
+// (keyWords): a map key or cache key loses its value to a marker, which is the
+// cost of never letting a secret named "key" leave the machine.
+var credentialWords = map[string]bool{
+	"credential":  true,
+	"credentials": true,
+	"passwd":      true,
+	"password":    true,
+	"passwords":   true,
+	"secret":      true,
+	"secrets":     true,
+	"token":       true,
+	"tokens":      true,
+}
+
+// compoundCredentialNames catch a run-together name ("apikey", "authtoken")
+// whose words never got separated. The list is explicit because a suffix test
+// would claim "monkey" for ending in "key".
+var compoundCredentialNames = map[string]bool{
+	"accesskey":       true,
+	"apisecret":       true,
+	"apitoken":        true,
+	"authsecret":      true,
+	"bearertoken":     true,
+	"clientkey":       true,
+	"encryptionkey":   true,
+	"secretaccesskey": true,
+	"sessiontoken":    true,
+	"signingsecret":   true,
+	"sshkey":          true,
+	"webhooksecret":   true,
+	"accesstoken":     true,
+	"apikey":          true,
+	"apikeys":         true,
+	"appsecret":       true,
+	"authkey":         true,
+	"authtoken":       true,
+	"clientsecret":    true,
+	"dbpassword":      true,
+	"idtoken":         true,
+	"masterkey":       true,
+	"passphrase":      true,
+	"privatekey":      true,
+	"refreshtoken":    true,
+	"secretkey":       true,
+	"signingkey":      true,
+	"userpassword":    true,
+}
+
+// keyWords name a key: "key", "keys" and any name that holds one as a word
+// ("api_key", "secret-key") are credentials.
+var keyWords = map[string]bool{"key": true, "keys": true}
+
+// counterWords count something rather than hold it. A name built from a
+// credential word plus one of these is a quantity ("tokens_used", "maxTokens",
+// "input_tokens"), not a secret, so redacting it would replace signal with a
+// marker.
+var counterWords = map[string]bool{
+	"budget":     true,
+	"completion": true,
+	"count":      true,
+	"counts":     true,
+	"input":      true,
+	"len":        true,
+	"length":     true,
+	"limit":      true,
+	"limits":     true,
+	"max":        true,
+	"min":        true,
+	"num":        true,
+	"number":     true,
+	"output":     true,
+	"prompt":     true,
+	"size":       true,
+	"total":      true,
+	"used":       true,
+}
+
+// tokenWords are the credential words a counter may count.
+var tokenWords = map[string]bool{"token": true, "tokens": true}
+
+// countedName reports whether words name a quantity: a counter word directly
+// beside a token word ("token_count", "maxTokens", "input_tokens"). The
+// counter has to touch the token word it counts, and every other credential
+// word in the name has to be a token word too: a key word, another credential
+// word or a run-together credential name makes it a credential again
+// ("max_key", "api_key_len", "secret_tokens_count").
+func countedName(words []string) bool {
+	for i, w := range words {
+		if !tokenWords[w] {
+			continue
+		}
+		adjacent := (i > 0 && counterWords[words[i-1]]) || (i+1 < len(words) && counterWords[words[i+1]])
+		if !adjacent {
+			continue
+		}
+		for _, other := range words {
+			if tokenWords[other] || counterWords[other] {
+				continue
+			}
+			if credentialWords[other] || keyWords[other] || compoundCredentialNames[other] {
+				return false
+			}
+		}
+		return true
 	}
 	return false
 }

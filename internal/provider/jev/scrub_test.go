@@ -93,6 +93,191 @@ var scrubCases = []struct {
 		want: "timeout=30 seconds",
 	},
 	{
+		rule: "NAME=value: a bare key",
+		in:   "key=cache-key-1",
+		want: "key=[redacted]",
+	},
+	{
+		rule: "NAME=value: keyboard is not a key",
+		in:   "keyboard=us",
+		want: "keyboard=us",
+	},
+	{
+		rule: "NAME=value: a run-together name",
+		in:   "apikey=abc123",
+		want: "apikey=[redacted]",
+	},
+	{
+		rule: "NAME=value: a plural name",
+		in:   "DB_SECRETS=hunter2",
+		want: "DB_SECRETS=[redacted]",
+	},
+	{
+		rule: "NAME=value: a counted name is a quantity",
+		in:   "tokens_used=42 max_tokens=4096 token_count: 12",
+		want: "tokens_used=42 max_tokens=4096 token_count: 12",
+	},
+	{
+		rule: "NAME=value: a counter beside another credential word",
+		in:   "secret_count=2",
+		want: "secret_count=[redacted]",
+	},
+	{
+		rule: "NAME=value: a counter beside a bare key is still a credential",
+		in:   "max_key=abc123 api_key_len=32 key_count=3",
+		want: "max_key=[redacted] api_key_len=[redacted] key_count=[redacted]",
+	},
+	{
+		rule: "NAME=value: a counter beside a run-together credential name is still a credential",
+		in:   "apikey_count=5",
+		want: "apikey_count=[redacted]",
+	},
+	{
+		rule: "NAME=value: a counted camelCase token is a quantity",
+		in:   "maxTokens=4096",
+		want: "maxTokens=4096",
+	},
+	{
+		rule: "NAME=value: each run-together credential name is redacted",
+		in:   "accesskey=a1 authtoken=a2 clientsecret=a3 sessiontoken=a4 webhooksecret=a5",
+		want: "accesskey=[redacted] authtoken=[redacted] clientsecret=[redacted] sessiontoken=[redacted] webhooksecret=[redacted]",
+	},
+	{
+		rule: "NAME=value: a run-together name ending in key is not a suffix match",
+		in:   "monkey=x turkey=1 keyboard=us",
+		want: "monkey=x turkey=1 keyboard=us",
+	},
+	{
+		rule: "NAME=value: an unquoted value runs past a stray quote",
+		in:   `password=abc"def ghi`,
+		want: "password=[redacted] ghi",
+	},
+	{
+		rule: "NAME=value after a CLI flag",
+		in:   "run --api-key=abcd1234efgh --token=zzzz9999",
+		want: "run --api-key=[redacted] --token=[redacted]",
+	},
+	{
+		rule: "NAME=value in a query string",
+		in:   "GET /v1/items?id=7&api_key=abcd1234efgh&page=2",
+		want: "GET /v1/items?id=7&api_key=[redacted]&page=2",
+	},
+	{
+		rule: "NAME=value in a query string: a name that is not a credential",
+		in:   "GET /v1/items?id=7&page=2",
+		want: "GET /v1/items?id=7&page=2",
+	},
+	{
+		rule: "colon form: a JSON password",
+		in:   `"password": "hunter2"`,
+		want: `"password": "[redacted]"`,
+	},
+	{
+		rule: "colon form: an api key header",
+		in:   "X-Api-Key: 0123456789abcdef0123456789abcdef",
+		want: "X-Api-Key: [redacted]",
+	},
+	{
+		rule: "NAME=value: an empty value holds nothing",
+		in:   `password=""`,
+		want: `password=""`,
+	},
+	{
+		rule: "NAME=value: an assignment with no value",
+		in:   "token=",
+		want: "token=",
+	},
+	{
+		rule: "NAME=value: an escaped quote inside the value",
+		in:   `password="a\"b"`,
+		want: `password="[redacted]"`,
+	},
+	{
+		rule: "NAME=value: an unterminated quote hides its value",
+		in:   `password="abc123`,
+		want: "password=[redacted]",
+	},
+	{
+		rule: "NAME=value: an unterminated quote ends at the newline",
+		in:   "password=\"abc\nnext=1",
+		want: "password=[redacted]\nnext=1",
+	},
+	{
+		rule: "NAME=value: a bracket value is taken whole",
+		in:   "key=[unclosed",
+		want: "key=[redacted]",
+	},
+	{
+		rule: "NAME=value: a later assignment inside a replaced value is skipped",
+		in:   "password=(key=1)",
+		want: "password=[redacted]",
+	},
+	{
+		rule: "NAME=value: a bracketed value is taken to its matching close",
+		in:   "key=[outer [inner] tail]",
+		want: "key=[redacted]",
+	},
+	{
+		rule: "NAME=value: an unquoted credential value runs past a semicolon and a comma",
+		in:   "password=ab;cd,ef ghi",
+		want: "password=[redacted] ghi",
+	},
+	{
+		rule: "NAME=value in a query string: the next & still ends the value",
+		in:   "GET /v1/items?api_key=ab;cd&page=2",
+		want: "GET /v1/items?api_key=[redacted]&page=2",
+	},
+	{
+		rule: "NAME=value: a credential name that follows another name's separator",
+		in:   "x=1;password=2 a=b,token=c next=secret=y",
+		want: "x=1;password=[redacted] a=b,token=[redacted] next=secret=[redacted]",
+	},
+	{
+		rule: "colon form: a value on the next indented line",
+		in:   "password:\n  hunter2",
+		want: "password:\n  [redacted]",
+	},
+	{
+		rule: "colon form: a mapping nested under a credential key is redacted whole, every child's value",
+		in:   "credentials:\n  user: alice\n  pass: hunter2",
+		want: "credentials:\n  [redacted]",
+	},
+	{
+		rule: "colon form: the nested block stops at the first dedented line, which keeps its own value",
+		in:   "secrets:\n  db:\n    host: h\n    password: p\nnext: ok",
+		want: "secrets:\n  [redacted]\nnext: ok",
+	},
+	{
+		rule: "colon form: the nested block stops at a blank line and a CRLF line end is kept",
+		in:   "credentials:\r\n  user: alice\r\n\r\nmore: text",
+		want: "credentials:\r\n  [redacted]\r\n\r\nmore: text",
+	},
+	{
+		rule: "colon form: a mapping under a name that is not a credential is kept",
+		in:   "config:\n  user: alice\n  mode: fast",
+		want: "config:\n  user: alice\n  mode: fast",
+	},
+	{
+		rule: "colon form: a continuation line needs indentation, so the next name keeps its own value",
+		in:   "password:\nnext_key: x",
+		want: "password:\nnext_key: [redacted]",
+	},
+	{
+		rule: "colon form: an equals sign never continues onto the next line",
+		in:   "token=\nabc",
+		want: "token=\nabc",
+	},
+	{
+		rule: "NAME=value: a counter word apart from the token word does not exempt the name",
+		in:   "max_session_tokens=5",
+		want: "max_session_tokens=[redacted]",
+	},
+	{
+		rule: "NAME=value: a counter beside another credential word is a credential",
+		in:   "secret_tokens_count_leak=1",
+		want: "secret_tokens_count_leak=[redacted]",
+	},
+	{
 		rule: "long token",
 		in:   "session c2VjcmV0LXZhbHVlLXRoYXQtaXMtZm9ydHktY2hhcnMtbG9uZw== here",
 		want: "session [redacted token] here",
@@ -143,6 +328,21 @@ var scrubCases = []struct {
 		want: "TOKEN=[redacted]",
 	},
 	{
+		rule: "long token: a hex value after a credential word",
+		in:   "token: 0123456789abcdef0123456789abcdef01234567",
+		want: "token: [redacted]",
+	},
+	{
+		rule: "long token: a hex run glued to a credential word",
+		in:   "token0123456789abcdef0123456789abcdef01234567",
+		want: "[redacted token]",
+	},
+	{
+		rule: "long token: a commit id is kept whatever the run beside it",
+		in:   "keyboard 0123456789abcdef0123456789abcdef01234567",
+		want: "keyboard 0123456789abcdef0123456789abcdef01234567",
+	},
+	{
 		rule: "email address",
 		in:   "write to alice@example.com for access",
 		want: "write to [redacted email] for access",
@@ -161,6 +361,21 @@ var scrubCases = []struct {
 		rule: "home directory: a relative path",
 		in:   "src/hm is relative",
 		want: "src/hm is relative",
+	},
+	{
+		rule: "home directory in backticks, brackets and a file url",
+		in:   "see `/Users/lucy/app` and [/home/lucy/x] and file:///Users/lucy/y and <</Users/lucy/z>",
+		want: "see `/~/app` and [/~/x] and file:///~/y and <</~/z>",
+	},
+	{
+		rule: "home directory: a non-ASCII account name is removed whole",
+		in:   "open /Users/josé/app now",
+		want: "open /~/app now",
+	},
+	{
+		rule: "home directory: a url's /home/ segment is not one",
+		in:   "https://example.com/home/alice/repo",
+		want: "https://example.com/home/alice/repo",
 	},
 }
 
@@ -187,7 +402,8 @@ func TestScrubIsIdempotent(t *testing.T) {
 // mustRedact is the sync fixture between this copy of the rule list and
 // gastown's internal/jev/scrub: both tests carry the same list, so a rule that
 // goes missing from either copy turns a row red in that copy. Keep the two
-// lists identical when either changes.
+// lists identical when either changes. The newline-separator and bracket-depth
+// rows are newer than gastown's copy, which is being ported after this change.
 var mustRedact = []string{
 	"-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk=\n-----END OPENSSH PRIVATE KEY-----",
 	"Authorization: Bearer abc123def456ghi",
@@ -197,9 +413,19 @@ var mustRedact = []string{
 	"the key is sk-proj-abcdefghijklmnopqrstuvwxyz.",
 	"export GITHUB=ghp_0123456789abcdefghijklmnopqrstuvwx",
 	"JEV_API_KEY=abc123",
+	"key=cache-key-1",
+	"run --api-key=abcd1234efgh",
+	"GET /v1/items?id=7&api_key=abcd1234efgh&page=2",
 	"session c2VjcmV0LXZhbHVlLXRoYXQtaXMtZm9ydHktY2hhcnMtbG9uZw== here",
+	"token0123456789abcdef0123456789abcdef01234567",
+	"token: 0123456789abcdef0123456789abcdef01234567",
 	"write to alice@example.com for access",
 	"see /Users/alice/src/hm/README.md",
+	"open /Users/josé/app now",
+	"password:\n  hunter2",
+	"credentials:\n  user: alice\n  pass: hunter2",
+	"password=ab;cd,ef ghi",
+	"key=[outer [inner] tail]",
 }
 
 func TestScrubSyncFixture(t *testing.T) {

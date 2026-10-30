@@ -29,6 +29,7 @@ import (
 
 	"github.com/sloanahrens/history-man/internal/config"
 	"github.com/sloanahrens/history-man/internal/model"
+	"github.com/sloanahrens/history-man/internal/source/beads"
 )
 
 // Block markers. land's defuseMarkers rewrites any of these that turn up
@@ -172,8 +173,13 @@ func (v *Verdicts) loadNotes(ctx context.Context, root config.Root) (map[string]
 		if err != nil {
 			return nil, err
 		}
+		// The installed bd may print the payload bare or wrap it in a
+		// schema_version envelope; the beads source reads both through the same
+		// unwrap, and so must this reader (hm-y0u). A page that carries a
+		// pagination block is refused there, so a truncated listing never reads
+		// as the whole and tombstones the reviews it omits.
 		var rows []beadRow
-		if err := json.Unmarshal(raw, &rows); err != nil {
+		if err := json.Unmarshal(beads.UnwrapEnvelope(raw), &rows); err != nil {
 			return nil, fmt.Errorf("bd list json in %s: %w", root.Path, err)
 		}
 		for _, r := range rows {

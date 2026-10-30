@@ -16,8 +16,9 @@ const bareList = `[{"id":"gt-1","updated_at":"2026-09-10T10:00:00Z"},` +
 const envelopedList = `{"schema_version":1,"data":[{"id":"gt-1","updated_at":"2026-09-10T10:00:00Z"},` +
 	`{"id":"gt-2","updated_at":"2026-09-11T10:00:00Z"}]}`
 
-// A truncated page carries a pagination block beside data; the payload is still
-// the data field.
+// A truncated page carries a pagination block beside data. It must be refused,
+// never unwrapped: a partial listing read as the whole would tombstone every
+// stored id it omits.
 const envelopedListPaged = `{"schema_version":1,"data":[{"id":"gt-1","updated_at":"2026-09-10T10:00:00Z"},` +
 	`{"id":"gt-2","updated_at":"2026-09-11T10:00:00Z"}],"pagination":{"total":2,"limit":2,"offset":0,"has_more":false}}`
 
@@ -27,7 +28,6 @@ func TestListReadsBareAndEnvelopedResultAlike(t *testing.T) {
 	for _, tc := range []struct{ name, body string }{
 		{"bare", bareList},
 		{"enveloped", envelopedList},
-		{"enveloped with pagination", envelopedListPaged},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b, root := fakeAt(t, map[string]string{"list.json": tc.body})
@@ -61,7 +61,6 @@ func TestFetchReadsBareAndEnvelopedResultAlike(t *testing.T) {
 	for _, tc := range []struct{ name, body string }{
 		{"bare", bareShow},
 		{"enveloped", envelopedShow},
-		{"enveloped with pagination", envelopedShowPaged},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b, root := fakeAt(t, map[string]string{"show_gt-1.json": tc.body})
@@ -89,6 +88,9 @@ func TestListRejectsObjectThatIsNotAnEnvelope(t *testing.T) {
 		{"only a data key", `{"data":[{"id":"gt-1","updated_at":"2026-09-10T10:00:00Z"}]}`},
 		{"schema_version without data", `{"schema_version":1}`},
 		{"an extra top-level key", `{"schema_version":1,"data":[],"warning":"x"}`},
+		{"a pagination block", envelopedListPaged},
+		{"data null", `{"schema_version":1,"data":null}`},
+		{"data an object", `{"schema_version":1,"data":{"id":"gt-1"}}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b, root := fakeAt(t, map[string]string{"list.json": tc.body})
@@ -108,6 +110,9 @@ func TestFetchRejectsObjectThatIsNotAnEnvelope(t *testing.T) {
 		{"only a data key", `{"data":[{"id":"gt-1","title":"t","updated_at":"2026-09-10T10:00:00Z"}]}`},
 		{"schema_version without data", `{"schema_version":1}`},
 		{"an extra top-level key", `{"schema_version":1,"data":[{"id":"gt-1"}],"warning":"x"}`},
+		{"a pagination block", envelopedShowPaged},
+		{"data null", `{"schema_version":1,"data":null}`},
+		{"data an object", `{"schema_version":1,"data":{"id":"gt-1"}}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b, root := fakeAt(t, map[string]string{"show_gt-1.json": tc.body})

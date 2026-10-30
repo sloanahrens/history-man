@@ -304,10 +304,11 @@ func TestEvalCLIBaselineBD(t *testing.T) {
 }
 
 // bd 0.x printed a --json result bare; the bd of be-bxjn wraps it as
-// {"schema_version": N, "data": <payload>}, with a pagination block beside data
-// on a truncated page. --baseline bd must score a rig the same on either, or
-// the baseline silently scores 0 the day the host's bd is upgraded. An object
-// that is not an envelope is a broken baseline (exit 2), not a miss.
+// {"schema_version": N, "data": <payload>}. --baseline bd must score a rig the
+// same on either, or the baseline silently scores 0 the day the host's bd is
+// upgraded. An object that is not a complete envelope, including one with a
+// pagination block (a truncated page), is a broken baseline (exit 2), not a
+// miss.
 func TestEvalCLIBaselineBDAcceptsBothResultShapes(t *testing.T) {
 	// --baseline bd reads no store and embeds nothing, so this test needs no
 	// database: a town_root with one rig is all config.Roots needs to name the
@@ -342,7 +343,6 @@ func TestEvalCLIBaselineBDAcceptsBothResultShapes(t *testing.T) {
 	for _, tc := range []struct{ name, body string }{
 		{"bare", `[{"id":"gt-1"}]`},
 		{"enveloped", `{"schema_version":1,"data":[{"id":"gt-1"}]}`},
-		{"enveloped with pagination", `{"schema_version":1,"data":[{"id":"gt-1"}],"pagination":{"total":1,"limit":1,"offset":0,"has_more":false}}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := os.WriteFile(out, []byte(tc.body), 0o644); err != nil {
@@ -355,12 +355,21 @@ func TestEvalCLIBaselineBDAcceptsBothResultShapes(t *testing.T) {
 			}
 		})
 	}
-	if err := os.WriteFile(out, []byte(`{"data":[{"id":"gt-1"}]}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	var stdout, errb bytes.Buffer
-	if code := Run([]string{"eval", "--baseline", "bd", "--golden", p}, &stdout, &errb); code != 2 {
-		t.Fatalf("an object that only carries a data key is not a bd result: exit %d", code)
+	for _, tc := range []struct{ name, body string }{
+		{"only a data key", `{"data":[{"id":"gt-1"}]}`},
+		{"a pagination block", `{"schema_version":1,"data":[{"id":"gt-1"}],"pagination":{"total":1,"limit":1,"offset":0,"has_more":false}}`},
+		{"data null", `{"schema_version":1,"data":null}`},
+		{"data an object", `{"schema_version":1,"data":{"id":"gt-1"}}`},
+	} {
+		t.Run("broken: "+tc.name, func(t *testing.T) {
+			if err := os.WriteFile(out, []byte(tc.body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			var stdout, errb bytes.Buffer
+			if code := Run([]string{"eval", "--baseline", "bd", "--golden", p}, &stdout, &errb); code != 2 {
+				t.Fatalf("%s is not a bd result: exit %d", tc.name, code)
+			}
+		})
 	}
 }
 

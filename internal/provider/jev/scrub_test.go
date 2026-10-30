@@ -93,6 +93,96 @@ var scrubCases = []struct {
 		want: "timeout=30 seconds",
 	},
 	{
+		rule: "NAME=value: a bare key",
+		in:   "key=cache-key-1",
+		want: "key=[redacted]",
+	},
+	{
+		rule: "NAME=value: keyboard is not a key",
+		in:   "keyboard=us",
+		want: "keyboard=us",
+	},
+	{
+		rule: "NAME=value: a run-together name",
+		in:   "apikey=abc123",
+		want: "apikey=[redacted]",
+	},
+	{
+		rule: "NAME=value: a plural name",
+		in:   "DB_SECRETS=hunter2",
+		want: "DB_SECRETS=[redacted]",
+	},
+	{
+		rule: "NAME=value: a counted name is a quantity",
+		in:   "tokens_used=42 max_tokens=4096 token_count: 12",
+		want: "tokens_used=42 max_tokens=4096 token_count: 12",
+	},
+	{
+		rule: "NAME=value: a counter beside another credential word",
+		in:   "secret_count=2",
+		want: "secret_count=[redacted]",
+	},
+	{
+		rule: "NAME=value after a CLI flag",
+		in:   "run --api-key=abcd1234efgh --token=zzzz9999",
+		want: "run --api-key=[redacted] --token=[redacted]",
+	},
+	{
+		rule: "NAME=value in a query string",
+		in:   "GET /v1/items?id=7&api_key=abcd1234efgh&page=2",
+		want: "GET /v1/items?id=7&api_key=[redacted]&page=2",
+	},
+	{
+		rule: "NAME=value in a query string: a name that is not a credential",
+		in:   "GET /v1/items?id=7&page=2",
+		want: "GET /v1/items?id=7&page=2",
+	},
+	{
+		rule: "colon form: a JSON password",
+		in:   `"password": "hunter2"`,
+		want: `"password": "[redacted]"`,
+	},
+	{
+		rule: "colon form: an api key header",
+		in:   "X-Api-Key: 0123456789abcdef0123456789abcdef",
+		want: "X-Api-Key: [redacted]",
+	},
+	{
+		rule: "NAME=value: an empty value holds nothing",
+		in:   `password=""`,
+		want: `password=""`,
+	},
+	{
+		rule: "NAME=value: an assignment with no value",
+		in:   "token=",
+		want: "token=",
+	},
+	{
+		rule: "NAME=value: an escaped quote inside the value",
+		in:   `password="a\"b"`,
+		want: `password="[redacted]"`,
+	},
+	{
+		rule: "NAME=value: an unterminated quote hides its value",
+		in:   `password="abc123`,
+		want: "password=[redacted]",
+	},
+	{
+		rule: "NAME=value: an unterminated quote ends at the newline",
+		in:   "password=\"abc\nnext=1",
+		want: "password=[redacted]\nnext=1",
+	},
+	{
+		rule: "NAME=value: a bracket value is taken whole",
+		in:   "key=[unclosed",
+		want: "key=[redacted]",
+	},
+	{
+		rule: "NAME=value: a later assignment inside a replaced value is skipped",
+		in:   "password=(key=1)",
+		want: "password=[redacted])",
+	},
+	{
 		rule: "long token",
 		in:   "session c2VjcmV0LXZhbHVlLXRoYXQtaXMtZm9ydHktY2hhcnMtbG9uZw== here",
 		want: "session [redacted token] here",
@@ -143,6 +233,21 @@ var scrubCases = []struct {
 		want: "TOKEN=[redacted]",
 	},
 	{
+		rule: "long token: a hex value after a credential word",
+		in:   "token: 0123456789abcdef0123456789abcdef01234567",
+		want: "token: [redacted]",
+	},
+	{
+		rule: "long token: a hex run glued to a credential word",
+		in:   "token0123456789abcdef0123456789abcdef01234567",
+		want: "[redacted token]",
+	},
+	{
+		rule: "long token: a commit id is kept whatever the run beside it",
+		in:   "keyboard 0123456789abcdef0123456789abcdef01234567",
+		want: "keyboard 0123456789abcdef0123456789abcdef01234567",
+	},
+	{
 		rule: "email address",
 		in:   "write to alice@example.com for access",
 		want: "write to [redacted email] for access",
@@ -161,6 +266,21 @@ var scrubCases = []struct {
 		rule: "home directory: a relative path",
 		in:   "src/hm is relative",
 		want: "src/hm is relative",
+	},
+	{
+		rule: "home directory in backticks, brackets and a file url",
+		in:   "see `/Users/lucy/app` and [/home/lucy/x] and file:///Users/lucy/y and <</Users/lucy/z>",
+		want: "see `/~/app` and [/~/x] and file:///~/y and <</~/z>",
+	},
+	{
+		rule: "home directory: a non-ASCII account name is removed whole",
+		in:   "open /Users/josé/app now",
+		want: "open /~/app now",
+	},
+	{
+		rule: "home directory: a url's /home/ segment is not one",
+		in:   "https://example.com/home/alice/repo",
+		want: "https://example.com/home/alice/repo",
 	},
 }
 
@@ -197,9 +317,15 @@ var mustRedact = []string{
 	"the key is sk-proj-abcdefghijklmnopqrstuvwxyz.",
 	"export GITHUB=ghp_0123456789abcdefghijklmnopqrstuvwx",
 	"JEV_API_KEY=abc123",
+	"key=cache-key-1",
+	"run --api-key=abcd1234efgh",
+	"GET /v1/items?id=7&api_key=abcd1234efgh&page=2",
 	"session c2VjcmV0LXZhbHVlLXRoYXQtaXMtZm9ydHktY2hhcnMtbG9uZw== here",
+	"token0123456789abcdef0123456789abcdef01234567",
+	"token: 0123456789abcdef0123456789abcdef01234567",
 	"write to alice@example.com for access",
 	"see /Users/alice/src/hm/README.md",
+	"open /Users/josé/app now",
 }
 
 func TestScrubSyncFixture(t *testing.T) {

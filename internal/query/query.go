@@ -174,6 +174,12 @@ func rerankAndCut(ctx context.Context, d Deps, text string, fused []store.Scored
 		// every one of them mid-query. Not an empty answer — ask again.
 		return nil, fmt.Errorf("all %d candidates changed during the query; retry", len(fused))
 	}
+	if d.Reranker == nil {
+		// No reranker configured (eval with none, a caller that measures the
+		// retrievers alone): the fused order is the answer, through the same
+		// unreranked path a rerank that missed its deadline takes.
+		return degraded(d, hits, fused, limit), nil
+	}
 	scores, err := d.rerank(ctx, text, passages)
 	switch {
 	case errors.Is(err, errNoSlot), errors.Is(err, errRerankOverrun):

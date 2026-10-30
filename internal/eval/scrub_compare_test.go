@@ -45,11 +45,15 @@ func secretBead(t *testing.T, s *store.Store) {
 // otherwise, so the answer is exactly the passages carrying the query, and a
 // passage that lost it in scrubbing falls below min_score. scrub makes it the
 // scrubbed reranker: the same rule jev.Reranker applies before it posts.
-type containsReranker struct{ scrub bool }
+type containsReranker struct {
+	scrub bool
+	calls int
+}
 
-func (r containsReranker) Model() string { return "contains" }
+func (r *containsReranker) Model() string { return "contains" }
 
-func (r containsReranker) Rerank(_ context.Context, q string, docs []string) ([]float64, error) {
+func (r *containsReranker) Rerank(_ context.Context, q string, docs []string) ([]float64, error) {
+	r.calls++
 	if r.scrub {
 		q = jev.Scrub(q)
 	}
@@ -68,19 +72,25 @@ func (r containsReranker) Rerank(_ context.Context, q string, docs []string) ([]
 // RunCompare runs the same cases over the same index twice and reports both
 // recalls and how many cases changed. The password case is the one that does:
 // unscrubbed the query finds gt-4, and scrubbed the passage no longer holds
-// the word the query asked for, so the case loses its hit.
+// the word the query asked for, so the case loses its hit. Both runs go
+// through a reranker — plain is the unscrubbed one — so the comparison really
+// is scrubbed against unscrubbed rerank requests.
 func TestEvalScrubCompare(t *testing.T) {
 	s := testdb.New(t)
 	testdb.Seed(t, s)
 	secretBead(t, s)
-	d := query.Deps{Store: s, Embedder: testdb.SeedEmbedder(), MinScore: 0.05}
+	plain, scrub := &containsReranker{}, &containsReranker{scrub: true}
+	d := query.Deps{Store: s, Embedder: testdb.SeedEmbedder(), Reranker: plain, MinScore: 0.05}
 	cases := []Case{
 		{Query: "hunter2", Expected: []string{"gt-4"}, Line: 1},
 		{Query: "witness patrol", Expected: []string{"gt-2"}, Line: 2},
 	}
-	cmp, err := RunCompare(context.Background(), d, containsReranker{scrub: true}, cases, 6, nil)
+	cmp, err := RunCompare(context.Background(), d, scrub, cases, 6, nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if plain.calls == 0 || scrub.calls == 0 {
+		t.Fatalf("both runs must rerank: plain %d calls, scrubbed %d", plain.calls, scrub.calls)
 	}
 	if cmp.Plain.MeanRecall != 1 {
 		t.Errorf("unscrubbed mean recall@%d = %.2f, want 1.00: %+v", cmp.Plain.K, cmp.Plain.MeanRecall, cmp.Plain.Cases)
@@ -118,9 +128,10 @@ func TestCompareSummary(t *testing.T) {
 func TestEvalScrubCompareUnchanged(t *testing.T) {
 	s := testdb.New(t)
 	testdb.Seed(t, s)
-	d := query.Deps{Store: s, Embedder: testdb.SeedEmbedder(), MinScore: 0.05}
+	plain, scrub := &containsReranker{}, &containsReranker{scrub: true}
+	d := query.Deps{Store: s, Embedder: testdb.SeedEmbedder(), Reranker: plain, MinScore: 0.05}
 	cases := []Case{{Query: "witness patrol", Expected: []string{"gt-2"}, Line: 1}}
-	cmp, err := RunCompare(context.Background(), d, containsReranker{scrub: true}, cases, 6, nil)
+	cmp, err := RunCompare(context.Background(), d, scrub, cases, 6, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

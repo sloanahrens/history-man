@@ -81,16 +81,19 @@ the gate: run it weekly to check that Jev still earns its place.
 **Scrubbing before Jev.** `"scrub": true` in the rerank block rewrites the query and every
 passage before they are posted: private key blocks, Authorization and Bearer values, URL user
 info, JWTs, vendor key prefixes (`sk-`, `ghp_`), `NAME=value` assignments whose name holds
-key/token/secret/password/credential, hex or base64 runs of 40+ characters (a bare 40 or 64
-character commit id is kept), email addresses, and home directories (`/Users/<name>`,
-`/home/<name>` become `/~`). It is off by default, and with it off the request bytes are what
-they always were. The switch is only read for the hosted provider: a llamacpp block, local
-either way, ignores it. `hm eval -k 6 --scrub-compare` runs the golden set twice on the same
-index, unscrubbed and scrubbed, and prints both recall lines and how many cases changed rank —
-no query or passage text — which is the measurement that decides whether to turn it on. It
-refuses a local rerank block, where there is nothing to scrub, and it also refuses a run whose
-rerank calls were answered by the `jev+llamacpp` fallback, since the local fallback never sees
-the switch and two fallback runs would read as a free switch.
+key/token/secret/password/credential, base64 runs of 40+ characters that mix upper case, lower
+case and digits (a single-case path or slug and a bare 40 or 64 character commit id are kept),
+email addresses, and home directories (`/Users/<name>`, `/home/<name>` become `/~`). The
+passage is scrubbed before it is cut to the reranker's 800-character window, so a secret that
+crosses the cut cannot leave as a few characters no rule matches. It is off by default, and
+with it off the request bytes are what they always were. The switch is only read for the hosted
+provider: a llamacpp block, local either way, ignores it. `hm eval -k 6 --scrub-compare` runs
+the golden set twice on the same index, unscrubbed and scrubbed, and prints both recall lines
+and how many cases changed rank — no query or passage text — which is the measurement that
+decides whether to turn it on. It refuses a local rerank block, where there is nothing to
+scrub, a run whose rerank calls were answered by the `jev+llamacpp` fallback (the local fallback
+never sees the switch, so two fallback runs would read as a free switch), and a run that made no
+rerank calls at all.
 `{"rerank": {"provider": "jev+llamacpp", "scrub": true}}` scrubs for the jev primary and not
 for the local fallback.
 

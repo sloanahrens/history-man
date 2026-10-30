@@ -43,12 +43,16 @@ func LocalRerank() Provider {
 
 // Primary is the provider a composite one tries first: jev for "jev+llamacpp",
 // with the block's model, url and scrub switch; any other provider is its own
-// primary.
+// primary. The scrub switch belongs to the hosted jev primary alone: a local
+// block ignores it, so it does not carry it.
 func (p Provider) Primary() Provider {
-	if p.Provider != JevLlamacpp {
-		return p
+	if p.Provider == JevLlamacpp {
+		return Provider{Provider: "jev", Model: p.Model, URL: p.URL, Scrub: p.Scrub}
 	}
-	return Provider{Provider: "jev", Model: p.Model, URL: p.URL, Scrub: p.Scrub}
+	if p.Provider != "jev" {
+		p.Scrub = false
+	}
+	return p
 }
 
 // Fallback is the provider a composite one falls back to, and whether it has

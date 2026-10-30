@@ -87,6 +87,17 @@ func (r *Reranker) Rerank(ctx context.Context, query string, docs []string) ([]f
 	return scores, nil
 }
 
+// Redact forwards to the primary: only a hosted primary rewrites text, and the
+// text it rewrites is the text the secondary would be sent too. Without the
+// forward the query path would not see the switch through this wrapper, and a
+// passage could be cut before it was scrubbed.
+func (r *Reranker) Redact(text string) string {
+	if red, ok := r.Primary.(provider.Redactor); ok {
+		return red.Redact(text)
+	}
+	return text
+}
+
 // setAnswered records who answered: by the primary flag rather than by
 // comparing names, which would misattribute a pair that share one.
 func (r *Reranker) setAnswered(name string, primary bool) {

@@ -98,6 +98,36 @@ var scrubCases = []struct {
 		want: "session [redacted token] here",
 	},
 	{
+		rule: "long token: a mixed-case run of 40 is key material",
+		in:   "the session Zx9Qm2Lp7Rt4Wv8Bn3Kc6Jh1Fd5Gs0AaEeIiOoUu expired",
+		want: "the session [redacted token] expired",
+	},
+	{
+		rule: "long token: a slash in base64 is not a path",
+		in:   "the session Zx9Qm2Lp7Rt4Wv8Bn3Kc6Jh1Fd5Gs0AaEeIoOuU/AbCd expired",
+		want: "the session [redacted token] expired",
+	},
+	{
+		rule: "long token: a long path is kept",
+		in:   "read /ops/runbooks/deploy-the-service-onto-the-production-cluster.md first",
+		want: "read /ops/runbooks/deploy-the-service-onto-the-production-cluster.md first",
+	},
+	{
+		rule: "long token: a hyphenated slug is kept",
+		in:   "the-long-hyphenated-identifier-that-names-the-behaviour",
+		want: "the-long-hyphenated-identifier-that-names-the-behaviour",
+	},
+	{
+		rule: "long token: a camelCase identifier is kept",
+		in:   "parseTheLongConfigurationValueFromTheRequest",
+		want: "parseTheLongConfigurationValueFromTheRequest",
+	},
+	{
+		rule: "long token: a version and a branch name are kept",
+		in:   "hm 0.4.1-beta.2+build.20261030-shared-release-candidate on polecat/herodotus/hm-27k+mvv6lixw",
+		want: "hm 0.4.1-beta.2+build.20261030-shared-release-candidate on polecat/herodotus/hm-27k+mvv6lixw",
+	},
+	{
 		rule: "long token: a 40 character commit id is kept",
 		in:   "commit 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b landed",
 		want: "commit 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b landed",
@@ -139,6 +169,81 @@ func TestScrubRules(t *testing.T) {
 		if got := Scrub(c.in); got != c.want {
 			t.Errorf("%s:\n in   %q\n got  %q\n want %q", c.rule, c.in, got, c.want)
 		}
+	}
+}
+
+// The query path redacts a passage before it cuts it, and rerankBatch redacts
+// again before it posts: the rules have to leave their own placeholders alone,
+// or production would rewrite the text twice.
+func TestScrubIsIdempotent(t *testing.T) {
+	for _, c := range scrubCases {
+		once := Scrub(c.in)
+		if twice := Scrub(once); twice != once {
+			t.Errorf("%s: a second pass changed %q to %q", c.rule, once, twice)
+		}
+	}
+}
+
+// mustRedact is the sync fixture between this copy of the rule list and
+// gastown's internal/jev/scrub: both tests carry the same list, so a rule that
+// goes missing from either copy turns a row red in that copy. Keep the two
+// lists identical when either changes.
+var mustRedact = []string{
+	"-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk=\n-----END OPENSSH PRIVATE KEY-----",
+	"Authorization: Bearer abc123def456ghi",
+	"sent with Bearer abc123def456ghi",
+	"postgres://hm:hunter2@localhost:5433/hm",
+	"token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.dBjftJeZ4CVPmB92K27uhbUJU1p1r_wW1gFWFOEjXk end",
+	"the key is sk-proj-abcdefghijklmnopqrstuvwxyz.",
+	"export GITHUB=ghp_0123456789abcdefghijklmnopqrstuvwx",
+	"JEV_API_KEY=abc123",
+	"session c2VjcmV0LXZhbHVlLXRoYXQtaXMtZm9ydHktY2hhcnMtbG9uZw== here",
+	"write to alice@example.com for access",
+	"see /Users/alice/src/hm/README.md",
+}
+
+func TestScrubSyncFixture(t *testing.T) {
+	for _, s := range mustRedact {
+		if got := Scrub(s); got == s {
+			t.Errorf("a string the shared list must redact was left alone: %q", s)
+		}
+	}
+}
+
+// Calls counts the calls the hosted client answered: --scrub-compare has to
+// tell a run that never reached the reranker from one it scored nothing on.
+func TestCallsCountsAnsweredCalls(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		answerAll(t, w, r, 1, 1)
+	}))
+	defer srv.Close()
+	f := newFixture(t, srv)
+	if got := f.rr.Calls(); got != 0 {
+		t.Fatalf("calls = %d before a request, want 0", got)
+	}
+	if _, err := f.rr.Rerank(context.Background(), "q", []string{"a", "b"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.rr.Calls(); got != 1 {
+		t.Fatalf("calls = %d after one Rerank, want 1", got)
+	}
+	if _, err := f.rr.Rerank(context.Background(), "q", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.rr.Calls(); got != 1 {
+		t.Fatalf("calls = %d after an empty Rerank, want 1: nothing was sent", got)
+	}
+}
+
+// Redact is what the query path calls before it cuts a passage: the switch
+// decides whether it rewrites, and off it must hand the text back untouched.
+func TestRedactFollowsTheSwitch(t *testing.T) {
+	const in = "Authorization: Bearer abc123def456ghi"
+	if got := (&Reranker{}).Redact(in); got != in {
+		t.Fatalf("off: %q, want %q", got, in)
+	}
+	if got, want := (&Reranker{Scrub: true}).Redact(in), "Authorization: [redacted]"; got != want {
+		t.Fatalf("on: %q, want %q", got, want)
 	}
 }
 

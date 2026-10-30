@@ -165,26 +165,32 @@ func runScrubCompare(ctx context.Context, cases []eval.Case, k int, out *Output)
 // scrubCompareAnswered refuses a comparison the hosted reranker did not carry.
 // Under jev+llamacpp a jev failure is answered by the local fallback, which
 // never sees the scrub switch; unseen, two fallback runs print the same
-// numbers and read as "scrubbing costs nothing" when jev answered neither.
+// numbers and read as "scrubbing costs nothing" when jev answered neither. A
+// run that reranked nothing at all is refused too: an empty pool or an idle
+// reranker prints the same two zeros and measures no switch either.
 func scrubCompareAnswered(plain, scrubbed provider.Reranker) error {
 	for _, run := range []struct {
 		name string
 		rr   provider.Reranker
 	}{{"unscrubbed", plain}, {"scrubbed", scrubbed}} {
-		c, ok := run.rr.(interface {
+		noCalls := ExitError{2, fmt.Errorf("--scrub-compare: the %s run made no rerank calls, so the comparison would measure nothing", run.name)}
+		if c, ok := run.rr.(interface {
 			Counts() (primary, secondary int)
-		})
-		if !ok {
-			continue // a hosted reranker with no fallback: it answered or errored
+		}); ok {
+			primary, secondary := c.Counts()
+			switch {
+			case primary+secondary == 0:
+				return noCalls
+			case secondary == 0:
+				continue
+			case primary == 0:
+				return ExitError{2, fmt.Errorf("--scrub-compare: the %s run answered all %d rerank calls from the fallback reranker, not jev, so the comparison would measure nothing", run.name, secondary)}
+			}
+			return ExitError{2, fmt.Errorf("--scrub-compare: the %s run answered %d of %d rerank calls from the fallback reranker, so the comparison mixes two rerankers", run.name, secondary, primary+secondary)}
 		}
-		primary, secondary := c.Counts()
-		if secondary == 0 {
-			continue
+		if c, ok := run.rr.(interface{ Calls() int }); ok && c.Calls() == 0 {
+			return noCalls // a hosted reranker with no fallback: it answered, errored, or was never asked
 		}
-		if primary == 0 {
-			return ExitError{2, fmt.Errorf("--scrub-compare: the %s run answered all %d rerank calls from the fallback reranker, not jev, so the comparison would measure nothing", run.name, secondary)}
-		}
-		return ExitError{2, fmt.Errorf("--scrub-compare: the %s run answered %d of %d rerank calls from the fallback reranker, so the comparison mixes two rerankers", run.name, secondary, primary+secondary)}
 	}
 	return nil
 }

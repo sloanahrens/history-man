@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sloanahrens/history-man/internal/provider"
 	"github.com/sloanahrens/history-man/internal/provider/fallback"
 	"github.com/sloanahrens/history-man/internal/provider/jev"
 	"github.com/sloanahrens/history-man/internal/provider/llamacpp"
@@ -265,5 +266,31 @@ func TestCallerDeadlineIsNotFallenBackFrom(t *testing.T) {
 	}
 	if log.Len() != 0 || rr.Answered() != "jev" {
 		t.Fatalf("fell back after the caller gave up: log %q answered %q", log.String(), rr.Answered())
+	}
+}
+
+// Redact has to reach the hosted primary through the wrapper: the query path
+// asks the reranker it holds, and under the default jev+llamacpp block that is
+// this one. Without the forward the query path would cut a passage before the
+// primary scrubbed it, and the cut could split a secret.
+func TestRedactForwardsToThePrimary(t *testing.T) {
+	const text = "Authorization: Bearer abc123def456ghi"
+	hosted := &fallback.Reranker{
+		Primary:   &jev.Reranker{Scrub: true},
+		Secondary: &llamacpp.Reranker{URL: llamaServer(t).URL},
+	}
+	red, ok := any(hosted).(provider.Redactor)
+	if !ok {
+		t.Fatal("the fallback is not a provider.Redactor: a hosted primary's scrub would never reach the query path")
+	}
+	if got, want := red.Redact(text), "Authorization: [redacted]"; got != want {
+		t.Fatalf("Redact(%q) = %q, want %q", text, got, want)
+	}
+	local, ok := any(&fallback.Reranker{Primary: &llamacpp.Reranker{}}).(provider.Redactor)
+	if !ok {
+		t.Fatal("the fallback is not a provider.Redactor with a local primary")
+	}
+	if got := local.Redact(text); got != text {
+		t.Fatalf("Redact(%q) = %q over a local primary, want it untouched", text, got)
 	}
 }

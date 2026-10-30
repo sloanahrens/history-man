@@ -7,9 +7,11 @@ import "regexp"
 // query happens to carry a secret. It is off unless the rerank block says
 // {"scrub": true}: with the switch off the request bytes are unchanged.
 //
-// The rules, in the order they run, are one rule list shared with gastown's
-// scrubber; the test fixture table in scrub_test.go is the copy the two are
-// compared against by hand.
+// The rules, in the order they run, are a copy of gastown's
+// internal/jev/scrub: hm is a separate module and cannot import it, so the two
+// copies are kept in sync by hand. scrub_test.go's scrubCases and mustRedact
+// are the fixture the gastown copy's own test is written against, so a rule
+// that goes missing in either copy turns a row red in that copy.
 //
 //   - a private key block;
 //   - an Authorization header's value, and any Bearer value;
@@ -18,8 +20,11 @@ import "regexp"
 //   - a vendor key prefix: sk-, gh?_ and github_pat_, xox?- and AKIA keys;
 //   - a NAME=value whose name holds key, token, secret, password or
 //     credential, case-insensitively;
-//   - a hex or base64-like run of 40 or more characters, except a bare 40 or
-//     64 character hex string, which is a commit id and is kept;
+//   - key material: a base64-like run of 40 or more characters that mixes
+//     upper case, lower case and digits. A single-case path, slug or
+//     identifier and a bare 40 or 64 character hex string (a commit id) are
+//     kept: redacting any of them would bias the measurement the switch exists
+//     for;
 //   - an email address;
 //   - a home directory (/Users/<name>, /home/<name>), rewritten to /~.
 //
@@ -37,7 +42,7 @@ func Scrub(s string) string {
 	s = vendorKey.ReplaceAllString(s, "[redacted key]")
 	s = assignment.ReplaceAllString(s, "${1}=[redacted]")
 	s = longToken.ReplaceAllStringFunc(s, func(m string) string {
-		if commitID(m) {
+		if !redactToken(m) {
 			return m
 		}
 		return "[redacted token]"
@@ -64,6 +69,30 @@ var (
 	emailShape = regexp.MustCompile(`\b[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b`)
 	homePrefix = regexp.MustCompile(`/(?:Users|home)/[^/\s]+`)
 )
+
+// redactToken reports whether a longToken match is key material rather than a
+// path, a slug, an identifier or a commit id. Key material mixes the classes:
+// 40 characters of one case (a hyphenated slug, a lowercase path) or of hex (a
+// commit id) are ordinary history text, and redacting them would take real
+// query words out of the measurement. A secret of one case is left to the rules
+// above, which see it where it is named.
+func redactToken(s string) bool {
+	if commitID(s) {
+		return false
+	}
+	var upper, lower, digit bool
+	for _, c := range s {
+		switch {
+		case c >= 'A' && c <= 'Z':
+			upper = true
+		case c >= 'a' && c <= 'z':
+			lower = true
+		case c >= '0' && c <= '9':
+			digit = true
+		}
+	}
+	return upper && lower && digit
+}
 
 // commitID reports whether s is a bare commit id: 40 or 64 hex characters,
 // which is what a sha-1 or sha-256 id looks like and what a passage about

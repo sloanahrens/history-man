@@ -202,10 +202,15 @@ func TestEvalScrubCompareRefusesAFallback(t *testing.T) {
 	jevEnv(t)
 	llama := httptest.NewServer(http.HandlerFunc(llamaAnswers))
 	defer llama.Close()
-	// Nothing listens on port 1, so the jev primary fails at connect and the
-	// fallback answers every call.
+	// A server that is closed before the run: its address is real and nothing
+	// listens on it, so the jev primary fails at connect on every call and the
+	// fallback answers them all. No fixed port, so no other process can be
+	// there instead.
+	dead := httptest.NewServer(http.HandlerFunc(jevAnswers))
+	deadURL := dead.URL
+	dead.Close()
 	setRerank(t, map[string]any{
-		"provider": "jev+llamacpp", "model": "jev-1.13.0", "url": "http://127.0.0.1:1",
+		"provider": "jev+llamacpp", "model": "jev-1.13.0", "url": deadURL,
 		"rerank_fallback": map[string]any{"provider": "llamacpp", "model": "qwen3-reranker-0.6b", "url": llama.URL},
 	})
 	golden := filepath.Join(t.TempDir(), "golden.jsonl")
@@ -236,8 +241,22 @@ func (countingReranker) Rerank(context.Context, string, []string) ([]float64, er
 
 func (c countingReranker) Counts() (int, int) { return c.primary, c.secondary }
 
+// calledReranker is the bare hosted reranker's shape: no fallback, so it reports
+// only how many calls it answered.
+type calledReranker struct{ n int }
+
+func (calledReranker) Model() string { return "called" }
+
+func (calledReranker) Rerank(context.Context, string, []string) ([]float64, error) {
+	return nil, nil
+}
+
+func (c calledReranker) Calls() int { return c.n }
+
 // scrubCompareAnswered is the refusal boundary: a run the primary carried is
-// fine, a run the fallback carried or shared is refused with its counts.
+// fine, a run the fallback carried or shared is refused with its counts, and a
+// run that reranked nothing at all is refused too — two empty runs print the
+// same numbers and read as "scrubbing costs nothing".
 func TestScrubCompareAnswered(t *testing.T) {
 	for _, c := range []struct {
 		name            string
@@ -247,6 +266,9 @@ func TestScrubCompareAnswered(t *testing.T) {
 		{name: "primary carried both", plain: countingReranker{4, 0}, scrubbed: countingReranker{5, 0}},
 		{name: "scrubbed run mixed", plain: countingReranker{4, 0}, scrubbed: countingReranker{3, 2}, wantErr: "2 of 5 rerank calls"},
 		{name: "unscrubbed run all fallback", plain: countingReranker{0, 4}, scrubbed: countingReranker{4, 0}, wantErr: "all 4 rerank calls"},
+		{name: "composite made no calls", plain: countingReranker{0, 0}, scrubbed: countingReranker{4, 0}, wantErr: "the unscrubbed run made no rerank calls"},
+		{name: "hosted made no calls", plain: calledReranker{3}, scrubbed: calledReranker{0}, wantErr: "the scrubbed run made no rerank calls"},
+		{name: "hosted answered both", plain: calledReranker{3}, scrubbed: calledReranker{3}},
 		{name: "no counts to read", plain: stub.Reranker{}, scrubbed: stub.Reranker{}},
 	} {
 		t.Run(c.name, func(t *testing.T) {

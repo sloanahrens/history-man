@@ -168,7 +168,14 @@ func rerankAndCut(ctx context.Context, d Deps, text string, fused []store.Scored
 		if !ok {
 			continue // chunk replaced by a sync between search and load
 		}
-		passages = append(passages, capRunes(hmsync.EmbedText(h.Title, h.ChildText()), RerankMaxChars))
+		passage := hmsync.EmbedText(h.Title, h.ChildText())
+		if red, ok := d.Reranker.(provider.Redactor); ok {
+			// Redact before the cut, and cut the redacted text: scrubbing
+			// changes length, and a secret that crossed the cut would leave as
+			// its first few characters, which no rule can match.
+			passage = red.Redact(passage)
+		}
+		passages = append(passages, capRunes(passage, RerankMaxChars))
 		h.Body, h.Truncated = chunk.WindowN(h.Body, h.ChildText(), bodyChars)
 		hits = append(hits, h)
 	}

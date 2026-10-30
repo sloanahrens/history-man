@@ -42,6 +42,19 @@ func fakeBD(t *testing.T, rows ...beadRow) string {
 	return fakeBDBin(t)
 }
 
+// fakeBDBody answers the source's bd list with body verbatim, so a test can
+// choose the shape bd prints — the bare payload, or the schema_version
+// envelope the bd of be-bxjn wraps it in.
+func fakeBDBody(t *testing.T, body string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "list.json"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAKEBD_DIR", dir)
+	return fakeBDBin(t)
+}
+
 // fakeBDBin is the fake bd alone: the caller owns what it answers from.
 func fakeBDBin(t *testing.T) string {
 	t.Helper()
@@ -480,6 +493,65 @@ func TestOneBdListPerRootAndNoProcessPerID(t *testing.T) {
 	}
 	if !strings.Contains(lines[0], "-C "+r.root().Path+" list --json --limit 0 --status open,in_progress,blocked,deferred,closed,pinned,hooked") {
 		t.Fatalf("bd was called as %q", lines[0])
+	}
+}
+
+// notesListRowJSON is one work bead's listing row in the bare shape bd prints.
+func notesListRowJSON(t *testing.T) string {
+	t.Helper()
+	b, err := json.Marshal([]beadRow{beadNotes(t, "gt-xiw7o", "2026-10-02T22:01:24Z")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// The same listing reaches loadNotes in either shape bd prints: bare, or
+// wrapped in the schema_version envelope the bd of be-bxjn emits. Both yield
+// the bead's note verdicts, so the newer bd loses no review.
+func TestLoadNotesReadsBareAndEnvelopedListAlike(t *testing.T) {
+	r := newRepo(t)
+	r.commit("c")
+	r.publish()
+	want := map[string]time.Time{
+		xiwRejection: time.Date(2026, 10, 2, 22, 1, 24, 0, time.UTC),
+		xiwLanding:   time.Date(2026, 10, 2, 22, 1, 24, 0, time.UTC),
+	}
+	row := notesListRowJSON(t)
+	for _, tc := range []struct{ name, body string }{
+		{"bare", row},
+		{"enveloped", `{"schema_version":1,"data":` + row + `}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ids(t, &Verdicts{BD: fakeBDBody(t, tc.body)}, r.root())
+			if len(got) != len(want) {
+				t.Fatalf("listing %v; want the bead's %d note verdicts", got, len(want))
+			}
+			for id, wantUpdated := range want {
+				updated, ok := got[id]
+				if !ok || !updated.Equal(wantUpdated) {
+					t.Fatalf("listing %v; %s wants %v", got, id, wantUpdated)
+				}
+			}
+		})
+	}
+}
+
+// A listing that carries a pagination block is a page, not the whole answer,
+// and is refused the way the beads source refuses it: sync tombstones every
+// stored id a listing omits, so reading the page as the whole would delete the
+// reviews it left out.
+func TestPagedNotesListingFailsClosed(t *testing.T) {
+	r := newRepo(t)
+	r.commit("c")
+	body := `{"schema_version":1,"data":` + notesListRowJSON(t) +
+		`,"pagination":{"total":1,"limit":1,"offset":0,"has_more":true}}`
+	_, err := (&Verdicts{BD: fakeBDBody(t, body)}).List(context.Background(), r.root())
+	if err == nil {
+		t.Fatal("a paged listing must fail the rig, not read as the whole")
+	}
+	if !strings.Contains(err.Error(), "bd list json") {
+		t.Fatalf("error %v must name the decode", err)
 	}
 }
 

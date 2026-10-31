@@ -223,6 +223,16 @@ var scrubCases = []struct {
 		want: "password=[redacted] ghi",
 	},
 	{
+		rule: "NAME=value: a token another rule redacted leaves no tail after it",
+		in:   "password=ghp_abcdefghijklmnopqrstuvwxyz0123456789.extra-hunter2",
+		want: "password=[redacted]",
+	},
+	{
+		rule: "NAME=value: a key another rule redacted inside the value leaves no tail",
+		in:   "secret=abc-AKIAABCDEFGHIJKLMNOP-tail",
+		want: "secret=[redacted]",
+	},
+	{
 		rule: "NAME=value in a query string: the next & still ends the value",
 		in:   "GET /v1/items?api_key=ab;cd&page=2",
 		want: "GET /v1/items?api_key=[redacted]&page=2",

@@ -39,10 +39,10 @@ import (
 //     and a name that counts a quantity with a counter word beside its token
 //     word (tokens_used, max_tokens) or only contains the letters (keyboard,
 //     passwordless) is kept. pass and pwd name a password only beside a second
-//     word that is not a counter (DB_PASS, mysql_pwd), and a one-word name
-//     ending in password, passwd, secret or token (PGPASSWORD, GITHUBTOKEN)
-//     is a credential. A --pass or --pwd flag takes its value as the next word
-//     or after an =, so "--pass hunter2" is redacted too;
+//     word that is not a counter (DB_PASS, mysql_pwd), and any word of a name
+//     ending in password, passwd, secret or token (PGPASSWORD, GITHUBTOKEN,
+//     SLACK_BOTTOKEN) is a credential. A --pass or --pwd flag takes its value
+//     as the next word or after an =, so "--pass hunter2" is redacted too;
 //   - key material: a base64-like run of 40 or more characters that mixes
 //     upper case, lower case and digits. A single-case path, slug or
 //     identifier and a bare 40 or 64 character hex string (a commit id, kept
@@ -89,8 +89,10 @@ var (
 	// cookieHeader matches a Cookie or Set-Cookie name and its colon; the
 	// pairs after it are read by cookiePair and cookieSep.
 	cookieHeader = regexp.MustCompile(`(?i)(^|[^A-Za-z0-9_-])((?:set-)?cookie)([ \t]*:[ \t]*)`)
-	cookiePair   = regexp.MustCompile(`^[^\s=;]+=[^\s;]+`)
-	cookieSep    = regexp.MustCompile(`^[ \t]*;[ \t]*`)
+	// cookiePair reads a name and its value; a quoted value runs to its
+	// closing quote, so a space inside the quotes stays in the value.
+	cookiePair = regexp.MustCompile(`^[^\s=;]+=(?:"[^"\r\n]*"[^\s;]*|[^\s;]+)`)
+	cookieSep  = regexp.MustCompile(`^[ \t]*;[ \t]*`)
 	// credentialFlag matches a --pass or --pwd flag and its value, as the next
 	// word or after an =. pass and pwd alone are not credential names, so the
 	// flag form is the only place they are redacted.
@@ -198,8 +200,13 @@ func scrubCookies(s string) string {
 				break
 			}
 			eq := strings.IndexByte(s[pos:pos+pair[1]], '=')
+			value := s[pos+eq+1 : pos+pair[1]]
 			b.WriteString(s[pos : pos+eq+1])
-			b.WriteString(redactedValue)
+			if len(value) >= 2 && value[0] == '"' && value[len(value)-1] == '"' {
+				b.WriteString(`"` + redactedValue + `"`)
+			} else {
+				b.WriteString(redactedValue)
+			}
 			pos += pair[1]
 			if setCookie {
 				break
@@ -428,7 +435,7 @@ func credentialName(name string) bool {
 		return compoundCredentialNames[words[0]] || credentialWords[words[0]] || keyWords[words[0]] || credentialSuffix(words[0])
 	}
 	for _, w := range words {
-		if credentialWords[w] || keyWords[w] || compoundCredentialNames[w] {
+		if credentialWords[w] || keyWords[w] || compoundCredentialNames[w] || credentialSuffix(w) {
 			return true
 		}
 	}

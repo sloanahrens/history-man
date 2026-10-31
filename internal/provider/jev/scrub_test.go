@@ -328,6 +328,21 @@ var scrubCases = []struct {
 		want: "GITHUBTOKEN=[redacted]",
 	},
 	{
+		rule: "NAME=value: a run-together word ending in token in a multi-word name",
+		in:   "SLACK_BOTTOKEN=hunter2hunter2",
+		want: "SLACK_BOTTOKEN=[redacted]",
+	},
+	{
+		rule: "NAME=value: a run-together word ending in password in a multi-word name",
+		in:   "MY_PGPASSWORD=hunter2hunter2",
+		want: "MY_PGPASSWORD=[redacted]",
+	},
+	{
+		rule: "NAME=value: a token counter with a run-together word is a count",
+		in:   "TOKEN_COUNT=5",
+		want: "TOKEN_COUNT=5",
+	},
+	{
 		rule: "NAME=value: a one-word name that only contains password is kept",
 		in:   "passwordless=1",
 		want: "passwordless=1",
@@ -346,6 +361,11 @@ var scrubCases = []struct {
 		rule: "set-cookie header: the value, keeping the attributes",
 		in:   "Set-Cookie: sid=abcdef1234567890; Path=/",
 		want: "Set-Cookie: sid=[redacted]; Path=/",
+	},
+	{
+		rule: "cookie header: a quoted value with a space is redacted whole",
+		in:   `Cookie: a="d e f"; g=h`,
+		want: `Cookie: a="[redacted]"; g=[redacted]`,
 	},
 	{
 		rule: "cookie header: prose about one",
@@ -508,7 +528,10 @@ var mustRedact = []string{
 	"MYSQL_PWD=hunter2hunter2",
 	"PGPASSWORD=hunter2hunter2",
 	"GITHUBTOKEN=abcd1234abcd1234",
+	"SLACK_BOTTOKEN=hunter2hunter2",
+	"MY_PGPASSWORD=hunter2hunter2",
 	"Cookie: sid=abcdef1234567890",
+	"Cookie: a=\"d e f\"; g=h",
 	"Set-Cookie: sid=abcdef1234567890; Path=/",
 }
 

@@ -269,7 +269,8 @@ func nestedMappingEnd(s string, sepFrom, start int) int {
 // inside an unquoted value is just a character of it. A value that opens a
 // bracket runs to the matching close by depth, or the end of the line, so a
 // nested list is taken whole and a marker an earlier rule left is never
-// half-matched. Any other value belongs to a credential name: it runs to white
+// half-matched, and text glued after the close belongs to the value too
+// (valueTail). Any other value belongs to a credential name: it runs to white
 // space, so a value that holds ; , or & is removed whole instead of half, with
 // the query string's next & the one exception (query), where the parameters
 // after it must survive.
@@ -302,7 +303,7 @@ func assignmentValue(s string, pos int, query bool) (end int, quoted bool) {
 				depth++
 			case s[i] == closing:
 				if depth--; depth == 0 {
-					return i + 1, false
+					return valueTail(s, i+1, query), false
 				}
 			case s[i] == '\n' || s[i] == '\r':
 				return i, false // a bracket value ends with its line
@@ -310,17 +311,32 @@ func assignmentValue(s string, pos int, query bool) (end int, quoted bool) {
 		}
 		return len(s), false
 	}
+	return valueTail(s, pos, query), false
+}
+
+// valueTail returns the end of the unquoted text from pos: the next white
+// space, or with query set the next &. It runs both for a plain value and for
+// the text after a bracket group, so "[redacted key].tail" is consumed whole.
+// A placeholder an earlier rule left is one unit even though it holds a space
+// ("[redacted key]"), so the value never stops inside it.
+func valueTail(s string, pos int, query bool) int {
 	for i := pos; i < len(s); i++ {
 		switch s[i] {
 		case ' ', '\t', '\r', '\n':
-			return i, false
+			return i
 		case '&':
 			if query {
-				return i, false
+				return i
+			}
+		case '[':
+			if strings.HasPrefix(s[i:], "[redacted") {
+				if j := strings.IndexByte(s[i:], ']'); j > 0 {
+					i += j
+				}
 			}
 		}
 	}
-	return len(s), false
+	return len(s)
 }
 
 // closingBracket pairs the bracket a value may open in with the one that ends

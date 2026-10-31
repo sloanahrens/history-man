@@ -278,6 +278,81 @@ var scrubCases = []struct {
 		want: "secret_tokens_count_leak=[redacted]",
 	},
 	{
+		rule: "NAME=value: pass beside a second word is a password",
+		in:   "DB_PASS=hunter2hunter2",
+		want: "DB_PASS=[redacted]",
+	},
+	{
+		rule: "colon form: pass with a dotted name",
+		in:   "REDIS_PASS: hunter2hunter2",
+		want: "REDIS_PASS: [redacted]",
+	},
+	{
+		rule: "NAME=value: pass after a dot",
+		in:   "db.pass=hunter2hunter2",
+		want: "db.pass=[redacted]",
+	},
+	{
+		rule: "NAME=value: pwd beside a second word is a password",
+		in:   "MYSQL_PWD=hunter2hunter2",
+		want: "MYSQL_PWD=[redacted]",
+	},
+	{
+		rule: "NAME=value: pass alone is kept",
+		in:   "pass=3 fail=1 tests: pass: 12",
+		want: "pass=3 fail=1 tests: pass: 12",
+	},
+	{
+		rule: "NAME=value: pass beside a counter is a count",
+		in:   "pass_count=3",
+		want: "pass_count=3",
+	},
+	{
+		rule: "CLI flag: a --pass value after a space",
+		in:   "--pass hunter2hunter2",
+		want: "--pass [redacted]",
+	},
+	{
+		rule: "CLI flag: a --pwd value after an equals sign",
+		in:   "run --pwd=hunter2hunter2 now",
+		want: "run --pwd=[redacted] now",
+	},
+	{
+		rule: "NAME=value: a run-together name ending in password",
+		in:   "PGPASSWORD=hunter2hunter2",
+		want: "PGPASSWORD=[redacted]",
+	},
+	{
+		rule: "NAME=value: a run-together name ending in token",
+		in:   "GITHUBTOKEN=abcd1234abcd1234",
+		want: "GITHUBTOKEN=[redacted]",
+	},
+	{
+		rule: "NAME=value: a one-word name that only contains password is kept",
+		in:   "passwordless=1",
+		want: "passwordless=1",
+	},
+	{
+		rule: "cookie header: the value, keeping the name",
+		in:   "Cookie: sid=abcdef1234567890",
+		want: "Cookie: sid=[redacted]",
+	},
+	{
+		rule: "cookie header: every pair of the header",
+		in:   "Cookie: a=1; sid=abcdef1234567890",
+		want: "Cookie: a=[redacted]; sid=[redacted]",
+	},
+	{
+		rule: "set-cookie header: the value, keeping the attributes",
+		in:   "Set-Cookie: sid=abcdef1234567890; Path=/",
+		want: "Set-Cookie: sid=[redacted]; Path=/",
+	},
+	{
+		rule: "cookie header: prose about one",
+		in:   "the cookie banner is optional",
+		want: "the cookie banner is optional",
+	},
+	{
 		rule: "long token",
 		in:   "session c2VjcmV0LXZhbHVlLXRoYXQtaXMtZm9ydHktY2hhcnMtbG9uZw== here",
 		want: "session [redacted token] here",
@@ -426,6 +501,15 @@ var mustRedact = []string{
 	"credentials:\n  user: alice\n  pass: hunter2",
 	"password=ab;cd,ef ghi",
 	"key=[outer [inner] tail]",
+	"DB_PASS=hunter2hunter2",
+	"REDIS_PASS: hunter2hunter2",
+	"db.pass=hunter2hunter2",
+	"--pass hunter2hunter2",
+	"MYSQL_PWD=hunter2hunter2",
+	"PGPASSWORD=hunter2hunter2",
+	"GITHUBTOKEN=abcd1234abcd1234",
+	"Cookie: sid=abcdef1234567890",
+	"Set-Cookie: sid=abcdef1234567890; Path=/",
 }
 
 func TestScrubSyncFixture(t *testing.T) {

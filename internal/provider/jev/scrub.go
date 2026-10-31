@@ -19,6 +19,8 @@ import (
 //
 //   - a private key block;
 //   - an Authorization header's value, and any Bearer value;
+//   - a Cookie or Set-Cookie header's value, keeping the cookie name (every
+//     pair of a Cookie header, only the first of a Set-Cookie header);
 //   - a URL's user info (scheme://user:password@host keeps only the host);
 //   - a JWT (three dot-separated base64url parts, the first starting eyJ);
 //   - a vendor key prefix: sk-, gh?_ and github_pat_, xox?- and AKIA keys;
@@ -36,7 +38,11 @@ import (
 //     then "  hunter2"); an "=" never does. A bare key or keys is a credential,
 //     and a name that counts a quantity with a counter word beside its token
 //     word (tokens_used, max_tokens) or only contains the letters (keyboard,
-//     passwordless) is kept;
+//     passwordless) is kept. pass and pwd name a password only beside a second
+//     word that is not a counter (DB_PASS, mysql_pwd), and a one-word name
+//     ending in password, passwd, secret or token (PGPASSWORD, GITHUBTOKEN)
+//     is a credential. A --pass or --pwd flag takes its value as the next word
+//     or after an =, so "--pass hunter2" is redacted too;
 //   - key material: a base64-like run of 40 or more characters that mixes
 //     upper case, lower case and digits. A single-case path, slug or
 //     identifier and a bare 40 or 64 character hex string (a commit id, kept
@@ -60,9 +66,11 @@ func Scrub(s string) string {
 	s = privateKeyBlock.ReplaceAllString(s, "[redacted private key]")
 	s = authHeader.ReplaceAllString(s, "Authorization: [redacted]")
 	s = bearerValue.ReplaceAllString(s, "Bearer [redacted]")
+	s = scrubCookies(s)
 	s = urlUserInfo.ReplaceAllString(s, "${1}[redacted]@")
 	s = jwtShape.ReplaceAllString(s, "[redacted jwt]")
 	s = vendorKey.ReplaceAllString(s, "[redacted key]")
+	s = credentialFlag.ReplaceAllString(s, "${1}${2}${3}[redacted]")
 	s = scrubAssignments(s)
 	s = scrubLongTokens(s)
 	s = emailShape.ReplaceAllString(s, "[redacted email]")
@@ -78,9 +86,18 @@ var (
 	privateKeyBlock = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
 	authHeader      = regexp.MustCompile(`(?i)\bauthorization\s*:\s*(?:(?:bearer|basic|token)\s+)?[^\s"',;]+`)
 	bearerValue     = regexp.MustCompile(`(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}`)
-	urlUserInfo     = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)[^/?#@\s]+@`)
-	jwtShape        = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+`)
-	vendorKey       = regexp.MustCompile(`\b(?:sk|rk|pk)-[A-Za-z0-9_-]{16,}` +
+	// cookieHeader matches a Cookie or Set-Cookie name and its colon; the
+	// pairs after it are read by cookiePair and cookieSep.
+	cookieHeader = regexp.MustCompile(`(?i)(^|[^A-Za-z0-9_-])((?:set-)?cookie)([ \t]*:[ \t]*)`)
+	cookiePair   = regexp.MustCompile(`^[^\s=;]+=[^\s;]+`)
+	cookieSep    = regexp.MustCompile(`^[ \t]*;[ \t]*`)
+	// credentialFlag matches a --pass or --pwd flag and its value, as the next
+	// word or after an =. pass and pwd alone are not credential names, so the
+	// flag form is the only place they are redacted.
+	credentialFlag = regexp.MustCompile(`(^|[\s"'(\[{\x60])(--(?:pass|pwd))([ \t]+|=)([^\s"'\x60-][^\s"'\x60]*)`)
+	urlUserInfo    = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)[^/?#@\s]+@`)
+	jwtShape       = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+`)
+	vendorKey      = regexp.MustCompile(`\b(?:sk|rk|pk)-[A-Za-z0-9_-]{16,}` +
 		`|\bgh[pousr]_[A-Za-z0-9]{20,}` +
 		`|\bgithub_pat_[A-Za-z0-9_]{20,}` +
 		`|\bxox[abposr]-[A-Za-z0-9-]{10,}` +
@@ -151,6 +168,48 @@ func scrubAssignments(s string) string {
 				b.WriteString(redactedValue)
 			}
 			pos = end
+		}
+	}
+	b.WriteString(s[pos:])
+	return b.String()
+}
+
+// scrubCookies replaces the value of each cookie in a Cookie header and the
+// value of the cookie in a Set-Cookie header, keeping the cookie names and the
+// attributes after the first pair (Path=/). A Cookie header is a run of
+// name=value pairs joined by ;, so every pair is read; a Set-Cookie header
+// carries one pair before its attributes, so only that pair is read.
+func scrubCookies(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	pos := 0
+	for pos < len(s) {
+		m := cookieHeader.FindStringSubmatchIndex(s[pos:])
+		if m == nil {
+			break
+		}
+		setCookie := strings.EqualFold(s[pos+m[4]:pos+m[5]], "set-cookie")
+		start := pos + m[1]
+		b.WriteString(s[pos:start])
+		pos = start
+		for {
+			pair := cookiePair.FindStringIndex(s[pos:])
+			if pair == nil {
+				break
+			}
+			eq := strings.IndexByte(s[pos:pos+pair[1]], '=')
+			b.WriteString(s[pos : pos+eq+1])
+			b.WriteString(redactedValue)
+			pos += pair[1]
+			if setCookie {
+				break
+			}
+			sep := cookieSep.FindStringIndex(s[pos:])
+			if sep == nil {
+				break
+			}
+			b.WriteString(s[pos : pos+sep[1]])
+			pos += sep[1]
 		}
 	}
 	b.WriteString(s[pos:])
@@ -366,11 +425,44 @@ func credentialName(name string) bool {
 		return false
 	}
 	if len(words) == 1 {
-		return compoundCredentialNames[words[0]] || credentialWords[words[0]] || keyWords[words[0]]
+		return compoundCredentialNames[words[0]] || credentialWords[words[0]] || keyWords[words[0]] || credentialSuffix(words[0])
 	}
 	for _, w := range words {
 		if credentialWords[w] || keyWords[w] || compoundCredentialNames[w] {
 			return true
+		}
+	}
+	return passName(words)
+}
+
+// credentialSuffixes end a run-together one-word name that holds a password
+// or a token: PGPASSWORD, GITHUBTOKEN. A suffix test is safe only for these
+// words; "key" is left out, since it ends monkey and turkey.
+var credentialSuffixes = []string{"password", "passwd", "secret", "token"}
+
+// credentialSuffix reports whether a one-word name ends in a credential word.
+func credentialSuffix(word string) bool {
+	for _, suffix := range credentialSuffixes {
+		if strings.HasSuffix(word, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+// passName reports whether words hold pass or pwd beside a second word that
+// is not a counter: db_pass, redis.pass, mysql_pwd. Alone, or with a counter
+// (pass_count, pass_len), the word is kept: a test result or a length, not a
+// password.
+func passName(words []string) bool {
+	for i, w := range words {
+		if w != "pass" && w != "pwd" {
+			continue
+		}
+		for j, other := range words {
+			if j != i && !counterWords[other] {
+				return true
+			}
 		}
 	}
 	return false

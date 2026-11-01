@@ -32,6 +32,17 @@ func (c *refusalReranker) Rerank(context.Context, string, []string) ([]float64, 
 }
 func (c *refusalReranker) Model() string { return "refusal" }
 
+// fakeRigStats stands in for the store's stats read: the rig lookup must turn
+// its rows into names, and must pass its error on rather than answer "no rigs".
+type fakeRigStats struct {
+	stats map[string]*store.SourceStat
+	err   error
+}
+
+func (f fakeRigStats) SourceStats(context.Context) (map[string]*store.SourceStat, error) {
+	return f.stats, f.err
+}
+
 // Both of the values a --rig may name are accepted: a configured root and a
 // rig only the store holds (no longer configured, still indexed). Every kind
 // the store writes is a kind, and an empty filter checks nothing.
@@ -89,25 +100,70 @@ func TestValidateFilterRefuses(t *testing.T) {
 	}
 }
 
+// The production rig lookup lists the configured roots and the rigs the store
+// still holds documents for, so both kinds of --rig value are accepted.
+func TestQueryEnvRigLookupListsConfiguredAndIndexedRigs(t *testing.T) {
+	env := newQueryEnv(&deps{roots: []config.Root{{Name: "gt", IsRig: true}}}, func() {}, fakeRigStats{
+		stats: map[string]*store.SourceStat{
+			"beads/hm":      {Source: "beads", Rig: "hm", Documents: 2},
+			"docs/om":       {Source: "docs", Rig: "om", Tombstones: 1},
+			"commits/never": {Source: "commits", Rig: "never"},
+		},
+	})
+	rigs, err := env.rigs(context.Background())
+	if err != nil {
+		t.Fatalf("rig lookup: %v", err)
+	}
+	if got, want := strings.Join(rigs, ","), "gt,hm,om"; got != want {
+		t.Fatalf("rigs %s; want %s", got, want)
+	}
+}
+
+// A failed stats read is an error, never an empty rig list: an empty list
+// would turn every real --rig into "no rig", which is the bug this guard
+// exists to prevent.
+func TestQueryEnvRigLookupFailsWhenStatsFail(t *testing.T) {
+	env := newQueryEnv(&deps{}, func() {}, fakeRigStats{err: errors.New("stats down")})
+	rigs, err := env.rigs(context.Background())
+	if err == nil {
+		t.Fatalf("rig lookup answered %v despite a failed read", rigs)
+	}
+	if !strings.Contains(err.Error(), "read the rigs the store holds") || !strings.Contains(err.Error(), "stats down") {
+		t.Fatalf("error %q does not name the failed read", err)
+	}
+}
+
+// refused drives the command's run with an environment built by open and
+// asserts the refusal: exit 2, the bad value named in the error, and neither
+// the embedder nor the reranker reached.
+func refused(t *testing.T, open func(context.Context) (queryEnv, error), args []string, want []string) {
+	t.Helper()
+	var out bytes.Buffer
+	err := (&queryCommand{open: open}).run(context.Background(), args, &Output{W: &out})
+	var ee ExitError
+	if !errors.As(err, &ee) || ee.Code != 2 {
+		t.Fatalf("exit %v; want 2", err)
+	}
+	for _, w := range want {
+		if !strings.Contains(ee.Err.Error(), w) {
+			t.Fatalf("error %q lacks %q", ee.Err, w)
+		}
+	}
+}
+
 // An unknown --rig is exit 2 before the query is embedded or reranked: it must
 // not read as "no history", and must cost no GPU work and no query_log row.
 func TestQueryRejectsAnUnknownRig(t *testing.T) {
-	old := openQueryEnv
-	t.Cleanup(func() { openQueryEnv = old })
 	emb, rr := &refusalEmbedder{}, &refusalReranker{}
-	provider.RegisterReranker("countingtest", func(config.Provider) (provider.Reranker, error) { return rr, nil })
-	openQueryEnv = func(context.Context) (queryEnv, error) {
+	open := func(context.Context) (queryEnv, error) {
 		return queryEnv{
-			deps:  &deps{cfg: config.Config{Rerank: config.Provider{Provider: "countingtest"}}, embedder: emb},
-			close: func() {},
-			rigs:  func(context.Context) ([]string, error) { return []string{"gt", "hm"}, nil },
+			deps:     &deps{embedder: emb},
+			close:    func() {},
+			reranker: func() (provider.Reranker, error) { return rr, nil },
+			rigs:     func(context.Context) ([]string, error) { return []string{"gt", "hm"}, nil },
 		}, nil
 	}
-	var out, errb bytes.Buffer
-	code := Run([]string{"query", "--rig", "gtt", "dolt", "hang"}, &out, &errb)
-	if code != 2 || !strings.Contains(errb.String(), `"gtt"`) || !strings.Contains(errb.String(), "gt, hm") {
-		t.Fatalf("exit %d, stderr %q", code, errb.String())
-	}
+	refused(t, open, []string{"--rig", "gtt", "dolt", "hang"}, []string{`"gtt"`, "gt, hm"})
 	if emb.calls != 0 || rr.calls != 0 {
 		t.Fatalf("embedded %d times, reranked %d; want neither", emb.calls, rr.calls)
 	}
@@ -116,23 +172,18 @@ func TestQueryRejectsAnUnknownRig(t *testing.T) {
 // A mistyped --kind is refused the same way, and a query that names no rig
 // never reads the store's rig stats to find that out.
 func TestQueryRejectsAnUnknownKind(t *testing.T) {
-	old := openQueryEnv
-	t.Cleanup(func() { openQueryEnv = old })
 	emb := &refusalEmbedder{}
-	openQueryEnv = func(context.Context) (queryEnv, error) {
+	open := func(context.Context) (queryEnv, error) {
 		return queryEnv{
-			deps:  &deps{embedder: emb},
-			close: func() {},
+			deps:     &deps{embedder: emb},
+			close:    func() {},
+			reranker: func() (provider.Reranker, error) { return &refusalReranker{}, nil },
 			rigs: func(context.Context) ([]string, error) {
 				return nil, errors.New("rig stats read for a query with no --rig")
 			},
 		}, nil
 	}
-	var out, errb bytes.Buffer
-	code := Run([]string{"query", "--kind", "verdicts", "dolt"}, &out, &errb)
-	if code != 2 || !strings.Contains(errb.String(), `"verdicts"`) || !strings.Contains(errb.String(), "bead, doc, verdict, commit") {
-		t.Fatalf("exit %d, stderr %q", code, errb.String())
-	}
+	refused(t, open, []string{"--kind", "verdicts", "dolt"}, []string{`"verdicts"`, "bead, doc, verdict, commit"})
 	if emb.calls != 0 {
 		t.Fatalf("embedded %d times; want none", emb.calls)
 	}

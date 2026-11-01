@@ -12,7 +12,12 @@ fail() { echo "FAIL: $*"; exit 1; }
 # rest. FAKE_HM_SLEEP is how long a call takes. With FAKE_RV_DIR and FAKE_RV_N
 # set, a call writes its own marker file there and waits, at most 10 s polling
 # every 50 ms, until FAKE_RV_N markers exist: calls that overlap all see N and
-# go on, and a call that never sees N records how many it saw and fails.
+# go on, and a call that never sees N records how many it saw and fails. Every
+# call that gets through also records the count it saw (saw.<pid>), so the test
+# reads the overlap from those counts and not only from the absence of a timeout.
+# The 10 s bound is the margin for a loaded host (load 30 to 50 on 2026-11-01):
+# an overlapping run clears the rendezvous in milliseconds, so the bound is only
+# ever spent by calls that did not overlap.
 mkdir -p "$tmp/bin" "$tmp/answers"
 cat > "$tmp/bin/hm" <<'FAKE'
 #!/usr/bin/env bash
@@ -29,6 +34,7 @@ if [ -n "${FAKE_RV_DIR:-}" ]; then
     fi
     sleep 0.05
   done
+  echo "$(ls "$FAKE_RV_DIR" | grep -c '^marker\.')" > "$FAKE_RV_DIR/saw.$$"
 fi
 if [ "$1" = context ]; then
   while [ $# -gt 0 ]; do
@@ -113,6 +119,9 @@ FAKE_RV_DIR=$rv FAKE_RV_N=3 run 3 1 context
 if ls "$rv"/timeout.* > /dev/null 2>&1; then
   fail "3 calls must run at once, but a call $(cat "$rv"/timeout.* | head -1)"
 fi
+# Each of the three calls must have seen all three markers.
+saw=$(cat "$rv"/saw.* 2> /dev/null | sort | uniq -c | tr -s ' ' | tr '\n' ';')
+[ "$saw" = " 3 3;" ] || fail "3 calls must run at once: want three calls that each saw 3 markers, got (count, markers seen): ${saw:-none}"
 grep -q '^calls 3 ' "$tmp/out" || fail "want a 3-call report, got: $(cat "$tmp/out")"
 
 # query mode is unchanged: the golden queries, and a degraded answer counts

@@ -2,7 +2,7 @@
 
 Source of record for this decision; also Appendix A of `docs/specs/2026-09-11-history-man-design.md`.
 
-**Status**: accepted, 2026-09-07 (Sloan), recorded 2026-09-11.
+**Status**: accepted, 2026-09-07 (the operator), recorded 2026-09-11.
 
 **Context.** The research notes (`docs/research/agentcore-kb.md`) recommend one SQLite
 file with FTS5 and sqlite-vec: a single-user corpus of 10⁴–10⁶ chunks fits in-process,

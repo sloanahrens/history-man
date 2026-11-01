@@ -11,10 +11,10 @@ import (
 	"time"
 
 	"github.com/sloanahrens/history-man/internal/model"
+	"github.com/sloanahrens/history-man/internal/provider"
 	"github.com/sloanahrens/history-man/internal/query"
+	"github.com/sloanahrens/history-man/internal/store"
 )
-
-func init() { Register("query", cmdQuery) }
 
 // multi is a repeatable string flag: --rig a --rig b.
 type multi []string
@@ -82,7 +82,57 @@ func (f *floatFlag) Set(s string) error {
 	return nil
 }
 
-func cmdQuery(ctx context.Context, args []string, out *Output) error {
+// rigStats is the part of the store a --rig check reads: one row per (source,
+// rig), whose document and tombstone counts knownRigs turns into rig names.
+// *store.Store implements it; a test supplies a fake instead of a database.
+type rigStats interface {
+	SourceStats(ctx context.Context) (map[string]*store.SourceStat, error)
+}
+
+// queryEnv is what hm query runs on: its deps, the closer for them, the
+// reranker it will build, and the rigs a --rig value may name. rigs and
+// reranker are functions, not values, so a query that names no rig never reads
+// the store's stats and a refused query never builds a reranker.
+type queryEnv struct {
+	deps     *deps
+	close    func()
+	reranker func() (provider.Reranker, error)
+	rigs     func(context.Context) ([]string, error)
+}
+
+// newQueryEnv assembles an environment from resolved deps and the stats reader
+// the rig check consults. The lookup is a closure over both, so it runs only
+// when a --rig value has to be checked.
+func newQueryEnv(d *deps, close func(), stats rigStats) queryEnv {
+	return queryEnv{deps: d, close: close, reranker: d.reranker, rigs: func(ctx context.Context) ([]string, error) {
+		s, err := stats.SourceStats(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("read the rigs the store holds: %w", err)
+		}
+		return knownRigs(d.roots, s), nil
+	}}
+}
+
+// openQueryEnv resolves the real dependencies for one query.
+func openQueryEnv(ctx context.Context) (queryEnv, error) {
+	d, err := loadDeps(ctx)
+	if err != nil {
+		return queryEnv{}, err
+	}
+	return newQueryEnv(d, d.store.Close, d.store), nil
+}
+
+// queryCommand is hm query with its environment opener injected. Production
+// registers openQueryEnv; a test drives the same run with fakes, so an unknown
+// --rig is refused before the store's stats, the embedder or the reranker is
+// used — an ordering that is cheapest to prove without a database.
+type queryCommand struct {
+	open func(context.Context) (queryEnv, error)
+}
+
+func init() { Register("query", (&queryCommand{open: openQueryEnv}).run) }
+
+func (c *queryCommand) run(ctx context.Context, args []string, out *Output) error {
 	fs := flag.NewFlagSet("query", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var f model.Filter
@@ -90,7 +140,7 @@ func cmdQuery(ctx context.Context, args []string, out *Output) error {
 	var since, until timeFlag
 	var priority intFlag
 	fs.Var(&rigs, "rig", "rig (repeatable)")
-	fs.Var(&kinds, "kind", "bead|doc (repeatable)")
+	fs.Var(&kinds, "kind", strings.Join(queryKinds, "|")+" (repeatable)")
 	fs.Var(&statuses, "status", "status (repeatable)")
 	fs.Var(&labels, "label", "label (repeatable)")
 	fs.Var(&paths, "path", "path (repeatable)")
@@ -125,12 +175,25 @@ func cmdQuery(ctx context.Context, args []string, out *Output) error {
 	f.Priority, f.Since, f.Until = priority.v, since.t, until.t
 
 	start := time.Now()
-	d, err := loadDeps(ctx)
+	env, err := c.open(ctx)
 	if err != nil {
 		return err
 	}
-	defer d.store.Close()
-	rr, err := d.reranker()
+	defer env.close()
+	d := env.deps
+	// Before the reranker is built or the query embedded: a value that names
+	// nothing is a typo, and "no results" would read as no history — at exit
+	// 0, and with a query_log row and GPU work spent on it.
+	var rigNames []string
+	if len(f.Rigs) > 0 {
+		if rigNames, err = env.rigs(ctx); err != nil {
+			return ExitError{2, err}
+		}
+	}
+	if err := validateFilter(f, rigNames); err != nil {
+		return ExitError{2, err}
+	}
+	rr, err := env.reranker()
 	if err != nil {
 		return err
 	}

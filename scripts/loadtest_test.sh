@@ -9,32 +9,20 @@ fail() { echo "FAIL: $*"; exit 1; }
 
 # The fake hm records its argv and answers from a file named for the call's
 # input (the query, or the diff's basename); FAKE_DEFAULT_ANSWER covers the
-# rest. FAKE_HM_SLEEP is how long a call takes. With FAKE_RV_DIR and FAKE_RV_N
-# set, a call writes its own marker file there and waits, at most 10 s polling
-# every 50 ms, until FAKE_RV_N markers exist: calls that overlap all see N and
-# go on, and a call that never sees N records how many it saw and fails. Every
-# call that gets through also records the count it saw (saw.<pid>), so the test
-# reads the overlap from those counts and not only from the absence of a timeout.
-# The 10 s bound is the margin for a loaded host (load 30 to 50 on 2026-11-01):
-# an overlapping run clears the rendezvous in milliseconds, so the bound is only
-# ever spent by calls that did not overlap.
+# rest. FAKE_HM_SLEEP is how long a call takes. With FAKE_RV_READY and
+# FAKE_RV_GO set (two FIFOs the test holds open), a call announces itself on
+# the ready FIFO and then blocks reading the go FIFO until the test releases
+# it; it records that it was released in FAKE_RV_DIR/saw.<pid>. The read's -t
+# is a deadline for a call that is never released, not a poll.
 mkdir -p "$tmp/bin" "$tmp/answers"
 cat > "$tmp/bin/hm" <<'FAKE'
 #!/usr/bin/env bash
 echo "$*" >> "$FAKE_HM_LOG"
 sleep "${FAKE_HM_SLEEP:-0}"
-if [ -n "${FAKE_RV_DIR:-}" ]; then
-  : > "$FAKE_RV_DIR/marker.$$"
-  tries=0
-  while [ "$(ls "$FAKE_RV_DIR" | grep -c '^marker\.')" -lt "$FAKE_RV_N" ]; do
-    tries=$((tries + 1))
-    if [ "$tries" -gt 200 ]; then
-      echo "saw $(ls "$FAKE_RV_DIR" | grep -c '^marker\.') of $FAKE_RV_N markers" > "$FAKE_RV_DIR/timeout.$$"
-      exit 1
-    fi
-    sleep 0.05
-  done
-  echo "$(ls "$FAKE_RV_DIR" | grep -c '^marker\.')" > "$FAKE_RV_DIR/saw.$$"
+if [ -n "${FAKE_RV_READY:-}" ]; then
+  echo x > "$FAKE_RV_READY"
+  read -t 10 -r _ < "$FAKE_RV_GO" || exit 1
+  echo released > "$FAKE_RV_DIR/saw.$$"
 fi
 if [ "$1" = context ]; then
   while [ $# -gt 0 ]; do
@@ -111,17 +99,29 @@ LOADTEST_DIFF_MAX_CHARS=200 run 2 1 context
 LOADTEST_MODE=context run 2 1
 grep -q '^context --diff ' "$FAKE_HM_LOG" || fail "LOADTEST_MODE=context must drive hm context"
 
-# 3 calls must be in flight together: each writes a marker and waits until all
-# three exist, so only calls that overlap get past the rendezvous. No clock is
-# read; a call that never sees all three records what it saw and fails.
+# 3 calls must be in flight together, by construction and not by the clock:
+# each call announces itself on a FIFO and blocks on a second one until the
+# test has seen all three announcements and releases them. The test holds both
+# FIFOs open read-write so no open blocks. A call that never arrives fails the
+# test naming how many did; the 10 s read deadline is the margin for a loaded
+# host and is spent only when a call is missing.
 rv=$tmp/rendezvous; rm -rf "$rv"; mkdir -p "$rv"
-FAKE_RV_DIR=$rv FAKE_RV_N=3 run 3 1 context
-if ls "$rv"/timeout.* > /dev/null 2>&1; then
-  fail "3 calls must run at once, but a call $(cat "$rv"/timeout.* | head -1)"
-fi
-# Each of the three calls must have seen all three markers.
-saw=$(cat "$rv"/saw.* 2> /dev/null | sort | uniq -c | tr -s ' ' | tr '\n' ';')
-[ "$saw" = " 3 3;" ] || fail "3 calls must run at once: want three calls that each saw 3 markers, got (count, markers seen): ${saw:-none}"
+mkfifo "$rv/ready" "$rv/go"
+exec 7<> "$rv/ready" 8<> "$rv/go"
+FAKE_RV_DIR=$rv FAKE_RV_READY=$rv/ready FAKE_RV_GO=$rv/go run 3 1 context &
+runpid=$!
+arrived=0
+for _ in 1 2 3; do
+  read -t 10 -r _ <&7 || break
+  arrived=$((arrived + 1))
+done
+[ "$arrived" -eq 3 ] || { kill "$runpid" 2> /dev/null; fail "3 calls must run at once, but only $arrived arrived at the barrier"; }
+printf 'x\nx\nx\n' >&8
+wait "$runpid" || fail "the barrier run exited non-zero"
+exec 7<&- 8<&-
+released=0
+for f in "$rv"/saw.*; do [ -e "$f" ] && released=$((released + 1)); done
+[ "$released" -eq 3 ] || fail "3 calls must run at once: want 3 released calls, got $released"
 grep -q '^calls 3 ' "$tmp/out" || fail "want a 3-call report, got: $(cat "$tmp/out")"
 
 # query mode is unchanged: the golden queries, and a degraded answer counts

@@ -82,6 +82,33 @@ func (f *floatFlag) Set(s string) error {
 	return nil
 }
 
+// queryEnv is what cmdQuery runs on: its deps, the closer for them, and the
+// rigs a --rig value may name. rigs is a function, not a slice, so a query
+// that names no rig never reads the store's stats.
+type queryEnv struct {
+	deps  *deps
+	close func()
+	rigs  func(context.Context) ([]string, error)
+}
+
+// openQueryEnv is a variable so a test can drive cmdQuery's refusal path with
+// fakes: an unknown --rig must be refused before the store's stats, the
+// embedder or the reranker is used, and that ordering is cheapest to prove
+// without a database.
+var openQueryEnv = func(ctx context.Context) (queryEnv, error) {
+	d, err := loadDeps(ctx)
+	if err != nil {
+		return queryEnv{}, err
+	}
+	return queryEnv{deps: d, close: d.store.Close, rigs: func(ctx context.Context) ([]string, error) {
+		stats, err := d.store.SourceStats(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("read the rigs the store holds: %w", err)
+		}
+		return knownRigs(d.roots, stats), nil
+	}}, nil
+}
+
 func cmdQuery(ctx context.Context, args []string, out *Output) error {
 	fs := flag.NewFlagSet("query", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -90,7 +117,7 @@ func cmdQuery(ctx context.Context, args []string, out *Output) error {
 	var since, until timeFlag
 	var priority intFlag
 	fs.Var(&rigs, "rig", "rig (repeatable)")
-	fs.Var(&kinds, "kind", "bead|doc (repeatable)")
+	fs.Var(&kinds, "kind", strings.Join(queryKinds, "|")+" (repeatable)")
 	fs.Var(&statuses, "status", "status (repeatable)")
 	fs.Var(&labels, "label", "label (repeatable)")
 	fs.Var(&paths, "path", "path (repeatable)")
@@ -125,11 +152,24 @@ func cmdQuery(ctx context.Context, args []string, out *Output) error {
 	f.Priority, f.Since, f.Until = priority.v, since.t, until.t
 
 	start := time.Now()
-	d, err := loadDeps(ctx)
+	env, err := openQueryEnv(ctx)
 	if err != nil {
 		return err
 	}
-	defer d.store.Close()
+	defer env.close()
+	d := env.deps
+	// Before the reranker is built or the query embedded: a value that names
+	// nothing is a typo, and "no results" would read as no history — at exit
+	// 0, and with a query_log row and GPU work spent on it.
+	var rigNames []string
+	if len(f.Rigs) > 0 {
+		if rigNames, err = env.rigs(ctx); err != nil {
+			return ExitError{2, err}
+		}
+	}
+	if err := validateFilter(f, rigNames); err != nil {
+		return ExitError{2, err}
+	}
 	rr, err := d.reranker()
 	if err != nil {
 		return err

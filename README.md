@@ -61,8 +61,8 @@ flat. Rationale, scored pairs and latency: `docs/spikes/2026-09-rerank-runtime.m
 **Default reranker: Jev, with llamacpp as the fallback.** Out of the box `hm query` reranks
 with Jev (`jev-1.13.0`) and falls back to the local llamacpp reranker above when Jev cannot
 answer (decision 2026-10-20 on the hm-4ds eval: recall@6 0.86 against 0.82, change queries
-0.68 against 0.55). **Jev is a hosted service: on every query the query text and up to 40
-matched passages (title plus child, 1500 runes each) are posted to TypeSafe's `/v1/systemone`
+0.68 against 0.55). **Jev is a hosted service: on every query the query text and up to 30
+matched passages (title plus child, each cut to 800 characters) are posted to TypeSafe's `/v1/systemone`
 — text leaves this machine.** That is the one behaviour change from the previous local-only
 default; nothing but the rerank path talks to it, and a host that must stay offline names
 llamacpp (end of this paragraph). The key is `JEV_API_KEY` (or gastown's `TYPESAFE_API_KEY`) in
@@ -98,8 +98,9 @@ rerank calls at all.
 for the local fallback.
 
 `jev` alone, `{"rerank": {"provider": "jev", "model": "jev-1.13.0"}}` (no `url`; it posts to
-TypeSafe's hosted `/v1/systemone`), sends the query and up to 40 candidates (1500 runes each) in
-one request with one Noul question per candidate, and the returned probabilities are the scores;
+TypeSafe's hosted `/v1/systemone`), sends the query and the 30 candidates a search scores (each cut to 800
+characters; the provider itself accepts up to 40 of 1500 runes per request) in one request with
+one Noul question per candidate, and the returned probabilities are the scores;
 a failed jev call is then a failed rerank.
 
 `jev+llamacpp` runs jev first and the local llamacpp reranker when jev cannot answer, so a

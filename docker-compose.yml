@@ -5,6 +5,11 @@ services:
     container_name: hm-postgres
     # Back with Docker after a reboot; `hm down` (compose stop) keeps it down.
     restart: unless-stopped
+    # Town rule: a central Postgres runs with limits. Set here so a recreate
+    # keeps them. Check: docker inspect hm-postgres --format '{{.HostConfig.Memory}} {{.HostConfig.MemorySwap}} {{.HostConfig.NanoCpus}}'
+    mem_limit: 6g
+    memswap_limit: 6g
+    cpus: 4
     environment:
       POSTGRES_USER: hm
       POSTGRES_PASSWORD: hm

@@ -16,6 +16,18 @@ func TestEmbeddedFileMatchesContract(t *testing.T) {
 	}
 }
 
+// TestPostgresCarriesResourceLimits: the town runs a central Postgres with
+// memory and CPU limits, and a container recreated from this file must keep
+// them (hm-z9x). The file is read as text, so no Docker is needed.
+func TestPostgresCarriesResourceLimits(t *testing.T) {
+	f := string(File())
+	for _, want := range []string{"    mem_limit: 6g\n", "    memswap_limit: 6g\n", "    cpus: 4\n"} {
+		if !strings.Contains(f, want) {
+			t.Errorf("compose file lacks the postgres limit line %q", strings.TrimSpace(want))
+		}
+	}
+}
+
 // publishedPorts returns every entry under a `ports:` key of the compose text,
 // quotes stripped, in file order. An entry is a list item indented deeper than
 // its `ports:` line; the scan ends at the first line that is not.

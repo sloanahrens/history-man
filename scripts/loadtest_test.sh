@@ -9,12 +9,27 @@ fail() { echo "FAIL: $*"; exit 1; }
 
 # The fake hm records its argv and answers from a file named for the call's
 # input (the query, or the diff's basename); FAKE_DEFAULT_ANSWER covers the
-# rest. FAKE_HM_SLEEP is how long a call takes.
+# rest. FAKE_HM_SLEEP is how long a call takes. With FAKE_RV_DIR and FAKE_RV_N
+# set, a call writes its own marker file there and waits, at most 10 s polling
+# every 50 ms, until FAKE_RV_N markers exist: calls that overlap all see N and
+# go on, and a call that never sees N records how many it saw and fails.
 mkdir -p "$tmp/bin" "$tmp/answers"
 cat > "$tmp/bin/hm" <<'FAKE'
 #!/usr/bin/env bash
 echo "$*" >> "$FAKE_HM_LOG"
 sleep "${FAKE_HM_SLEEP:-0}"
+if [ -n "${FAKE_RV_DIR:-}" ]; then
+  : > "$FAKE_RV_DIR/marker.$$"
+  tries=0
+  while [ "$(ls "$FAKE_RV_DIR" | grep -c '^marker\.')" -lt "$FAKE_RV_N" ]; do
+    tries=$((tries + 1))
+    if [ "$tries" -gt 200 ]; then
+      echo "saw $(ls "$FAKE_RV_DIR" | grep -c '^marker\.') of $FAKE_RV_N markers" > "$FAKE_RV_DIR/timeout.$$"
+      exit 1
+    fi
+    sleep 0.05
+  done
+fi
 if [ "$1" = context ]; then
   while [ $# -gt 0 ]; do
     case $1 in --diff) d=$2; cp "$2" "$FAKE_DIFF_DIR/$(basename "$2")";; esac
@@ -90,12 +105,14 @@ LOADTEST_DIFF_MAX_CHARS=200 run 2 1 context
 LOADTEST_MODE=context run 2 1
 grep -q '^context --diff ' "$FAKE_HM_LOG" || fail "LOADTEST_MODE=context must drive hm context"
 
-# 3 calls that take 0.8 s each must overlap; back to back they take 2.4 s
-start=$(python3 -c 'import time;print(time.time())')
-FAKE_HM_SLEEP=0.8 run 3 1 context
-elapsed=$(python3 -c "import time;print(round(time.time()-$start,2))")
-python3 -c 'import sys;sys.exit(0 if float(sys.argv[1])<2.0 else 1)' "$elapsed" \
-  || fail "3 calls must run at once, took ${elapsed}s"
+# 3 calls must be in flight together: each writes a marker and waits until all
+# three exist, so only calls that overlap get past the rendezvous. No clock is
+# read; a call that never sees all three records what it saw and fails.
+rv=$tmp/rendezvous; rm -rf "$rv"; mkdir -p "$rv"
+FAKE_RV_DIR=$rv FAKE_RV_N=3 run 3 1 context
+if ls "$rv"/timeout.* > /dev/null 2>&1; then
+  fail "3 calls must run at once, but a call $(cat "$rv"/timeout.* | head -1)"
+fi
 grep -q '^calls 3 ' "$tmp/out" || fail "want a 3-call report, got: $(cat "$tmp/out")"
 
 # query mode is unchanged: the golden queries, and a degraded answer counts

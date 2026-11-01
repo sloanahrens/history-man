@@ -159,27 +159,35 @@ func (r Report) withFetch(in Input, now time.Time) Report {
 	return r
 }
 
-// fetchWarnings names each rig clone last fetched more than FetchMaxAge
-// ago. hm reads commits from the clone's origin ref and never fetches, so
-// such a clone's history lags origin. A clone never fetched, or one whose
-// .git is not a directory (a worktree), is not judged.
+// fetchWarnings names each repository the commits source reads that was
+// last fetched more than FetchMaxAge ago. hm reads commits from origin's
+// refs and never fetches, so such a repository's history lags origin. The
+// freshness is measured where the commits source reads — the root's GitDir,
+// the rig's bare .repo.git when there is one, else the clone's own .git —
+// because whoever fetches one does not fetch the other. A repository never
+// fetched, or one with no FETCH_HEAD file, is not judged.
 func fetchWarnings(roots []config.Root, now time.Time) []string {
 	var w []string
 	for _, root := range roots {
 		if !root.IsRig {
 			continue
 		}
-		fi, err := os.Stat(filepath.Join(root.Path, ".git", "FETCH_HEAD"))
+		gitDir := root.GitDir
+		if gitDir == "" {
+			gitDir = filepath.Join(root.Path, ".git")
+		}
+		repo := filepath.Base(gitDir)
+		fi, err := os.Stat(filepath.Join(gitDir, "FETCH_HEAD"))
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {
-			w = append(w, fmt.Sprintf("commits/%s: cannot tell when the clone was last fetched: %v", root.Name, err))
+			w = append(w, fmt.Sprintf("commits/%s: cannot tell when %s was last fetched: %v", root.Name, repo, err))
 			continue
 		}
 		if age := now.Sub(fi.ModTime()); age > FetchMaxAge {
-			w = append(w, fmt.Sprintf("commits/%s: clone last fetched %s ago; hm never fetches, so its commit history lags origin",
-				root.Name, age.Round(time.Hour)))
+			w = append(w, fmt.Sprintf("commits/%s: %s last fetched %s ago; hm never fetches, so its commit history lags origin",
+				root.Name, repo, age.Round(time.Hour)))
 		}
 	}
 	return w

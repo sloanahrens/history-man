@@ -177,6 +177,94 @@ func TestUnfetchedCloneIsAWarning(t *testing.T) {
 	}
 }
 
+// writeFetchHead puts a FETCH_HEAD in dir last modified at mod; a zero mod
+// leaves dir without one, as a repository nobody has fetched.
+func writeFetchHead(t *testing.T, dir string, mod time.Time) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if mod.IsZero() {
+		return
+	}
+	f := filepath.Join(dir, "FETCH_HEAD")
+	if err := os.WriteFile(f, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(f, mod, mod); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The commits source reads root.GitDir — the rig's bare .repo.git when it
+// exists — so freshness is measured there. The mayor/rig clone is fetched
+// by other things (and was left months ago), so its FETCH_HEAD says nothing
+// about the history hm reads.
+func TestFetchWarningsReadTheGitDirTheCommitsSourceReads(t *testing.T) {
+	now := time.Date(2026, 10, 31, 18, 44, 0, 0, time.UTC)
+	root := config.Root{Name: "mango", Path: t.TempDir(), IsRig: true,
+		GitDir: filepath.Join(t.TempDir(), ".repo.git")}
+	writeFetchHead(t, filepath.Join(root.Path, ".git"), now.Add(-240*time.Hour))
+	writeFetchHead(t, root.GitDir, now.Add(-5*time.Minute))
+	if w := fetchWarnings([]config.Root{root}, now); len(w) != 0 {
+		t.Fatalf("warnings %q; %s was fetched 5m ago", w, root.GitDir)
+	}
+}
+
+// A bare repo nobody has fetched lately is the case the warning exists for.
+func TestFetchWarningsFlagAStaleGitDir(t *testing.T) {
+	now := time.Date(2026, 10, 31, 18, 44, 0, 0, time.UTC)
+	root := config.Root{Name: "mango", Path: t.TempDir(), IsRig: true,
+		GitDir: filepath.Join(t.TempDir(), ".repo.git")}
+	writeFetchHead(t, filepath.Join(root.Path, ".git"), now.Add(-time.Minute))
+	writeFetchHead(t, root.GitDir, now.Add(-30*time.Hour))
+	w := fetchWarnings([]config.Root{root}, now)
+	if len(w) != 1 || !strings.Contains(w[0], "mango") || !strings.Contains(w[0], "30h0m0s") ||
+		!strings.Contains(w[0], ".repo.git") || strings.Contains(w[0], "clone") {
+		t.Fatalf("warnings %q; want one naming mango, 30h0m0s and .repo.git", w)
+	}
+}
+
+// A FETCH_HEAD that exists but cannot be read is still a warning, and it
+// names the repository whose freshness is unknown.
+func TestFetchWarningsCannotStatTheGitDir(t *testing.T) {
+	now := time.Date(2026, 10, 31, 18, 44, 0, 0, time.UTC)
+	root := config.Root{Name: "hm", Path: t.TempDir(), IsRig: true,
+		GitDir: filepath.Join(t.TempDir(), ".repo.git")}
+	if err := os.MkdirAll(root.GitDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A symlink to itself: stat fails with ELOOP, which is not "no such file".
+	if err := os.Symlink("FETCH_HEAD", filepath.Join(root.GitDir, "FETCH_HEAD")); err != nil {
+		t.Fatal(err)
+	}
+	w := fetchWarnings([]config.Root{root}, now)
+	if len(w) != 1 || !strings.Contains(w[0], "cannot tell") || !strings.Contains(w[0], ".repo.git") {
+		t.Fatalf("warnings %q; want one naming .repo.git and the failure", w)
+	}
+}
+
+// A root without a GitDir is read from its clone at Path, and a GitDir
+// without a FETCH_HEAD is never judged from the clone behind it.
+func TestFetchWarningsKeepTheOldRuleWithoutAGitDir(t *testing.T) {
+	now := time.Date(2026, 10, 31, 18, 44, 0, 0, time.UTC)
+	stale := config.Root{Name: "stale", Path: t.TempDir(), IsRig: true}
+	writeFetchHead(t, filepath.Join(stale.Path, ".git"), now.Add(-30*time.Hour))
+	fresh := config.Root{Name: "fresh", Path: t.TempDir(), IsRig: true}
+	writeFetchHead(t, filepath.Join(fresh.Path, ".git"), now.Add(-time.Minute))
+	never := config.Root{Name: "never", Path: t.TempDir(), IsRig: true}
+	writeFetchHead(t, filepath.Join(never.Path, ".git"), time.Time{})
+	unbare := config.Root{Name: "unbare", Path: t.TempDir(), IsRig: true,
+		GitDir: filepath.Join(t.TempDir(), ".repo.git")}
+	writeFetchHead(t, filepath.Join(unbare.Path, ".git"), now.Add(-30*time.Hour))
+	writeFetchHead(t, unbare.GitDir, time.Time{})
+
+	w := fetchWarnings([]config.Root{stale, fresh, never, unbare}, now)
+	if len(w) != 1 || !strings.Contains(w[0], "stale") || !strings.Contains(w[0], "30h0m0s") {
+		t.Fatalf("warnings %q; want only stale", w)
+	}
+}
+
 // The last hour's interactive calls are reported, so "why is the GPU busy"
 // has an answer inside hm status.
 func TestStatusReportsRecentQueries(t *testing.T) {

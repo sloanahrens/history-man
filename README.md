@@ -40,7 +40,10 @@ restarts with Docker Desktop unless `hm down` stopped it.
 
 **Postgres** runs in Docker as `hm-postgres` (compose project `hm`, volume
 `hm_hm-pgdata`). `hm down` stops it and keeps the volume, so a restart loses nothing.
-It is a long-lived service: gastown's container gate ignores it (it matches only
+The compose file gives it `mem_limit: 6g`, `memswap_limit: 6g` and `cpus: 4` (the town
+rule for a central Postgres), so a recreated container keeps them; read them with
+`docker inspect hm-postgres --format '{{.HostConfig.Memory}} {{.HostConfig.MemorySwap}} {{.HostConfig.NanoCpus}}'`
+(6442450944 6442450944 4000000000). It is a long-lived service: gastown's container gate ignores it (it matches only
 dolt/testcontainers/ryuk containers).
 
 **Reranker.** `make rerank-serve` runs `llama-server --reranking` on the ggml-org GGUF

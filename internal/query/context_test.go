@@ -51,7 +51,7 @@ func TestParsePatch(t *testing.T) {
 }
 
 func TestBeadCandidatesFromBranchAndText(t *testing.T) {
-	got := beadCandidates([]string{"polecat/rust/gt-abc+x1y2", "crew/sloan"}, []string{"fix read-only mode (hm-1g5.5)", "gt-abc again"})
+	got := beadCandidates([]string{"polecat/rust/gt-abc+x1y2", "crew/operator"}, []string{"fix read-only mode (hm-1g5.5)", "gt-abc again"})
 	want := []string{"gt-abc", "read-only", "hm-1g5.5"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v (existence in the store filters words like read-only later)", got, want)

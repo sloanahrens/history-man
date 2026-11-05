@@ -1,10 +1,10 @@
 READY TO LAND
-Branch: crew/sloan/gt-lkw88
+Branch: crew/operator/gt-lkw88
 Head: 684c36c6306401d06bd72343fcb6737a2ae30830
 Target: main
-Worker: crew/sloan
+Worker: crew/operator
 MERGE REJECTION (attempt 1): gate - gate failed on the merged tree: fail (gate exit 2 22s)
-Branch: crew/sloan/gt-lkw88
+Branch: crew/operator/gt-lkw88
 Target: main
 MR: gt-lkw88
 Head: 684c36c6306401d06bd72343fcb6737a2ae30830
@@ -21,16 +21,16 @@ Gate tail:
   | lint failed; if the error is 'can't load config', run 'make lint-tools'
   | make: *** [lint] Error 1
 READY TO LAND
-Branch: crew/sloan/gt-lkw88
+Branch: crew/operator/gt-lkw88
 Head: ffa6a66be04c20470ac7ca08754febd2b70e7ed8
 Target: main
-Worker: crew/sloan
+Worker: crew/operator
 LANDING RECORD
 landed_commit: 0fc8be8822e08eb954f075dcada471da17ba49e7
 patch_id: 5cf7974480b5a99413c657b6e65199c578f4ecf4
 target: main
 base: 84d98525508d32c6abe1412aef88b82755a7b0a6
-branch: crew/sloan/gt-lkw88
+branch: crew/operator/gt-lkw88
 head: ffa6a66be04c20470ac7ca08754febd2b70e7ed8
 gate_result: pass (gate exit 0 1m45s)
 om_verdict: approve

@@ -116,7 +116,7 @@ func TestNoiseProducesNoDocuments(t *testing.T) {
 	r.commit("wip more", "b.go")
 	r.commit("fixup! add the reader", "a.go")
 	r.commit("squash! add the reader", "a.go")
-	r.commit("land: crew/sloan", "c.go")
+	r.commit("land: crew/operator", "c.go")
 	r.commit("Merge pull request #3 from x/y", "d.go")
 	r.commit("bd: backup", ".beads/issues.jsonl", ".beads/sub/x.json")
 	r.git("checkout", "-q", "-b", "side")

@@ -2,5 +2,5 @@
   "labels":["dolt","incident"],"description":"Push hung for 3h.\n\nRoot cause: LOCK file.",
   "acceptance_criteria":"push completes under 60s","notes":"## Log\nfirst\n## Fix\nremoved wait",
   "created_at":"2026-09-01T00:00:00Z","updated_at":"2026-09-10T10:00:00Z",
-  "comments":[{"author":"Sloan Ahrens","created_at":"2026-09-02T00:00:00Z","text":"commit: abc123 — fix"}],
+  "comments":[{"author":"Test Operator","created_at":"2026-09-02T00:00:00Z","text":"commit: abc123 — fix"}],
   "dependencies":[{"issue_id":"gt-1","depends_on_id":"gt-0","type":"blocks"}]}]

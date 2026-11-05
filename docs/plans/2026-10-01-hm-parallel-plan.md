@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Every task lands on its own branch off `origin/main`: `make lint`, then `gt slot run --role hm/crew/sloan -- make test` (Docker-backed tests run only under the slot gate), then `om review --base origin/main`, fix findings, fast-forward `main`, push, `git ls-remote` verify, `make install`.
+- Every task lands on its own branch off `origin/main`: `make lint`, then `gt slot run --role hm/crew/operator -- make test` (Docker-backed tests run only under the slot gate), then `om review --base origin/main`, fix findings, fast-forward `main`, push, `git ls-remote` verify, `make install`.
 - No attribution trailers (`Co-Authored-By` etc.) in commits; check `git log origin/main..HEAD --format=%B` before pushing.
 - Never `git stash` (the `.git` is shared with other sessions).
 - Database tests use `testdb.New(t)` (fresh migrated database) / `testdb.DSN(t)`; seeded query tests use `testdb.Seed` and `testdb.SeedEmbedder()`.
@@ -61,7 +61,7 @@ func TestRerankerReadsTopCandidatesOnly(t *testing.T) {
 
 - [ ] **Step 2: Run it to verify it fails**
 
-Run: `gt slot run --role hm/crew/sloan -- go test ./internal/query -run TestRerankerReadsTopCandidatesOnly -count=1`
+Run: `gt slot run --role hm/crew/operator -- go test ./internal/query -run TestRerankerReadsTopCandidatesOnly -count=1`
 Expected: build failure `undefined: RerankCandidates`.
 
 - [ ] **Step 3: Implement** — in the `const (...)` block of `internal/query/query.go`, replace the `RerankMaxChars` entry and add `RerankCandidates`:
@@ -88,7 +88,7 @@ and in `Query`, right after fusing and the empty-pool check, before the ids for 
 
 - [ ] **Step 4: Run the package tests**
 
-Run: `gt slot run --role hm/crew/sloan -- go test ./internal/query -count=1`
+Run: `gt slot run --role hm/crew/operator -- go test ./internal/query -count=1`
 Expected: PASS (all, including `TestRerankerReadsTitledPassages`).
 
 - [ ] **Step 5: Measure** — `go build -o bin/hm ./cmd/hm && ./bin/hm eval` (reranker up, no sync running). Expected: query recall ≥ 0.876, change ≥ 0.636. Record the numbers in the commit message.
@@ -195,7 +195,7 @@ func TestQueryLogStatsAndPurge(t *testing.T) {
 
 - [ ] **Step 3: Run it to verify it fails**
 
-Run: `gt slot run --role hm/crew/sloan -- go test ./internal/store -run TestQueryLogStatsAndPurge -count=1`
+Run: `gt slot run --role hm/crew/operator -- go test ./internal/store -run TestQueryLogStatsAndPurge -count=1`
 Expected: build failure `undefined: store.QueryLogRow`.
 
 - [ ] **Step 4: Implement** — `internal/store/querylog.go`:
@@ -428,7 +428,7 @@ func TestQueryCLIWritesQueryLog(t *testing.T) {
 
 (Add imports `config`, `store`, `time` to the test file if missing.)
 
-- [ ] **Step 9: Run it** — `gt slot run --role hm/crew/sloan -- go test ./internal/cli -run TestQueryCLIWritesQueryLog -count=1`. Expected: PASS after Step 7.
+- [ ] **Step 9: Run it** — `gt slot run --role hm/crew/operator -- go test ./internal/cli -run TestQueryCLIWritesQueryLog -count=1`. Expected: PASS after Step 7.
 
 - [ ] **Step 10: Purge in sync** — in `cmd_sync.go`, after `hmsync.Run` succeeds (`runErr == nil`):
 
@@ -461,7 +461,7 @@ Status test: in `internal/status/status_test.go`, log two rows with `LogQuery` b
 
 - [ ] **Step 12: Full suite, commit, land**
 
-Run: `make lint && gt slot run --role hm/crew/sloan -- make test`. Expected: PASS.
+Run: `make lint && gt slot run --role hm/crew/operator -- make test`. Expected: PASS.
 
 ```bash
 git add internal/store internal/query internal/cli internal/status
@@ -618,7 +618,7 @@ func TestCancelledContextReturnsPromptly(t *testing.T) {
 
 (Imports for the file also need `"github.com/jackc/pgx/v5"`.)
 
-- [ ] **Step 3: Run to verify failure** — `gt slot run --role hm/crew/sloan -- go test ./internal/gate -count=1`. Expected: build failure (package missing).
+- [ ] **Step 3: Run to verify failure** — `gt slot run --role hm/crew/operator -- go test ./internal/gate -count=1`. Expected: build failure (package missing).
 
 - [ ] **Step 4: Implement** — `internal/gate/gate.go`:
 
@@ -883,7 +883,7 @@ func TestEmbedPastDeadlineIsBusy(t *testing.T) {
 
 (`testdb.SeedEmbedder()` returns a `stub.Embedder`; adjust the embedding of `slowEmbedder` to whatever concrete type it returns. Add imports `time` and `internal/gate`.)
 
-- [ ] **Step 2: Run to verify failure** — `gt slot run --role hm/crew/sloan -- go test ./internal/query -count=1`. Expected: build failures (`d.Gate`, `h.Reranked` undefined).
+- [ ] **Step 2: Run to verify failure** — `gt slot run --role hm/crew/operator -- go test ./internal/query -count=1`. Expected: build failures (`d.Gate`, `h.Reranked` undefined).
 
 - [ ] **Step 3: Implement**
 
@@ -1049,14 +1049,14 @@ func TestQueryCLIDeadlineAndReranked(t *testing.T) {
 
 The CLI test config uses the stub providers; to keep tests off a live gate, set `"gate": {"slots": 0}` in the test town config written by `town(t, dsn)` in `cli_test.go`, and add one CLI test with `slots: 2` that asserts `reranked: true` (stub reranker, free slots).
 
-- [ ] **Step 7: Run CLI tests** — `gt slot run --role hm/crew/sloan -- go test ./internal/cli -count=1`. Expected: PASS.
+- [ ] **Step 7: Run CLI tests** — `gt slot run --role hm/crew/operator -- go test ./internal/cli -count=1`. Expected: PASS.
 
 - [ ] **Step 8: Live check** — `go build -o bin/hm ./cmd/hm && ./bin/hm query --json "dolt hang" | head -20` shows `"reranked": true`; `./bin/hm eval` recall unchanged from Task 1 (eval is ungated).
 
 - [ ] **Step 9: Full suite, commit, land**
 
 ```bash
-make lint && gt slot run --role hm/crew/sloan -- make test
+make lint && gt slot run --role hm/crew/operator -- make test
 git add internal/model internal/query internal/cli
 git commit -m "query: gate reranks on the GPU, answer by a deadline (unreranked or exit 3 when busy)"
 ```
@@ -1128,7 +1128,7 @@ func TestEmbedPendingBatchesOfSixteenAsBatchKind(t *testing.T) {
 
 If no `pendingDeps` helper exists, add one: `testdb.New(t)`, upsert one document whose units split into at least 20 chunks (e.g. 20 paragraphs of ~300 chars), `Deps{Store: s, Embedder: stub embedder of dim matching testdb, Log: io.Discard}`.
 
-- [ ] **Step 2: Run to verify failure** — `gt slot run --role hm/crew/sloan -- go test ./internal/sync -count=1`. Expected: build failure (`d.Gate` undefined).
+- [ ] **Step 2: Run to verify failure** — `gt slot run --role hm/crew/operator -- go test ./internal/sync -count=1`. Expected: build failure (`d.Gate` undefined).
 
 - [ ] **Step 3: Implement** — `internal/sync/sync.go`: add to `Deps`
 
@@ -1211,7 +1211,7 @@ func (s *Store) OldestUnembedded(ctx context.Context, model string) (time.Time, 
 
 and in `internal/status/status.go`: `const PendingMaxAge = 30 * time.Minute`; field `OldestUnembeddedAge string \`json:"oldest_unembedded_age,omitempty"\``; in `Collect`, when `StaleModelChunks > 0`, read `OldestUnembedded` and set `oldestPending time.Duration` on the report (unexported) plus `OldestUnembeddedAge = age.Round(time.Minute).String()`; in `judge`, `if r.oldestPending > PendingMaxAge { p = append(p, fmt.Sprintf("%d chunks unembedded for %s (embedder down, or sync starved by queries)", r.StaleModelChunks, r.OldestUnembeddedAge)) }`, keeping the existing warning for younger pending chunks.
 
-Run: `gt slot run --role hm/crew/sloan -- go test ./internal/status -count=1`. Expected: PASS.
+Run: `gt slot run --role hm/crew/operator -- go test ./internal/status -count=1`. Expected: PASS.
 
 - [ ] **Step 6: Plugin stale-twice notify** — in `run.sh`, after the status call:
 
@@ -1237,7 +1237,7 @@ exit "$rc"
 
 Run: `bash contrib/gastown/plugins/hm-sync/run_test.sh`. Expected: PASS.
 
-- [ ] **Step 7: Full suite, commit, land** — `make lint && gt slot run --role hm/crew/sloan -- make test`, then:
+- [ ] **Step 7: Full suite, commit, land** — `make lint && gt slot run --role hm/crew/operator -- make test`, then:
 
 ```bash
 git add internal contrib/gastown/plugins/hm-sync
@@ -1345,4 +1345,4 @@ git commit -m "loadtest: 12 concurrent queries; README records the numbers under
 
 ### Task 8 (separate approval): om identifies itself and is switched on
 
-Not part of this plan's execution. With Sloan's explicit OK: in `~/gt/om/mayor/rig/internal/histctx/histctx.go` add `cmd.Env = append(os.Environ(), "HM_CALLER=om")` (om repo, its own review and landing), then add a `history_man` block to `~/.config/om/config.json` (operator config). Afterwards `hm status` should show `om` under "by caller" after the next om review.
+Not part of this plan's execution. With the operator's explicit OK: in `~/gt/om/mayor/rig/internal/histctx/histctx.go` add `cmd.Env = append(os.Environ(), "HM_CALLER=om")` (om repo, its own review and landing), then add a `history_man` block to `~/.config/om/config.json` (operator config). Afterwards `hm status` should show `om` under "by caller" after the next om review.

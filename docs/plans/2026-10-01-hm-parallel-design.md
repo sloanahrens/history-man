@@ -207,5 +207,5 @@ Each step lands on its own, with `make lint`, the gated test suite and om review
 4. Gated sync and reindex embeds; 16-chunk batches; loud staleness and the plugin check.
 5. `-np 2` in the plist and Makefile; reload `com.hm.rerank`.
 6. Load test; README numbers.
-7. With Sloan's approval: om sets `HM_CALLER=om`, and the `history_man` block is enabled in
+7. With the operator's approval: om sets `HM_CALLER=om`, and the `history_man` block is enabled in
    om's operator config.

@@ -232,7 +232,7 @@ Reranking: `brew install llama.cpp` and `llama-server --reranking` on the ggml-o
 report each as `ok` or `unreachable at <url>`; a query path whose reranker is down is
 not healthy.
 
-**Rerank spike (M1) — RESOLVED 2026-09-11 (Sloan's Mac):** Ollama's library has no
+**Rerank spike (M1) — RESOLVED 2026-09-11 (the operator's Mac):** Ollama's library has no
 `qwen3-reranker` tag and the only pullable GGUF yields a flat distribution under
 `/api/generate` even with `logprobs`; a plain-LM GGUF under `llama-server --reranking`
 scores 0.0 everywhere. **`llama-server --reranking` with `ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF`**
@@ -344,7 +344,7 @@ exists, retained); Kind (bead | doc | verdict | commit).
 
 Seeded into the hm repo as `docs/adr/0001-pgvector-over-sqlite.md` at creation.
 
-**Status**: accepted, 2026-09-07 (Sloan), recorded 2026-09-11.
+**Status**: accepted, 2026-09-07 (the operator), recorded 2026-09-11.
 
 **Context.** The research notes (`docs/research/agentcore-kb.md`) recommend one SQLite
 file with FTS5 and sqlite-vec: a single-user corpus of 10⁴–10⁶ chunks fits in-process,

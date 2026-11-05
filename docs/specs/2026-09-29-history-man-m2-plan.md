@@ -108,7 +108,7 @@ to rig clones; gastown gate/notes-schema changes (except optional M2.9); MCP / `
 
 Order: M2.0 → (M2.1 ∥ M2.2 ∥ M2.3) → M2.4 → M2.5 → (M2.6 ∥ M2.7 ∥ M2.8); M2.9 anytime.
 
-## Decisions (resolved with Sloan, 2026-09-29)
+## Decisions (resolved with the operator, 2026-09-29)
 
 1. Receipt beads are dropped from the verdict source; git notes only (F2).
 2. Yes to M2.9: gastown notes gain finding `detail`; M2.2 renders it when present.

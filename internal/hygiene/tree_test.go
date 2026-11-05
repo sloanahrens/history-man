@@ -30,7 +30,7 @@ func TestNoOperatorNameInTree(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load allowlist: %v", err)
 	}
-	if err := ValidateAllow(allow, fsys, paths); err != nil {
+	if err := ValidateAllow(allow, fsys, paths, blocked); err != nil {
 		t.Fatalf("allowlist: %v", err)
 	}
 	got, err := Scan(fsys, paths, DefaultRules(), blocked, allow)

@@ -197,7 +197,7 @@ func TestBeadNoteGateRejectionCarriesItsTail(t *testing.T) {
 			t.Fatalf("body lacks the gate output %q:\n%s", want, d.Body)
 		}
 	}
-	if strings.Contains(d.Body, "Worker: crew/sloan") {
+	if strings.Contains(d.Body, "Worker: crew/operator") {
 		t.Fatalf("the READY TO LAND block leaked into the rejection:\n%s", d.Body)
 	}
 	if _, err := v.Fetch(context.Background(), r.root(), landed); err != nil {

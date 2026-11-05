@@ -1,15 +1,15 @@
-OVERSEER: built in-session (Sloan 2026-10-01). make lint + make gate PASSED (gate 39s; gate-lint 19s). Tests: TestCommandGateStepTimeoutIsAVerdict, TestLandGateSplitsMakeGateIntoStages, TestLandReviewsOnlyAfterTheGatePasses, TestLandStageTimeoutRejects, TestLandReviewErrorRejectsWhenItMayNotLand.
+OVERSEER: built in-session (the operator, 2026-10-01). make lint + make gate PASSED (gate 39s; gate-lint 19s). Tests: TestCommandGateStepTimeoutIsAVerdict, TestLandGateSplitsMakeGateIntoStages, TestLandReviewsOnlyAfterTheGatePasses, TestLandStageTimeoutRejects, TestLandReviewErrorRejectsWhenItMayNotLand.
 READY TO LAND
-Branch: crew/sloan/gt-b5ugw
+Branch: crew/operator/gt-b5ugw
 Head: d6f72db8fc8d7903d9d3d4e1470d0769638b02c3
 Target: main
-Worker: sloan
+Worker: operator
 LANDING RECORD
 landed_commit: 0d12df649ce80b324a98a83cd5b935a3867dd8c9
 patch_id: 966c435946e6542a14bbde53de181534f9c8e6d2
 target: main
 base: 8d6c2507be93062a089d88ca3d643b823b7d8a84
-branch: crew/sloan/gt-b5ugw
+branch: crew/operator/gt-b5ugw
 head: d6f72db8fc8d7903d9d3d4e1470d0769638b02c3
 gate_result: pass (gate exit 0 1m56s); exec tax 129ms/exec in this process tree: a fresh executable here waits on a macOS scan or a throttled process, and the unit tier builds one per package (see gt-2ycne.1)
 om_verdict: error:attempt 1: om review did not run: context deadline exceeded; attempt 2: om review did not run: context deadline exceeded

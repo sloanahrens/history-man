@@ -11,6 +11,10 @@ RERANK_GGUF_URL := https://huggingface.co/ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF
 build:
 	go build -ldflags "$(LDFLAGS)" -o bin/hm ./cmd/hm
 test: test-contrib
+	# The tree scan lists its files with git ls-files, and the Go test cache
+	# cannot see that subprocess output, so this package runs uncached as its
+	# own step.
+	go test -count=1 ./internal/hygiene
 	go test ./... -count=1
 # The gastown plugin's shell: run.sh against a fake hm, deploy.sh against a
 # scratch town (its write path runs only from a clean checkout on main).

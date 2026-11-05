@@ -26,6 +26,12 @@ func mustBlocked(t *testing.T) map[string]bool {
 	return blocked
 }
 
+// planted joins the pieces of an address, so no source line of this test file
+// forms one that the tree scan would report.
+func planted(local, domain string) string {
+	return local + "@" + domain
+}
+
 // scanText runs the production scan over one in-memory file.
 func scanText(t *testing.T, text string, blocked map[string]bool) []Finding {
 	t.Helper()
@@ -147,7 +153,7 @@ func TestLineExcuseCoversOnlyTheHandle(t *testing.T) {
 	home := "/Us" + "ers/" + "someone"
 	text := strings.Join([]string{
 		`import "github.com/` + handlePiece + `"`,
-		`URL git@github.com:` + handlePiece + `/history-man`,
+		"URL " + planted("git", "github.com") + ":" + handlePiece + "/history-man",
 		`// github.com/` + handlePiece + ` written by ` + namePiece,
 		`// github.com/` + handlePiece + ` mail ` + email,
 		`// github.com/` + handlePiece + ` home ` + home,
@@ -173,12 +179,66 @@ func TestLineExcuseCoversOnlyTheHandle(t *testing.T) {
 	}
 }
 
+// TestAnAddressFollowedByAColonInProseIsAFinding holds the email rule to its
+// exact exemptions through the production scan. A reserved documentation
+// domain is matched whole-label-wise, the town's identity domain is exempt with
+// its subdomains, and a colon after an address excuses only the git scp-remote
+// shape. Every lookalike is a finding.
+func TestAnAddressFollowedByAColonInProseIsAFinding(t *testing.T) {
+	blocked := mustBlocked(t)
+	for _, tc := range []struct {
+		name string
+		line string
+		want int
+	}{
+		{"reserved com domain", "write to " + planted("a", "example.com"), 0},
+		{"reserved org domain", "write to " + planted("a", "example.org"), 0},
+		{"reserved net domain", "write to " + planted("a", "example.net"), 0},
+		{"reserved subdomain", "write to " + planted("a", "x.example.com"), 0},
+		{"test domain", "write to " + planted("a", "x.test"), 0},
+		{"invalid domain", "write to " + planted("a", "x.invalid"), 0},
+		{"town identity", "write to " + planted("a", "gastown.local"), 0},
+		{"town subdomain", "write to " + planted("a", "x.gastown.local"), 0},
+		{"scp remote", "clone " + planted("git", "github.com") + ":owner/repo.git", 0},
+		{"scp remote with an absolute path", "clone " + planted("git", "github.com") + ":/srv/repo.git", 0},
+		{"numeric last label is not an address", "connect " + planted("user:password", "127.0.0.1"), 0},
+		{"address before a colon in prose", "write to " + planted("writer", "acme.io") + ": ask for access", 1},
+		{"scp remote with a space after the colon", "see " + planted("git", "github.com") + ": next", 1},
+		{"scp remote with nothing after the colon", "clone " + planted("git", "github.com") + ":", 1},
+		{"scp-looking path without the colon", "see " + planted("git", "github.com") + "/owner/repo", 1},
+		{"scp remote with the wrong user", "clone " + planted("writer", "github.com") + ":owner/repo.git", 1},
+		{"user ending in git", "clone " + planted("xgit", "github.com") + ":owner/repo.git", 1},
+		{"user starting with git", "clone " + planted("gitx", "github.com") + ":owner/repo.git", 1},
+		{"reserved name inside a longer domain", "write to " + planted("a", "notexample.com"), 1},
+		{"reserved domain with a suffix label", "write to " + planted("a", "example.com.evil.io"), 1},
+		{"reserved domain with a hyphenated label", "write to " + planted("a", "example.com-x.io"), 1},
+		{"example label with another tld", "write to " + planted("a", "example.evil.io"), 1},
+		{"example label alone", "write to " + planted("a", "x.example"), 1},
+		{"reserved label not last", "write to " + planted("a", "x.invalid.io"), 1},
+		{"reserved label as a substring", "write to " + planted("a", "testing.io"), 1},
+		{"town domain with a suffix label", "write to " + planted("a", "gastown.local.evil.io"), 1},
+		{"reserved domain with a trailing label character", "write to " + planted("a", "example.comx"), 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n := 0
+			for _, f := range scanText(t, tc.line+"\n", blocked) {
+				if f.Rule == EmailRule {
+					n++
+				}
+			}
+			if n != tc.want {
+				t.Fatalf("email findings on %q = %d; want %d", tc.line, n, tc.want)
+			}
+		})
+	}
+}
+
 // TestAllowlistIsValid drives the refusal branches of the allowlist check and
 // confirms the usable entries are accepted. An entry with no path, rule or
 // reason, a file-scoped excuse for a line rule, a malformed digest, a stale
 // line digest and a path that names no tracked file or binary all fail.
 func TestAllowlistIsValid(t *testing.T) {
-	line := "the fixture line"
+	line := "the fixture sees /Us" + "ers/someone"
 	fsys := fstest.MapFS{
 		"notes.txt": &fstest.MapFile{Data: []byte(line + "\n")},
 		"logo.bin":  &fstest.MapFile{Data: []byte("image\x00")},
@@ -212,6 +272,51 @@ func TestAllowlistIsValid(t *testing.T) {
 			}
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("error %v; want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// TestAStaleRowForAFixedLineIsRefusedEvenWhenTheLineIsStillThere holds the
+// allowlist to the staleness rule: a row whose rule does not fire on the line
+// its digest names is refused, even though the line is still tracked and its
+// digest still matches. The same row is accepted when the rule does fire, and a
+// rule this check has no matcher for is refused rather than trusted.
+func TestAStaleRowForAFixedLineIsRefusedEvenWhenTheLineIsStillThere(t *testing.T) {
+	withEmail := "mail " + planted("someone", "corp.com")
+	withoutEmail := "the address was removed from this line"
+	withHome := "see /Us" + "ers/someone"
+	withoutHome := "the home path was removed from this line"
+	fsys := fstest.MapFS{
+		"notes.txt": &fstest.MapFile{Data: []byte(strings.Join([]string{
+			withEmail, withoutEmail, withHome, withoutHome,
+		}, "\n") + "\n")},
+	}
+	paths := []string{"notes.txt"}
+	for _, tc := range []struct {
+		name  string
+		allow Allow
+		want  string
+	}{
+		{"email row on a line without an address", Allow{"notes.txt", EmailRule, hashLine(withoutEmail), "why"}, "its rule does not match"},
+		{"home path row without a home path", Allow{"notes.txt", HomePathRule, hashLine(withoutHome), "why"}, "its rule does not match"},
+		{"blocked word row has no matcher to check", Allow{"notes.txt", BlockedWordRule, hashLine(withEmail), "why"}, "cannot evaluate"},
+		{"email row on a line with an address", Allow{"notes.txt", EmailRule, hashLine(withEmail), "why"}, ""},
+		{"home path row on a line with a home path", Allow{"notes.txt", HomePathRule, hashLine(withHome), "why"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateAllow([]Allow{tc.allow}, fsys, paths)
+			if tc.want == "" {
+				if err != nil {
+					t.Fatalf("validate: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error %v; want %q", err, tc.want)
+			}
+			if strings.Contains(err.Error(), "matches no tracked line") {
+				t.Fatalf("error %q refuses the digest, not the rule; the line is still there", err)
 			}
 		})
 	}

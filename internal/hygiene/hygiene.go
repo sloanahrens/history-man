@@ -65,8 +65,9 @@ type Allow struct {
 }
 
 // DefaultRules returns the shape rules that apply to every line: a home
-// directory that names a person, and an email address that is not one of the
-// reserved documentation domains.
+// directory that names a person, and an email address outside the exempt
+// shapes (a reserved documentation domain, the town's identity domain, or the
+// git scp-remote shape).
 func DefaultRules() []Rule {
 	return []Rule{
 		{Name: HomePathRule, Find: hasHomePath},
@@ -243,8 +244,9 @@ func binaryExcused(path string, allow []Allow) bool {
 
 // ValidateAllow refuses every entry that cannot do its job: it names no path,
 // rule or reason; it is file-scoped for a line rule; its digest is malformed;
-// or it names no tracked file, no tracked line or no tracked binary. A stale
-// entry hides the next occurrence of what the rule exists to catch.
+// it names no tracked file, line or binary; or its rule does not fire on the
+// line its digest names. A stale entry hides the next occurrence of what the
+// rule exists to catch.
 func ValidateAllow(allow []Allow, fsys fs.FS, paths []string) error {
 	lines, binaries, err := treeIndex(fsys, paths)
 	if err != nil {
@@ -301,7 +303,7 @@ func checkBinaryEntry(e Allow, paths []string, binaries map[string]bool) []strin
 }
 
 // checkLineEntry returns the reasons a line allow entry cannot do its job.
-func checkLineEntry(e Allow, paths []string, lines map[string]map[string]bool) []string {
+func checkLineEntry(e Allow, paths []string, lines map[string]map[string]string) []string {
 	var why []string
 	if e.Line == "" {
 		why = append(why, "is file-scoped, but this rule is excused by one line digest only")
@@ -312,11 +314,11 @@ func checkLineEntry(e Allow, paths []string, lines map[string]map[string]bool) [
 		return why
 	}
 	named := false
-	for p, set := range lines {
+	for p, byDigest := range lines {
 		if underPath(p, e.Path) {
 			named = true
-			if set[e.Line] {
-				return nil
+			if text, ok := byDigest[e.Line]; ok {
+				return ruleFiresOn(e.Rule, text)
 			}
 		}
 	}
@@ -324,6 +326,22 @@ func checkLineEntry(e Allow, paths []string, lines map[string]map[string]bool) [
 		return []string{"names no tracked file"}
 	}
 	return []string{"matches no tracked line"}
+}
+
+// ruleFiresOn returns the reason the named rule does not fire on line. A row
+// that names a line its rule does not match is stale: it hides nothing now, and
+// it would hide the next real occurrence of that rule on the line. A rule this
+// check has no matcher for cannot be shown to fire, and unknown is refused.
+func ruleFiresOn(name, line string) []string {
+	for _, r := range DefaultRules() {
+		if r.Name == name {
+			if r.Find(line) {
+				return nil
+			}
+			return []string{"names a line its rule does not match"}
+		}
+	}
+	return []string{fmt.Sprintf("names rule %q, which this check cannot evaluate on a line", name)}
 }
 
 // anyPath reports whether any tracked path falls under prefix.
@@ -336,11 +354,11 @@ func anyPath(paths []string, prefix string) bool {
 	return false
 }
 
-// treeIndex reads every path and returns, per file, the digests of its lines
-// and the set of files that are binary. A read error is returned, never read
-// as an empty file.
-func treeIndex(fsys fs.FS, paths []string) (map[string]map[string]bool, map[string]bool, error) {
-	lines := map[string]map[string]bool{}
+// treeIndex reads every path and returns, per file, the text of each line keyed
+// by its digest, and the set of files that are binary. A read error is
+// returned, never read as an empty file.
+func treeIndex(fsys fs.FS, paths []string) (map[string]map[string]string, map[string]bool, error) {
+	lines := map[string]map[string]string{}
 	binaries := map[string]bool{}
 	for _, path := range paths {
 		data, err := fs.ReadFile(fsys, path)
@@ -351,9 +369,9 @@ func treeIndex(fsys fs.FS, paths []string) (map[string]map[string]bool, map[stri
 			binaries[path] = true
 			continue
 		}
-		set := map[string]bool{}
+		set := map[string]string{}
 		for _, line := range strings.Split(string(data), "\n") {
-			set[hashLine(line)] = true
+			set[hashLine(line)] = line
 		}
 		lines[path] = set
 	}
@@ -423,21 +441,68 @@ func hasHomePath(line string) bool {
 	return homePath.MatchString(line)
 }
 
-// emailAddress matches an email-shaped string.
-var emailAddress = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
+// emailAddress matches an email-shaped token. The last label must start with a
+// letter, so an IP address and a version number are not addresses, and the
+// label runs to its end, so a reserved domain followed by more characters is
+// judged as the longer domain rather than as the reserved one.
+var emailAddress = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z][A-Za-z0-9\-]*`)
 
-// hasRealEmail reports whether line carries an address that is not in one of
-// the reserved documentation domains and is not a git scp-style remote
-// (git@github.com:owner/repo).
+// reservedDomains are the documentation domains the email rule leaves alone.
+// Each is matched whole-label-wise: the domain itself and its subdomains, never
+// a longer name that merely ends in its labels.
+var reservedDomains = []string{"example.com", "example.org", "example.net"}
+
+// agentDomain is the town's internal identity domain; an agent's address is not
+// a person's.
+const agentDomain = "gastown.local"
+
+// exemptDomain reports whether the email rule leaves domain alone.
+func exemptDomain(domain string) bool {
+	domain = strings.ToLower(domain)
+	for _, reserved := range reservedDomains {
+		if domain == reserved || strings.HasSuffix(domain, "."+reserved) {
+			return true
+		}
+	}
+	if domain == agentDomain || strings.HasSuffix(domain, "."+agentDomain) {
+		return true
+	}
+	last := domain[strings.LastIndexByte(domain, '.')+1:]
+	return last == "invalid" || last == "test" || last == "localhost"
+}
+
+// scpRemote reports whether the address ending at end is the git scp-remote
+// shape: the user is exactly "git" and a path character comes right after the
+// colon. Any other colon after an address is prose, and the address is judged
+// by its domain.
+func scpRemote(text, line string, end int) bool {
+	at := strings.LastIndexByte(text, '@')
+	if at < 0 || text[:at] != "git" {
+		return false
+	}
+	return end+1 < len(line) && line[end] == ':' && isPathStart(line[end+1])
+}
+
+// isPathStart reports whether b can begin the path of an scp-style remote.
+func isPathStart(b byte) bool {
+	switch {
+	case b >= 'a' && b <= 'z', b >= 'A' && b <= 'Z', b >= '0' && b <= '9':
+		return true
+	}
+	return strings.ContainsRune("._~-+/", rune(b))
+}
+
+// hasRealEmail reports whether line carries an address outside the exempt
+// shapes: a reserved documentation domain, the town's identity domain, or the
+// git scp-remote shape. A colon after an address does not excuse it.
 func hasRealEmail(line string) bool {
 	for _, m := range emailAddress.FindAllStringIndex(line, -1) {
-		if m[1] < len(line) && line[m[1]] == ':' {
+		text := line[m[0]:m[1]]
+		if scpRemote(text, line, m[1]) {
 			continue
 		}
-		text := line[m[0]:m[1]]
-		at := strings.LastIndexByte(text, '@')
-		domain := strings.ToLower(text[at+1:])
-		if strings.HasPrefix(domain, "example.") || strings.HasSuffix(domain, ".test") || strings.HasSuffix(domain, ".invalid") {
+		domain := text[strings.LastIndexByte(text, '@')+1:]
+		if exemptDomain(domain) {
 			continue
 		}
 		return true

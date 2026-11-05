@@ -59,22 +59,38 @@ func TestTreeScanWorksInLinkedWorktree(t *testing.T) {
 		t.Fatalf("%s/.git is a directory; this test needs a linked worktree", wt)
 	}
 
+	paths, err := trackedFiles(wt)
+	if err != nil {
+		t.Fatalf("list tracked files in the linked worktree: %v", err)
+	}
+	for _, p := range paths {
+		if p == ".git" {
+			t.Fatalf("the scanned paths include .git, which is a text file in a linked worktree")
+		}
+	}
+
 	want := scanCheckout(t, root, blocked)
-	got := scanCheckout(t, wt, blocked)
+	got := scanPaths(t, wt, paths, blocked)
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("findings in the linked worktree %v; want the main checkout's %v", got, want)
 	}
 }
 
-// scanCheckout scans every file git lists under root. blocked comes from the
-// package's digest file rather than from the scanned tree, so the test can
-// scan a checkout of an older commit.
+// scanCheckout lists what git carries under root and scans it. blocked comes
+// from the package's digest file rather than from the scanned tree, so the test
+// can scan a checkout of an older commit.
 func scanCheckout(t *testing.T, root string, blocked map[string]bool) []Finding {
 	t.Helper()
 	paths, err := trackedFiles(root)
 	if err != nil {
 		t.Fatalf("list tracked files under %s: %v", root, err)
 	}
+	return scanPaths(t, root, paths, blocked)
+}
+
+// scanPaths runs the production scan over the listed paths of root.
+func scanPaths(t *testing.T, root string, paths []string, blocked map[string]bool) []Finding {
+	t.Helper()
 	got, err := Scan(os.DirFS(root), paths, DefaultRules(), blocked, DefaultAllow())
 	if err != nil {
 		t.Fatalf("scan %s: %v", root, err)

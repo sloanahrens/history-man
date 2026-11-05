@@ -181,9 +181,10 @@ func TestLineExcuseCoversOnlyTheHandle(t *testing.T) {
 
 // TestAnAddressFollowedByAColonInProseIsAFinding holds the email rule to its
 // exact exemptions through the production scan. A reserved documentation
-// domain is matched whole-label-wise, the town's identity domain is exempt with
-// its subdomains, and a colon after an address excuses only the git scp-remote
-// shape. Every lookalike is a finding.
+// domain is matched whole-label-wise, a reserved last label is exempt whole,
+// the town's identity domain is exempt with its subdomains, and a colon after
+// an address excuses only the git scp-remote shape. Every lookalike is a
+// finding, and a label too short to be a domain makes no address at all.
 func TestAnAddressFollowedByAColonInProseIsAFinding(t *testing.T) {
 	blocked := mustBlocked(t)
 	for _, tc := range []struct {
@@ -209,15 +210,21 @@ func TestAnAddressFollowedByAColonInProseIsAFinding(t *testing.T) {
 		{"scp remote with the wrong user", "clone " + planted("writer", "github.com") + ":owner/repo.git", 1},
 		{"user ending in git", "clone " + planted("xgit", "github.com") + ":owner/repo.git", 1},
 		{"user starting with git", "clone " + planted("gitx", "github.com") + ":owner/repo.git", 1},
+		{"example last label", "write to " + planted("a", "x.example"), 0},
+		{"example last label in a bare name", "the host.example machine", 0},
+		{"example last label under a host", "write to " + planted("a", "x.host.example"), 0},
 		{"reserved name inside a longer domain", "write to " + planted("a", "notexample.com"), 1},
 		{"reserved domain with a suffix label", "write to " + planted("a", "example.com.evil.io"), 1},
+		{"reserved domain behind a subdomain", "write to " + planted("a", "host.example.com.evil.io"), 1},
 		{"reserved domain with a hyphenated label", "write to " + planted("a", "example.com-x.io"), 1},
 		{"example label with another tld", "write to " + planted("a", "example.evil.io"), 1},
-		{"example label alone", "write to " + planted("a", "x.example"), 1},
 		{"reserved label not last", "write to " + planted("a", "x.invalid.io"), 1},
 		{"reserved label as a substring", "write to " + planted("a", "testing.io"), 1},
 		{"town domain with a suffix label", "write to " + planted("a", "gastown.local.evil.io"), 1},
 		{"reserved domain with a trailing label character", "write to " + planted("a", "example.comx"), 1},
+		{"one-letter last label is not an address", "write to " + planted("a", "b.c"), 0},
+		{"numeric last label after a letter is not an address", "write to " + planted("a", "x.1"), 0},
+		{"single-letter uppercase last label", "see " + planted("x", "pkg.F") + " in the census", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			n := 0
@@ -263,7 +270,7 @@ func TestAllowlistIsValid(t *testing.T) {
 		{"valid binary entry", []Allow{{"logo.bin", BinaryRule, "", "why"}}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := ValidateAllow(tc.allow, fsys, paths)
+			err := ValidateAllow(tc.allow, fsys, paths, mustBlocked(t))
 			if tc.want == "" {
 				if err != nil {
 					t.Fatalf("validate: %v", err)
@@ -280,16 +287,18 @@ func TestAllowlistIsValid(t *testing.T) {
 // TestAStaleRowForAFixedLineIsRefusedEvenWhenTheLineIsStillThere holds the
 // allowlist to the staleness rule: a row whose rule does not fire on the line
 // its digest names is refused, even though the line is still tracked and its
-// digest still matches. The same row is accepted when the rule does fire, and a
-// rule this check has no matcher for is refused rather than trusted.
+// digest still matches. The same row is accepted when the rule does fire,
+// including the blocked-word rule, and a rule this check has no matcher for is
+// refused rather than trusted.
 func TestAStaleRowForAFixedLineIsRefusedEvenWhenTheLineIsStillThere(t *testing.T) {
 	withEmail := "mail " + planted("someone", "corp.com")
 	withoutEmail := "the address was removed from this line"
 	withHome := "see /Us" + "ers/someone"
 	withoutHome := "the home path was removed from this line"
+	withWord := "author " + namePiece
 	fsys := fstest.MapFS{
 		"notes.txt": &fstest.MapFile{Data: []byte(strings.Join([]string{
-			withEmail, withoutEmail, withHome, withoutHome,
+			withEmail, withoutEmail, withHome, withoutHome, withWord,
 		}, "\n") + "\n")},
 	}
 	paths := []string{"notes.txt"}
@@ -300,12 +309,14 @@ func TestAStaleRowForAFixedLineIsRefusedEvenWhenTheLineIsStillThere(t *testing.T
 	}{
 		{"email row on a line without an address", Allow{"notes.txt", EmailRule, hashLine(withoutEmail), "why"}, "its rule does not match"},
 		{"home path row without a home path", Allow{"notes.txt", HomePathRule, hashLine(withoutHome), "why"}, "its rule does not match"},
-		{"blocked word row has no matcher to check", Allow{"notes.txt", BlockedWordRule, hashLine(withEmail), "why"}, "cannot evaluate"},
+		{"blocked word row on a line without the word", Allow{"notes.txt", BlockedWordRule, hashLine(withEmail), "why"}, "its rule does not match"},
+		{"rule this check cannot evaluate", Allow{"notes.txt", "no-such-rule", hashLine(withWord), "why"}, "cannot evaluate"},
 		{"email row on a line with an address", Allow{"notes.txt", EmailRule, hashLine(withEmail), "why"}, ""},
 		{"home path row on a line with a home path", Allow{"notes.txt", HomePathRule, hashLine(withHome), "why"}, ""},
+		{"blocked word row on a line with the word", Allow{"notes.txt", BlockedWordRule, hashLine(withWord), "why"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := ValidateAllow([]Allow{tc.allow}, fsys, paths)
+			err := ValidateAllow([]Allow{tc.allow}, fsys, paths, mustBlocked(t))
 			if tc.want == "" {
 				if err != nil {
 					t.Fatalf("validate: %v", err)
@@ -317,6 +328,57 @@ func TestAStaleRowForAFixedLineIsRefusedEvenWhenTheLineIsStillThere(t *testing.T
 			}
 			if strings.Contains(err.Error(), "matches no tracked line") {
 				t.Fatalf("error %q refuses the digest, not the rule; the line is still there", err)
+			}
+		})
+	}
+	// A blocked-word row cannot be judged without the digest set, so the check
+	// refuses it rather than trusting it.
+	t.Run("blocked word row without a blocked set", func(t *testing.T) {
+		err := ValidateAllow([]Allow{{"notes.txt", BlockedWordRule, hashLine(withWord), "why"}}, fsys, paths, nil)
+		if err == nil || !strings.Contains(err.Error(), "has no blocked word set") {
+			t.Fatalf("error %v; want the empty blocked set refused", err)
+		}
+	})
+}
+
+// TestAllowedBlockedWordRowStillClearsItsFinding holds the excuse path open for
+// the blocked-word rule: a row naming the digest of a line that carries the
+// word clears that line's finding and leaves the other line's, while a row
+// whose digest names no tracked line, or whose reason is empty, is refused.
+func TestAllowedBlockedWordRowStillClearsItsFinding(t *testing.T) {
+	blocked := mustBlocked(t)
+	excused := "author " + namePiece
+	other := "reviewer " + namePiece
+	fsys := fstest.MapFS{
+		"notes.txt": &fstest.MapFile{Data: []byte(excused + "\n" + other + "\n")},
+	}
+	paths := []string{"notes.txt"}
+	row := Allow{Path: "notes.txt", Rule: BlockedWordRule, Line: hashLine(excused), Reason: "the fixture plants the word"}
+
+	got, err := Scan(fsys, paths, DefaultRules(), blocked, []Allow{row})
+	if err != nil {
+		t.Fatalf("scan with the row: %v", err)
+	}
+	if len(got) != 1 || got[0].Line != 2 || got[0].Rule != BlockedWordRule {
+		t.Fatalf("findings %v; want only the blocked word on line 2", got)
+	}
+
+	if err := ValidateAllow([]Allow{row}, fsys, paths, blocked); err != nil {
+		t.Fatalf("validate the usable row: %v", err)
+	}
+
+	for _, tc := range []struct {
+		name  string
+		allow Allow
+		want  string
+	}{
+		{"stale line digest", Allow{Path: "notes.txt", Rule: BlockedWordRule, Line: hashLine("the line changed"), Reason: row.Reason}, "matches no tracked line"},
+		{"empty reason", Allow{Path: "notes.txt", Rule: BlockedWordRule, Line: row.Line}, "has no reason"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateAllow([]Allow{tc.allow}, fsys, paths, blocked)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error %v; want %q", err, tc.want)
 			}
 		})
 	}

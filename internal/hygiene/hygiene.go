@@ -246,8 +246,10 @@ func binaryExcused(path string, allow []Allow) bool {
 // rule or reason; it is file-scoped for a line rule; its digest is malformed;
 // it names no tracked file, line or binary; or its rule does not fire on the
 // line its digest names. A stale entry hides the next occurrence of what the
-// rule exists to catch.
-func ValidateAllow(allow []Allow, fsys fs.FS, paths []string) error {
+// rule exists to catch. blocked is the digest set the blocked-word rule is
+// judged against; an entry naming that rule is refused when the set is empty,
+// because the check cannot then show the rule fires.
+func ValidateAllow(allow []Allow, fsys fs.FS, paths []string, blocked map[string]bool) error {
 	lines, binaries, err := treeIndex(fsys, paths)
 	if err != nil {
 		return err
@@ -268,7 +270,7 @@ func ValidateAllow(allow []Allow, fsys fs.FS, paths []string) error {
 			if e.Rule == BinaryRule {
 				why = append(why, checkBinaryEntry(e, paths, binaries)...)
 			} else {
-				why = append(why, checkLineEntry(e, paths, lines)...)
+				why = append(why, checkLineEntry(e, paths, lines, blocked)...)
 			}
 		}
 		if len(why) > 0 {
@@ -303,7 +305,7 @@ func checkBinaryEntry(e Allow, paths []string, binaries map[string]bool) []strin
 }
 
 // checkLineEntry returns the reasons a line allow entry cannot do its job.
-func checkLineEntry(e Allow, paths []string, lines map[string]map[string]string) []string {
+func checkLineEntry(e Allow, paths []string, lines map[string]map[string]string, blocked map[string]bool) []string {
 	var why []string
 	if e.Line == "" {
 		why = append(why, "is file-scoped, but this rule is excused by one line digest only")
@@ -318,7 +320,7 @@ func checkLineEntry(e Allow, paths []string, lines map[string]map[string]string)
 		if underPath(p, e.Path) {
 			named = true
 			if text, ok := byDigest[e.Line]; ok {
-				return ruleFiresOn(e.Rule, text)
+				return ruleFiresOn(e.Rule, text, blocked)
 			}
 		}
 	}
@@ -330,9 +332,11 @@ func checkLineEntry(e Allow, paths []string, lines map[string]map[string]string)
 
 // ruleFiresOn returns the reason the named rule does not fire on line. A row
 // that names a line its rule does not match is stale: it hides nothing now, and
-// it would hide the next real occurrence of that rule on the line. A rule this
+// it would hide the next real occurrence of that rule on the line. The
+// blocked-word rule fires when a blocked word on the line is not the GitHub
+// handle the scan excuses, exactly as Scan builds that finding. A rule this
 // check has no matcher for cannot be shown to fire, and unknown is refused.
-func ruleFiresOn(name, line string) []string {
+func ruleFiresOn(name, line string, blocked map[string]bool) []string {
 	for _, r := range DefaultRules() {
 		if r.Name == name {
 			if r.Find(line) {
@@ -340,6 +344,17 @@ func ruleFiresOn(name, line string) []string {
 			}
 			return []string{"names a line its rule does not match"}
 		}
+	}
+	if name == BlockedWordRule {
+		if len(blocked) == 0 {
+			return []string{"names the blocked-word rule, but the check has no blocked word set"}
+		}
+		for _, word := range blockedWords(line, blocked, map[string]bool{}) {
+			if !isGitHubHandle(word, line) {
+				return nil
+			}
+		}
+		return []string{"names a line its rule does not match"}
 	}
 	return []string{fmt.Sprintf("names rule %q, which this check cannot evaluate on a line", name)}
 }
@@ -441,11 +456,11 @@ func hasHomePath(line string) bool {
 	return homePath.MatchString(line)
 }
 
-// emailAddress matches an email-shaped token. The last label must start with a
-// letter, so an IP address and a version number are not addresses, and the
-// label runs to its end, so a reserved domain followed by more characters is
-// judged as the longer domain rather than as the reserved one.
-var emailAddress = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z][A-Za-z0-9\-]*`)
+// emailAddress matches an email-shaped token. The last label is two or more
+// letters, so a one-letter label, an IP address and a version number are not
+// addresses, and a reserved domain followed by more letters is judged as the
+// longer domain rather than as the reserved one.
+var emailAddress = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
 
 // reservedDomains are the documentation domains the email rule leaves alone.
 // Each is matched whole-label-wise: the domain itself and its subdomains, never
@@ -456,7 +471,9 @@ var reservedDomains = []string{"example.com", "example.org", "example.net"}
 // a person's.
 const agentDomain = "gastown.local"
 
-// exemptDomain reports whether the email rule leaves domain alone.
+// exemptDomain reports whether the email rule leaves domain alone: a reserved
+// documentation domain or the town's identity domain matched whole-label-wise,
+// or a reserved last label that names no real top-level domain.
 func exemptDomain(domain string) bool {
 	domain = strings.ToLower(domain)
 	for _, reserved := range reservedDomains {
@@ -468,7 +485,7 @@ func exemptDomain(domain string) bool {
 		return true
 	}
 	last := domain[strings.LastIndexByte(domain, '.')+1:]
-	return last == "invalid" || last == "test" || last == "localhost"
+	return last == "invalid" || last == "example" || last == "test" || last == "localhost"
 }
 
 // scpRemote reports whether the address ending at end is the git scp-remote

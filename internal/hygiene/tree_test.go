@@ -17,15 +17,23 @@ import (
 // allowlist, naming the file, the line and the rule.
 func TestNoOperatorNameInTree(t *testing.T) {
 	root := repoRoot(t)
-	blocked := mustBlocked(t)
+	fsys := os.DirFS(root)
 	paths, err := trackedFiles(root)
 	if err != nil {
 		t.Fatalf("list tracked files: %v", err)
 	}
-	if err := ValidateAllow(DefaultAllow(), paths); err != nil {
+	blocked, err := LoadBlocked(fsys, "internal/hygiene/blocked.sha256")
+	if err != nil {
+		t.Fatalf("load blocked words: %v", err)
+	}
+	allow, err := LoadAllow(fsys, "internal/hygiene/allow.tsv")
+	if err != nil {
+		t.Fatalf("load allowlist: %v", err)
+	}
+	if err := ValidateAllow(allow, fsys, paths); err != nil {
 		t.Fatalf("allowlist: %v", err)
 	}
-	got, err := Scan(os.DirFS(root), paths, DefaultRules(), blocked, DefaultAllow())
+	got, err := Scan(fsys, paths, DefaultRules(), blocked, allow)
 	if err != nil {
 		t.Fatalf("scan %s: %v", root, err)
 	}
@@ -34,18 +42,34 @@ func TestNoOperatorNameInTree(t *testing.T) {
 	}
 }
 
-// TestTreeScanWorksInLinkedWorktree runs git worktree add into a temp
-// directory, scans that checkout as the root and expects the same findings as
-// the main checkout. A linked worktree has a .git FILE, not a directory, so
-// the scan may never assume one: it reads only the paths git lists, and .git
-// is not one of them.
+// TestTreeScanWorksInLinkedWorktree builds its own repository in a temp
+// directory, commits one tree with a planted finding, adds a linked worktree
+// with git worktree add, and scans both checkouts. The findings must match,
+// including the linked worktree's .git file, which the scan must never read:
+// it reads only the paths git lists, and .git is not one of them. The test
+// never touches the real repository.
 func TestTreeScanWorksInLinkedWorktree(t *testing.T) {
-	root := repoRoot(t)
-	blocked := mustBlocked(t)
-	wt := filepath.Join(t.TempDir(), "wt")
-	runGit(t, root, "worktree", "add", "--detach", wt, "HEAD")
+	dir := t.TempDir()
+	main := filepath.Join(dir, "main")
+	if err := os.Mkdir(main, 0o755); err != nil {
+		t.Fatalf("create the test repository: %v", err)
+	}
+	runGit(t, main, "init")
+	for name, body := range map[string]string{
+		"clean.txt": "nothing to see\n",
+		"names.txt": "author " + namePiece + "\n",
+	} {
+		if err := os.WriteFile(filepath.Join(main, name), []byte(body), 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+	runGit(t, main, "add", ".")
+	runGit(t, main, "-c", "user.name=hygiene", "-c", "user.email=hygiene@example.com", "commit", "-m", "test tree")
+
+	wt := filepath.Join(dir, "wt")
+	runGit(t, main, "worktree", "add", "--detach", wt, "HEAD")
 	t.Cleanup(func() {
-		cmd := exec.Command("git", "-C", root, "worktree", "remove", "--force", wt)
+		cmd := exec.Command("git", "-C", main, "worktree", "remove", "--force", wt)
 		if err := cmd.Run(); err != nil {
 			t.Errorf("remove linked worktree: %v", err)
 		}
@@ -69,16 +93,18 @@ func TestTreeScanWorksInLinkedWorktree(t *testing.T) {
 		}
 	}
 
-	want := scanCheckout(t, root, blocked)
+	blocked := mustBlocked(t)
+	want := scanCheckout(t, main, blocked)
 	got := scanPaths(t, wt, paths, blocked)
+	if len(want) == 0 {
+		t.Fatal("the test tree has no finding to compare; the comparison would prove nothing")
+	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("findings in the linked worktree %v; want the main checkout's %v", got, want)
 	}
 }
 
-// scanCheckout lists what git carries under root and scans it. blocked comes
-// from the package's digest file rather than from the scanned tree, so the test
-// can scan a checkout of an older commit.
+// scanCheckout lists what git carries under root and scans it.
 func scanCheckout(t *testing.T, root string, blocked map[string]bool) []Finding {
 	t.Helper()
 	paths, err := trackedFiles(root)
@@ -91,7 +117,7 @@ func scanCheckout(t *testing.T, root string, blocked map[string]bool) []Finding 
 // scanPaths runs the production scan over the listed paths of root.
 func scanPaths(t *testing.T, root string, paths []string, blocked map[string]bool) []Finding {
 	t.Helper()
-	got, err := Scan(os.DirFS(root), paths, DefaultRules(), blocked, DefaultAllow())
+	got, err := Scan(os.DirFS(root), paths, DefaultRules(), blocked, nil)
 	if err != nil {
 		t.Fatalf("scan %s: %v", root, err)
 	}

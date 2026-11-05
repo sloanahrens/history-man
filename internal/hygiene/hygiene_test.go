@@ -11,7 +11,8 @@ import (
 // scan also reads, carries no plaintext name.
 const (
 	namePiece   = "sl" + "oan"
-	handlePiece = namePiece + "ah" + "rens"
+	otherPiece  = "ah" + "rens"
+	handlePiece = namePiece + otherPiece
 )
 
 // mustBlocked loads the package's real digest file: the scan's idea of a
@@ -37,18 +38,25 @@ func scanText(t *testing.T, text string, blocked map[string]bool) []Finding {
 }
 
 // TestScanReportsFindings drives the failing branch through its own test: a
-// planted blocked word, a planted home path and a planted email yield one
-// finding each, each naming the file and line and none repeating the matched
-// text.
+// planted blocked word, a planted home path, a planted email and a planted
+// tracked binary yield one finding each, each naming the file and line and
+// none repeating the matched text.
 func TestScanReportsFindings(t *testing.T) {
 	home := "/Us" + "ers/" + "someone"
 	email := "someone" + "@" + "corp" + ".com"
-	text := "author " + namePiece + "\n" +
-		"see " + home + "\n" +
-		"mail " + email + "\n"
-	got := scanText(t, text, mustBlocked(t))
+	fsys := fstest.MapFS{
+		"notes.txt": &fstest.MapFile{Data: []byte("author " + namePiece + "\n" +
+			"see " + home + "\n" +
+			"mail " + email + "\n")},
+		"logo.bin": &fstest.MapFile{Data: []byte("image\x00" + namePiece + "\n")},
+	}
+	got, err := Scan(fsys, []string{"notes.txt", "logo.bin"}, DefaultRules(), mustBlocked(t), nil)
+	if err != nil {
+		t.Fatalf("scan: %v", err)
+	}
 
 	want := []Finding{
+		{Path: "logo.bin", Line: 1, Rule: BinaryRule},
 		{Path: "notes.txt", Line: 1, Rule: BlockedWordRule},
 		{Path: "notes.txt", Line: 2, Rule: HomePathRule},
 		{Path: "notes.txt", Line: 3, Rule: EmailRule},
@@ -71,9 +79,35 @@ func TestScanReportsFindings(t *testing.T) {
 	}
 }
 
-// TestBlockedWordsWholeWord holds the scan to whole-word matching: a longer
-// word that merely contains a blocked word is not a finding, while the word
-// itself is, whatever delimiters surround it.
+// TestTrackedBinaryIsAFinding holds the binary rule: a tracked file with a NUL
+// byte is a finding unless an entry excuses its path, and its content is never
+// hash-scanned. Binaries are allowlisted by path only, because there is no
+// line to name.
+func TestTrackedBinaryIsAFinding(t *testing.T) {
+	fsys := fstest.MapFS{
+		"logo.bin": &fstest.MapFile{Data: []byte("image\x00" + namePiece)},
+	}
+	got, err := Scan(fsys, []string{"logo.bin"}, DefaultRules(), mustBlocked(t), nil)
+	if err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+	if len(got) != 1 || got[0].Rule != BinaryRule || got[0].Line != 1 {
+		t.Fatalf("findings %v; want one %s finding on line 1", got, BinaryRule)
+	}
+
+	allow := []Allow{{Path: "logo.bin", Rule: BinaryRule, Reason: "the test image is a PNG"}}
+	got, err = Scan(fsys, []string{"logo.bin"}, DefaultRules(), mustBlocked(t), allow)
+	if err != nil {
+		t.Fatalf("scan with an allow entry: %v", err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("findings %v; want none for an allowlisted binary", got)
+	}
+}
+
+// TestBlockedWordsWholeWord holds the scan to the word rule: a word is a run of
+// letters and digits, so a longer word that contains a blocked word is not a
+// finding while the word itself is, whatever separates it.
 func TestBlockedWordsWholeWord(t *testing.T) {
 	blocked := mustBlocked(t)
 	for _, tc := range []struct {
@@ -82,7 +116,11 @@ func TestBlockedWordsWholeWord(t *testing.T) {
 		want int
 	}{
 		{"bare word", "author " + namePiece, 1},
-		{"longer word", "author " + namePiece + "s", 0},
+		{"trailing letter", "author " + namePiece + "s", 0},
+		{"trailing digit and letter", "author " + namePiece + "2x", 0},
+		{"leading letter", "author x" + namePiece, 0},
+		{"hyphen separates", "ticket " + namePiece + "-7fc", 1},
+		{"underscore separates both words", namePiece + "_" + otherPiece, 2},
 		{"punctuation around", "(" + namePiece + ")", 1},
 		{"path segment", "crew/" + namePiece, 1},
 	} {
@@ -136,25 +174,36 @@ func TestLineExcuseCoversOnlyTheHandle(t *testing.T) {
 }
 
 // TestAllowlistIsValid drives the refusal branches of the allowlist check and
-// confirms the default table is accepted: an entry with no path, rule or reason
-// and an entry that matches no tracked file all fail.
+// confirms the usable entries are accepted. An entry with no path, rule or
+// reason, a file-scoped excuse for a line rule, a malformed digest, a stale
+// line digest and a path that names no tracked file or binary all fail.
 func TestAllowlistIsValid(t *testing.T) {
-	paths := []string{"go.mod", "internal/provider/jev/scrub_test.go"}
+	line := "the fixture line"
+	fsys := fstest.MapFS{
+		"notes.txt": &fstest.MapFile{Data: []byte(line + "\n")},
+		"logo.bin":  &fstest.MapFile{Data: []byte("image\x00")},
+	}
+	paths := []string{"notes.txt", "logo.bin"}
 	for _, tc := range []struct {
 		name  string
 		allow []Allow
 		want  string
 	}{
-		{"empty path", []Allow{{"", "blocked-word", "why"}}, "has no path"},
-		{"empty rule", []Allow{{"go.mod", "", "why"}}, "has no rule"},
-		{"empty reason", []Allow{{"go.mod", "blocked-word", ""}}, "has no reason"},
-		{"matches no tracked file", []Allow{{"internal/gone.go", "blocked-word", "why"}}, "excuses no tracked file"},
-		{"valid file", []Allow{{"go.mod", "blocked-word", "why"}}, ""},
-		{"valid directory", []Allow{{"internal/provider/jev/", HomePathRule, "why"}}, ""},
-		{"default table", DefaultAllow(), ""},
+		{"empty path", []Allow{{"", BlockedWordRule, hashLine(line), "why"}}, "has no path"},
+		{"empty rule", []Allow{{"notes.txt", "", hashLine(line), "why"}}, "has no rule"},
+		{"empty reason", []Allow{{"notes.txt", BlockedWordRule, hashLine(line), ""}}, "has no reason"},
+		{"file-scoped blocked word", []Allow{{"notes.txt", BlockedWordRule, "", "why"}}, "file-scoped"},
+		{"file-scoped home path", []Allow{{"notes.txt", HomePathRule, "", "why"}}, "file-scoped"},
+		{"malformed digest", []Allow{{"notes.txt", BlockedWordRule, "deadbeef", "why"}}, "does not hold a SHA-256 line digest"},
+		{"stale line digest", []Allow{{"notes.txt", BlockedWordRule, strings.Repeat("a", 64), "why"}}, "matches no tracked line"},
+		{"names no tracked file", []Allow{{"gone.txt", BlockedWordRule, hashLine(line), "why"}}, "names no tracked file"},
+		{"binary entry with a line", []Allow{{"logo.bin", BinaryRule, hashLine(line), "why"}}, "is line-scoped"},
+		{"binary entry for a text file", []Allow{{"notes.txt", BinaryRule, "", "why"}}, "names no tracked binary file"},
+		{"valid line entry", []Allow{{"notes.txt", HomePathRule, hashLine(line), "why"}}, ""},
+		{"valid binary entry", []Allow{{"logo.bin", BinaryRule, "", "why"}}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := ValidateAllow(tc.allow, paths)
+			err := ValidateAllow(tc.allow, fsys, paths)
 			if tc.want == "" {
 				if err != nil {
 					t.Fatalf("validate: %v", err)
@@ -163,6 +212,45 @@ func TestAllowlistIsValid(t *testing.T) {
 			}
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("error %v; want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// TestLoadAllowRefusesMalformed holds the allowlist loader to failing closed:
+// a missing file and a line with the wrong field count are errors, and the
+// error never repeats the line's content.
+func TestLoadAllowRefusesMalformed(t *testing.T) {
+	bad := "only\tthree\tfields"
+	good := strings.Join([]string{
+		"# path\trule\tline\treason",
+		"notes.txt\thome-path\t" + strings.Repeat("a", 64) + "\twhy",
+	}, "\n") + "\n"
+	for _, tc := range []struct {
+		name string
+		fsys fstest.MapFS
+		want string
+	}{
+		{"missing", fstest.MapFS{}, "read allowlist"},
+		{"wrong field count", fstest.MapFS{"allow.tsv": {Data: []byte(bad + "\n")}}, "want four tab-separated fields"},
+		{"valid", fstest.MapFS{"allow.tsv": {Data: []byte(good)}}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := LoadAllow(tc.fsys, "allow.tsv")
+			if tc.want == "" {
+				if err != nil {
+					t.Fatalf("load: %v", err)
+				}
+				if len(got) != 1 || got[0].Path != "notes.txt" {
+					t.Fatalf("entries %v; want the one notes.txt entry", got)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error %v; want %q", err, tc.want)
+			}
+			if strings.Contains(err.Error(), bad) {
+				t.Fatalf("error %q repeats the file's content", err)
 			}
 		})
 	}

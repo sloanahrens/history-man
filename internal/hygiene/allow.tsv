@@ -1,0 +1,15 @@
+# Line-scoped excuses, one tab-separated entry per line:
+#   path <TAB> rule <TAB> SHA-256 of the exact line <TAB> reason
+# The digest field is empty only for a "binary file" entry, which is excused by
+# path because a binary's content is never scanned.
+#
+# The entries below excuse the invented home paths the scrubber's tests plant
+# as input and expected output. Each is the digest of one line; when that line
+# changes the entry goes stale and ValidateAllow refuses it.
+internal/provider/jev/scrub_test.go	home-path	2d15aeb92ad229fde7603562b62f6a8b5d9f96f129940e24d3c7f34b7127e462	the scrubber fixture plants an invented home path as input and expected output
+internal/provider/jev/scrub_test.go	home-path	e8c7ff943f49faf8010b6bf8235e283cdea8fce06e5ece55e14e98c76793d013	the scrubber fixture plants an invented home path as input and expected output
+internal/provider/jev/scrub_test.go	home-path	6dfa8b6c6c3309cfd613117d6ff764fec0b6832e38de250bb9063e8f0ba17870	the scrubber fixture plants an invented home path as input and expected output
+internal/provider/jev/scrub_test.go	home-path	c8526c2c7ec7dee94dd9aee3fe2a30d9b2bd4edf4f10fa37539983cae3b5605d	the scrubber fixture plants an invented home path as input and expected output
+internal/provider/jev/scrub_test.go	home-path	aadcddae522ceed90175b3a0ccf0609fb3df79fd291fcbbb7297cc78e503d96a	the scrubber fixture plants an invented home path as input and expected output
+internal/provider/jev/scrub_test.go	home-path	81cc9d26040bfdc54dd790a5d3ead8a010955d6331e262b1000954656053947e	the scrubber fixture plants an invented home path as input and expected output
+internal/provider/jev/scrub_test.go	home-path	e7ed87def74ee8d1d5b567025c3e8485091161ff84403a26788ff8c815907a70	the scrubber fixture plants an invented home path as input and expected output

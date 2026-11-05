@@ -23,6 +23,9 @@ const (
 	BlockedWordRule = "blocked-word"
 	HomePathRule    = "home-path"
 	EmailRule       = "email"
+	// BinaryRule is a tracked file with a NUL byte. It is excused by path only,
+	// because its content is never scanned for a word.
+	BinaryRule = "binary file"
 )
 
 // Rule is one named check over a line. Find reports whether the line carries
@@ -49,12 +52,15 @@ func (f Finding) String() string {
 	return fmt.Sprintf("%s:%d: %s", f.Path, f.Line, f.Rule)
 }
 
-// Allow excuses one rule in one file or one directory tree. Path is a file
-// name or a directory prefix ending in "/". A reason is required: an excuse
-// without one is how a rule quietly stops working.
+// Allow excuses one rule in one file. For the line rules, Line is the SHA-256
+// of the exact line's content and excuses that line and no other. For
+// BinaryRule the entry is path-scoped (Line is empty): a binary's content is
+// never scanned, so there is no line to name. An empty path or reason is
+// refused: an empty path would excuse the rule everywhere.
 type Allow struct {
 	Path   string
 	Rule   string
+	Line   string
 	Reason string
 }
 
@@ -68,24 +74,20 @@ func DefaultRules() []Rule {
 	}
 }
 
-// DefaultAllow excuses the one tracked file where a home path is the subject
-// under test: the scrubber's tests plant invented user names as input and as
-// expected output.
-func DefaultAllow() []Allow {
-	return []Allow{{
-		Path:   "internal/provider/jev/scrub_test.go",
-		Rule:   HomePathRule,
-		Reason: "the scrubber's tests plant invented home-directory paths as input and expected output",
-	}}
-}
-
 // HashWord returns the lower-case SHA-256 hex digest of word.
 func HashWord(word string) string {
 	sum := sha256.Sum256([]byte(strings.ToLower(word)))
 	return hex.EncodeToString(sum[:])
 }
 
-// sha256Hex matches one digest as blocked.sha256 writes it.
+// hashLine returns the SHA-256 hex digest of a line's exact content, the form
+// an Allow entry uses.
+func hashLine(line string) string {
+	sum := sha256.Sum256([]byte(line))
+	return hex.EncodeToString(sum[:])
+}
+
+// sha256Hex matches one digest as blocked.sha256 and allow.tsv write it.
 var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // LoadBlocked reads a file of SHA-256 digests, one per line, ignoring blank
@@ -116,10 +118,40 @@ func LoadBlocked(fsys fs.FS, name string) (map[string]bool, error) {
 	return blocked, nil
 }
 
+// LoadAllow reads the line-scoped allowlist: one tab-separated entry per line,
+// path, rule, line digest and reason, with blank lines and "#" comments
+// ignored. The digest field is empty only for a BinaryRule entry. A line with
+// another field count is an error, and the error never repeats its content.
+func LoadAllow(fsys fs.FS, name string) ([]Allow, error) {
+	data, err := fs.ReadFile(fsys, name)
+	if err != nil {
+		return nil, fmt.Errorf("hygiene: read allowlist: %w", err)
+	}
+	var allow []Allow
+	for i, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimRight(line, "\r")
+		if strings.TrimSpace(line) == "" || strings.HasPrefix(strings.TrimSpace(line), "#") {
+			continue
+		}
+		fields := strings.Split(line, "\t")
+		if len(fields) != 4 {
+			return nil, fmt.Errorf("hygiene: %s line %d: want four tab-separated fields", name, i+1)
+		}
+		allow = append(allow, Allow{
+			Path:   strings.TrimSpace(fields[0]),
+			Rule:   strings.TrimSpace(fields[1]),
+			Line:   strings.TrimSpace(fields[2]),
+			Reason: strings.TrimSpace(fields[3]),
+		})
+	}
+	return allow, nil
+}
+
 // Scan reports every line of every path that carries a blocked word or
 // matches a shape rule, except for what allow excuses and what the GitHub
-// handle excuse covers. Paths are the files to read from fsys; a read error is
-// returned, never read as a clean file.
+// handle excuse covers. A tracked binary is a finding of its own and its
+// bytes are never scanned. Paths are the files to read from fsys; a read error
+// is returned, never read as a clean file.
 func Scan(fsys fs.FS, paths []string, rules []Rule, blocked map[string]bool, allow []Allow) ([]Finding, error) {
 	if len(blocked) == 0 {
 		return nil, errors.New("hygiene: blocked word set is empty")
@@ -129,27 +161,35 @@ func Scan(fsys fs.FS, paths []string, rules []Rule, blocked map[string]bool, all
 			return nil, fmt.Errorf("hygiene: rule %q has no matcher", r.Name)
 		}
 	}
-	// known memoises the digest test for each token of this scan; the blocked
+	// known memoises the digest test for each word of this scan; the blocked
 	// set cannot change while the scan runs.
 	known := map[string]bool{}
 	var out []Finding
 	seen := map[Finding]bool{}
+	add := func(f Finding) {
+		if !seen[f] {
+			seen[f] = true
+			out = append(out, f)
+		}
+	}
 	for _, path := range paths {
 		data, err := fs.ReadFile(fsys, path)
 		if err != nil {
 			return nil, fmt.Errorf("hygiene: read %s: %w", path, err)
 		}
 		if bytes.IndexByte(data, 0) >= 0 {
-			continue // binary, not text
+			if !binaryExcused(path, allow) {
+				add(Finding{Path: path, Line: 1, Rule: BinaryRule})
+			}
+			continue
 		}
 		for i, line := range strings.Split(string(data), "\n") {
 			n := i + 1
 			for _, r := range rules {
 				if r.Find(line) {
 					f := Finding{Path: path, Line: n, Rule: r.Name}
-					if !seen[f] {
-						seen[f] = true
-						out = append(out, f)
+					if !lineExcused(f, line, allow) {
+						add(f)
 					}
 				}
 			}
@@ -158,14 +198,12 @@ func Scan(fsys fs.FS, paths []string, rules []Rule, blocked map[string]bool, all
 					continue
 				}
 				f := Finding{Path: path, Line: n, Rule: BlockedWordRule, word: word}
-				if !seen[f] {
-					seen[f] = true
-					out = append(out, f)
+				if !lineExcused(f, line, allow) {
+					add(f)
 				}
 			}
 		}
 	}
-	out = unexcused(out, allow)
 	sort.Slice(out, func(i, j int) bool {
 		a, b := out[i], out[j]
 		if a.Path != b.Path {
@@ -182,31 +220,36 @@ func Scan(fsys fs.FS, paths []string, rules []Rule, blocked map[string]bool, all
 	return out, nil
 }
 
-// unexcused drops the findings an allowlist entry covers.
-func unexcused(findings []Finding, allow []Allow) []Finding {
-	if len(allow) == 0 {
-		return findings
-	}
-	var out []Finding
-	for _, f := range findings {
-		excused := false
-		for _, e := range allow {
-			if e.Rule == f.Rule && underPath(f.Path, e.Path) {
-				excused = true
-				break
-			}
-		}
-		if !excused {
-			out = append(out, f)
+// lineExcused reports whether an allow entry names this finding's path and
+// rule and the digest of the line it sits on.
+func lineExcused(f Finding, line string, allow []Allow) bool {
+	for _, e := range allow {
+		if e.Rule == f.Rule && underPath(f.Path, e.Path) && e.Line == hashLine(line) {
+			return true
 		}
 	}
-	return out
+	return false
 }
 
-// ValidateAllow fails when an entry cannot do its job: it names no path, rule
-// or reason, or it matches no file in paths. A stale entry hides the next
-// occurrence of a name in the file it used to cover.
-func ValidateAllow(allow []Allow, paths []string) error {
+// binaryExcused reports whether an allow entry names this binary file by path.
+func binaryExcused(path string, allow []Allow) bool {
+	for _, e := range allow {
+		if e.Rule == BinaryRule && underPath(path, e.Path) {
+			return true
+		}
+	}
+	return false
+}
+
+// ValidateAllow refuses every entry that cannot do its job: it names no path,
+// rule or reason; it is file-scoped for a line rule; its digest is malformed;
+// or it names no tracked file, no tracked line or no tracked binary. A stale
+// entry hides the next occurrence of what the rule exists to catch.
+func ValidateAllow(allow []Allow, fsys fs.FS, paths []string) error {
+	lines, binaries, err := treeIndex(fsys, paths)
+	if err != nil {
+		return err
+	}
 	var problems []string
 	for i, e := range allow {
 		var why []string
@@ -220,15 +263,10 @@ func ValidateAllow(allow []Allow, paths []string) error {
 			why = append(why, "has no reason")
 		}
 		if len(why) == 0 {
-			matched := false
-			for _, p := range paths {
-				if underPath(p, e.Path) {
-					matched = true
-					break
-				}
-			}
-			if !matched {
-				why = append(why, "excuses no tracked file")
+			if e.Rule == BinaryRule {
+				why = append(why, checkBinaryEntry(e, paths, binaries)...)
+			} else {
+				why = append(why, checkLineEntry(e, paths, lines)...)
 			}
 		}
 		if len(why) > 0 {
@@ -241,6 +279,87 @@ func ValidateAllow(allow []Allow, paths []string) error {
 	return nil
 }
 
+// checkBinaryEntry returns the reasons a binary allow entry cannot do its job.
+func checkBinaryEntry(e Allow, paths []string, binaries map[string]bool) []string {
+	if e.Line != "" {
+		return []string{"is line-scoped, but a binary file is excused by path only"}
+	}
+	named := false
+	for p := range binaries {
+		if underPath(p, e.Path) {
+			named = true
+			break
+		}
+	}
+	if named {
+		return nil
+	}
+	if anyPath(paths, e.Path) {
+		return []string{"names no tracked binary file"}
+	}
+	return []string{"names no tracked file"}
+}
+
+// checkLineEntry returns the reasons a line allow entry cannot do its job.
+func checkLineEntry(e Allow, paths []string, lines map[string]map[string]bool) []string {
+	var why []string
+	if e.Line == "" {
+		why = append(why, "is file-scoped, but this rule is excused by one line digest only")
+	} else if !sha256Hex.MatchString(strings.ToLower(e.Line)) {
+		why = append(why, "does not hold a SHA-256 line digest")
+	}
+	if len(why) > 0 {
+		return why
+	}
+	named := false
+	for p, set := range lines {
+		if underPath(p, e.Path) {
+			named = true
+			if set[e.Line] {
+				return nil
+			}
+		}
+	}
+	if !named && !anyPath(paths, e.Path) {
+		return []string{"names no tracked file"}
+	}
+	return []string{"matches no tracked line"}
+}
+
+// anyPath reports whether any tracked path falls under prefix.
+func anyPath(paths []string, prefix string) bool {
+	for _, p := range paths {
+		if underPath(p, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// treeIndex reads every path and returns, per file, the digests of its lines
+// and the set of files that are binary. A read error is returned, never read
+// as an empty file.
+func treeIndex(fsys fs.FS, paths []string) (map[string]map[string]bool, map[string]bool, error) {
+	lines := map[string]map[string]bool{}
+	binaries := map[string]bool{}
+	for _, path := range paths {
+		data, err := fs.ReadFile(fsys, path)
+		if err != nil {
+			return nil, nil, fmt.Errorf("hygiene: read %s: %w", path, err)
+		}
+		if bytes.IndexByte(data, 0) >= 0 {
+			binaries[path] = true
+			continue
+		}
+		set := map[string]bool{}
+		for _, line := range strings.Split(string(data), "\n") {
+			set[hashLine(line)] = true
+		}
+		lines[path] = set
+	}
+	return lines, binaries, nil
+}
+
 // underPath reports whether path is the entry's file or sits under its
 // directory prefix. A bare prefix does not match a longer file name, so
 // "go.mod" never excuses "go.mod.bak".
@@ -251,10 +370,11 @@ func underPath(path, prefix string) bool {
 	return path == prefix || (strings.HasSuffix(prefix, "/") && strings.HasPrefix(path, prefix))
 }
 
-// wordPattern is a whole word: a run of letters, digits and underscores. A
-// token is tested as a whole, so a longer word that merely contains a blocked
-// word is not a finding.
-var wordPattern = regexp.MustCompile(`[A-Za-z0-9_]+`)
+// wordPattern is a word: a maximal run of Unicode letters and digits. Every
+// other character, underscore and hyphen included, separates words, so a path
+// segment and a hyphenated ticket carry a blocked word, while a letter or
+// digit written directly before or after it does not.
+var wordPattern = regexp.MustCompile(`[\p{L}\p{Nd}]+`)
 
 // blockedWords returns the lower-case words on line whose digest is in
 // blocked.

@@ -484,3 +484,106 @@ func TestScanRefusesUnusableInput(t *testing.T) {
 		})
 	}
 }
+
+// TestBlockedWordInATrackedPathIsAFinding holds the path rule: a tracked file or
+// directory named after a blocked word is one finding per path, whatever its
+// content holds. The report names the file and the rule, and the word appears
+// only inside the path itself.
+func TestBlockedWordInATrackedPathIsAFinding(t *testing.T) {
+	paths := []string{
+		"docs/" + namePiece + "-notes.md",
+		"crew/" + namePiece + "/readme.md",
+	}
+	fsys := fstest.MapFS{
+		paths[0]: &fstest.MapFile{Data: []byte("plain text\n")},
+		paths[1]: &fstest.MapFile{Data: []byte("plain text\n")},
+	}
+	got, err := Scan(fsys, paths, DefaultRules(), mustBlocked(t), nil)
+	if err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+	if len(got) != len(paths) {
+		t.Fatalf("findings %v; want one per path", got)
+	}
+	byPath := map[string]int{}
+	for _, f := range got {
+		if f.Rule != BlockedWordRule {
+			t.Errorf("finding %s has rule %q; want %s", f, f.Rule, BlockedWordRule)
+		}
+		byPath[f.Path]++
+		if report := strings.Replace(f.String(), f.Path, "", 1); strings.Contains(report, namePiece) {
+			t.Errorf("report %q repeats the matched word outside its path", f)
+		}
+	}
+	for _, p := range paths {
+		if byPath[p] != 1 {
+			t.Errorf("findings for %s = %d; want 1", p, byPath[p])
+		}
+	}
+}
+
+// TestPathWordRuleIsWholeWord holds the path rule to the word boundary: a path
+// that holds the blocked word only inside a longer run of letters and digits is
+// no finding, while the bare word, hyphen-separated or as a directory segment,
+// is.
+func TestPathWordRuleIsWholeWord(t *testing.T) {
+	blocked := mustBlocked(t)
+	for _, tc := range []struct {
+		name string
+		path string
+		want int
+	}{
+		{"bare file name", namePiece + ".md", 1},
+		{"trailing letter", namePiece + "s.md", 0},
+		{"trailing digit and letter", namePiece + "2x.md", 0},
+		{"leading letter", "x" + namePiece + ".md", 0},
+		{"hyphen separates", "ticket-" + namePiece + "-7fc.md", 1},
+		{"directory segment", "crew/" + namePiece + "/readme.md", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fsys := fstest.MapFS{tc.path: &fstest.MapFile{Data: []byte("plain text\n")}}
+			got, err := Scan(fsys, []string{tc.path}, DefaultRules(), blocked, nil)
+			if err != nil {
+				t.Fatalf("scan: %v", err)
+			}
+			n := 0
+			for _, f := range got {
+				if f.Rule == BlockedWordRule {
+					n++
+				}
+			}
+			if n != tc.want {
+				t.Fatalf("blocked-word findings on path %q = %d; want %d", tc.path, n, tc.want)
+			}
+		})
+	}
+}
+
+// TestCleanPathsStillPass holds the path rule to its refusal only: paths with no
+// blocked word and clean content give no finding, and in a scan that holds one
+// blocked path and one clean path, exactly the blocked one is reported.
+func TestCleanPathsStillPass(t *testing.T) {
+	blocked := mustBlocked(t)
+	clean := []string{"docs/readme.md", "crew/alpha/readme.md"}
+	fsys := fstest.MapFS{}
+	for _, p := range clean {
+		fsys[p] = &fstest.MapFile{Data: []byte("plain text\n")}
+	}
+	got, err := Scan(fsys, clean, DefaultRules(), blocked, nil)
+	if err != nil {
+		t.Fatalf("scan clean paths: %v", err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("findings %v; want none for clean paths", got)
+	}
+
+	flagged := "docs/" + namePiece + ".md"
+	fsys[flagged] = &fstest.MapFile{Data: []byte("plain text\n")}
+	got, err = Scan(fsys, append(clean, flagged), DefaultRules(), blocked, nil)
+	if err != nil {
+		t.Fatalf("scan mixed paths: %v", err)
+	}
+	if len(got) != 1 || got[0].Path != flagged || got[0].Rule != BlockedWordRule {
+		t.Fatalf("findings %v; want exactly one %s finding on %s", got, BlockedWordRule, flagged)
+	}
+}

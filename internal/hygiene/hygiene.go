@@ -150,7 +150,8 @@ func LoadAllow(fsys fs.FS, name string) ([]Allow, error) {
 
 // Scan reports every line of every path that carries a blocked word or
 // matches a shape rule, except for what allow excuses and what the GitHub
-// handle excuse covers. A tracked binary is a finding of its own and its
+// handle excuse covers. A path whose name carries a blocked word is one finding
+// of its own, with no excuse. A tracked binary is a finding of its own and its
 // bytes are never scanned. Paths are the files to read from fsys; a read error
 // is returned, never read as a clean file.
 func Scan(fsys fs.FS, paths []string, rules []Rule, blocked map[string]bool, allow []Allow) ([]Finding, error) {
@@ -174,6 +175,14 @@ func Scan(fsys fs.FS, paths []string, rules []Rule, blocked map[string]bool, all
 		}
 	}
 	for _, path := range paths {
+		// A blocked word in the name is a finding whatever the content holds, so
+		// a file named after the operator is refused even when its bytes are
+		// clean. One finding per path, whole-file like the binary finding. No
+		// excuse applies: the GitHub handle and the allowlist do not cover a
+		// name, and renaming the file is the only fix.
+		if len(blockedWords(path, blocked, known)) > 0 {
+			add(Finding{Path: path, Line: 1, Rule: BlockedWordRule})
+		}
 		data, err := fs.ReadFile(fsys, path)
 		if err != nil {
 			return nil, fmt.Errorf("hygiene: read %s: %w", path, err)
@@ -409,11 +418,11 @@ func underPath(path, prefix string) bool {
 // digit written directly before or after it does not.
 var wordPattern = regexp.MustCompile(`[\p{L}\p{Nd}]+`)
 
-// blockedWords returns the lower-case words on line whose digest is in
-// blocked.
-func blockedWords(line string, blocked map[string]bool, known map[string]bool) []string {
+// blockedWords returns the lower-case words on text, a line or a path, whose
+// digest is in blocked.
+func blockedWords(text string, blocked map[string]bool, known map[string]bool) []string {
 	var out []string
-	for _, w := range wordPattern.FindAllString(line, -1) {
+	for _, w := range wordPattern.FindAllString(text, -1) {
 		lower := strings.ToLower(w)
 		isBlocked, ok := known[lower]
 		if !ok {

@@ -7,7 +7,7 @@ RERANK_MODEL ?= $(HOME)/.cache/hm/models/Qwen3-Reranker-0.6B-ggml-Q8_0.gguf
 RERANK_PORT  ?= 8012
 RERANK_GGUF_URL := https://huggingface.co/ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF/resolve/main/qwen3-reranker-0.6b-q8_0.gguf
 
-.PHONY: build test test-contrib lint install clean eval-compare rerank-serve rerank-service rerank-service-remove services-up services-down services-status
+.PHONY: build test test-contrib lint gate install clean eval-compare rerank-serve rerank-service rerank-service-remove services-up services-down services-status
 build:
 	go build -ldflags "$(LDFLAGS)" -o bin/hm ./cmd/hm
 test: test-contrib
@@ -28,6 +28,8 @@ lint:
 	go vet ./...
 	@test -z "$$(gofmt -l . | tee /dev/stderr)"
 	shellcheck -S warning $$(git ls-files '*.sh')
+# The landing gate's command, kept in step with gate.yml by internal/ci.
+gate: lint test
 # hm eval -k 6 over eval/golden.jsonl twice, rerank jev alone then llamacpp
 # alone: both recall lines and the cases where they differ. Needs the jev key
 # file, Postgres, Ollama and the reranker up; exits non-zero if either run fails.

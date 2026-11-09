@@ -1,0 +1,28 @@
+# The post-land check: runs on every push to main and yields the status context
+# "post-land / check (push)" — the workflow name and the job key are that
+# context. The rig setting merge_queue.post_land_status_context names the same
+# context, so renaming this workflow or the job key orphans that setting.
+#
+# The live copy is .forgejo/workflows/post-land.yml; committing or changing it
+# is a human step (the workflow-protect hook blocks agents from pushing files
+# there). This file, ci/post-land.workflow.yml, is the source of truth and must
+# stay byte-identical to the live copy; internal/ci pins the pair.
+#
+# It runs make gate, the same lint-then-test the landing gate runs. No
+# concurrency block: a cancelled or replaced run would leave a false red or no
+# status at all. No secrets, no cloud credentials.
+name: post-land
+on:
+  push:
+    branches: ["main"]
+
+jobs:
+  check:
+    runs-on: ci-base
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Fetch tags
+        run: git fetch --tags --force
+      - run: make gate

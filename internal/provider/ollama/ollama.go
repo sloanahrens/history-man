@@ -37,6 +37,9 @@ const instruct = "<Instruct>: Given a query and a document, judge whether the do
 type Embedder struct {
 	URL       string
 	ModelName string
+	// KeepAlive is sent as keep_alive when non-empty, so Ollama keeps the model
+	// loaded between queries instead of unloading it after its idle timeout.
+	KeepAlive string
 	// Fallback is the dimension to report before the first response (config's
 	// Dim). It is only a placeholder: a real vector length always wins.
 	Fallback int
@@ -61,8 +64,9 @@ func (e *Embedder) Dim() int {
 }
 
 type embedRequest struct {
-	Model string   `json:"model"`
-	Input []string `json:"input"`
+	Model     string   `json:"model"`
+	Input     []string `json:"input"`
+	KeepAlive string   `json:"keep_alive,omitempty"`
 }
 
 type embedResponse struct {
@@ -74,7 +78,8 @@ func (e *Embedder) Embed(ctx context.Context, texts []string) ([][]float32, erro
 		return nil, nil
 	}
 	var out embedResponse
-	if err := post(ctx, e.URL+"/api/embed", e.ModelName, embedRequest{Model: e.ModelName, Input: texts}, &out); err != nil {
+	req := embedRequest{Model: e.ModelName, Input: texts, KeepAlive: e.KeepAlive}
+	if err := post(ctx, e.URL+"/api/embed", e.ModelName, req, &out); err != nil {
 		return nil, err
 	}
 	if len(out.Embeddings) != len(texts) {
@@ -92,6 +97,8 @@ func (e *Embedder) Embed(ctx context.Context, texts []string) ([][]float32, erro
 type Reranker struct {
 	URL       string
 	ModelName string
+	// KeepAlive is sent as keep_alive when non-empty; see Embedder.KeepAlive.
+	KeepAlive string
 }
 
 func (r *Reranker) Model() string { return r.ModelName }
@@ -103,7 +110,8 @@ type generateRequest struct {
 	Options map[string]any `json:"options"`
 	// Logprobs asks for per-token probabilities; servers that predate the field
 	// ignore it and the answer string is parsed instead.
-	Logprobs bool `json:"logprobs"`
+	Logprobs  bool   `json:"logprobs"`
+	KeepAlive string `json:"keep_alive,omitempty"`
 }
 
 type generateResponse struct {
@@ -136,11 +144,12 @@ func (r *Reranker) Rerank(ctx context.Context, query string, docs []string) ([]f
 
 func (r *Reranker) judge(ctx context.Context, query, doc string) (float64, error) {
 	req := generateRequest{
-		Model:    r.ModelName,
-		Prompt:   fmt.Sprintf(instruct, query, doc),
-		Stream:   false,
-		Options:  map[string]any{"num_predict": 1, "temperature": 0},
-		Logprobs: true,
+		Model:     r.ModelName,
+		Prompt:    fmt.Sprintf(instruct, query, doc),
+		Stream:    false,
+		Options:   map[string]any{"num_predict": 1, "temperature": 0},
+		Logprobs:  true,
+		KeepAlive: r.KeepAlive,
 	}
 	var out generateResponse
 	if err := post(ctx, r.URL+"/api/generate", r.ModelName, req, &out); err != nil {

@@ -22,6 +22,10 @@ type Provider struct {
 	// chunks — before it is embedded. Instruction-tuned embedders such as
 	// Qwen3-Embedding expect "Instruct: <task>\nQuery:" there.
 	QueryPrefix string `json:"query_prefix,omitempty"`
+	// KeepAlive (ollama only) is the Ollama duration ("30m", "-1") sent as
+	// keep_alive with each request, so the model stays loaded between queries.
+	// Empty sends no key and Ollama's own default applies.
+	KeepAlive string `json:"keep_alive,omitempty"`
 	// RerankFallback (rerank only, provider "jev+llamacpp") is the reranker
 	// that answers when jev cannot; nil means the default llamacpp one.
 	RerankFallback *Provider `json:"rerank_fallback,omitempty"`
@@ -128,7 +132,10 @@ func Default() Config {
 		Embed: Provider{Provider: "ollama", Model: "qwen3-embedding:4b-q8_0", URL: "http://localhost:11434", Dim: 2560,
 			// Qwen3-Embedding's documented query instruction. hm eval: recall@6
 			// 0.890 -> 0.940 over the 50-case golden file (2026-09-29).
-			QueryPrefix: QwenQueryPrefix},
+			QueryPrefix: QwenQueryPrefix,
+			// Ollama unloads an idle model after 5 minutes by default, and the
+			// next query then pays a ~10 s load against an 8 s deadline (hm-xp9).
+			KeepAlive: "30m"},
 		// Jev first, the local reranker when jev cannot answer. Jev is hosted:
 		// every query posts the query text and up to 30 candidate passages
 		// (800 characters each, query.RerankCandidates and query.RerankMaxChars) to

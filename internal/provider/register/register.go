@@ -15,10 +15,10 @@ import (
 
 func init() {
 	provider.RegisterEmbedder("ollama", func(p config.Provider) (provider.Embedder, error) {
-		return &ollama.Embedder{URL: p.URL, ModelName: p.Model, Fallback: p.Dim}, nil
+		return &ollama.Embedder{URL: p.URL, ModelName: p.Model, KeepAlive: p.KeepAlive, Fallback: p.Dim}, nil
 	})
 	provider.RegisterReranker("ollama", func(p config.Provider) (provider.Reranker, error) {
-		return &ollama.Reranker{URL: p.URL, ModelName: p.Model}, nil
+		return &ollama.Reranker{URL: p.URL, ModelName: p.Model, KeepAlive: p.KeepAlive}, nil
 	})
 	provider.RegisterReranker("jev", func(p config.Provider) (provider.Reranker, error) {
 		return &jev.Reranker{URL: p.URL, ModelName: p.Model, Scrub: p.Scrub}, nil

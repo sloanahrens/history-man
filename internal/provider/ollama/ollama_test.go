@@ -156,3 +156,58 @@ func TestOllamaEmbedHTTPErrorIsError(t *testing.T) {
 		t.Fatalf("want status and body in error: %v", err)
 	}
 }
+
+// keep_alive keeps an idle model loaded between queries. It is sent only when
+// set, so an empty value leaves Ollama's own unload timer in place.
+func TestOllamaEmbedSendsKeepAliveOnlyWhenSet(t *testing.T) {
+	for name, tc := range map[string]struct {
+		keepAlive string
+		want      any // nil means the key must be absent
+	}{
+		"configured": {keepAlive: "5m", want: "5m"},
+		"forever":    {keepAlive: "-1", want: "-1"},
+		"empty":      {keepAlive: "", want: nil},
+	} {
+		var got map[string]any
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+				t.Errorf("%s: request body: %v", name, err)
+			}
+			w.Write([]byte(`{"embeddings":[[0.1]]}`))
+		}))
+		e := &Embedder{URL: srv.URL, ModelName: "m", KeepAlive: tc.keepAlive}
+		if _, err := e.Embed(context.Background(), []string{"a"}); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		srv.Close()
+		if v, ok := got["keep_alive"]; (tc.want == nil) == ok || v != tc.want {
+			t.Errorf("%s: keep_alive = %v (present %v), want %v", name, v, ok, tc.want)
+		}
+	}
+}
+
+func TestOllamaRerankSendsKeepAliveOnlyWhenSet(t *testing.T) {
+	for name, tc := range map[string]struct {
+		keepAlive string
+		want      any
+	}{
+		"configured": {keepAlive: "30m", want: "30m"},
+		"empty":      {keepAlive: "", want: nil},
+	} {
+		var got map[string]any
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+				t.Errorf("%s: request body: %v", name, err)
+			}
+			w.Write([]byte(`{"response":"yes","done":true}`))
+		}))
+		r := &Reranker{URL: srv.URL, ModelName: "m", KeepAlive: tc.keepAlive}
+		if _, err := r.Rerank(context.Background(), "q", []string{"d"}); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		srv.Close()
+		if v, ok := got["keep_alive"]; (tc.want == nil) == ok || v != tc.want {
+			t.Errorf("%s: keep_alive = %v (present %v), want %v", name, v, ok, tc.want)
+		}
+	}
+}

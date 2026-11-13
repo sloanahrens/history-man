@@ -189,12 +189,14 @@ when reachable) and a child `{"finding_id"}`; `mr` is usually a wisp id that is 
 after merge, so lean on `reviewed_sha` and `commit`. Commits carry `{"repo", "sha",
 "paths"}`.
 
-**Sources and freshness.** Verdicts come from `refs/notes/om` in `<town>/<rig>/.repo.git`
-(the refinery's store; `mayor/rig` only fetches main), and commits from that same store's
-`origin/HEAD`, not from each rig clone's. A rig with no `.repo.git` falls back to its clone's
-own `.git`. hm reads both and never fetches. Commit history is as fresh as the town's last
-fetch of `.repo.git`, not as old as any clone; `hm status` still warns when a clone has gone
-a day unfetched.
+**Sources and freshness.** Verdicts come from two places: the historical git notes under
+`refs/notes/om` in `<town>/<rig>/.repo.git` (no new ones are written — the refinery that
+produced them is deleted), and the `MERGE REJECTION` and `LANDING RECORD` blocks the
+landing worker records on work beads, which is the current source. Commits come from that
+same store's `origin/HEAD` (`mayor/rig` only fetches main), not from each rig clone's. A
+rig with no `.repo.git` falls back to its clone's own `.git`. hm reads these and never
+fetches. Commit history is as fresh as the town's last fetch of `.repo.git`, not as old as
+any clone; `hm status` still warns when a clone has gone a day unfetched.
 
 | Command | What it does |
 |---|---|

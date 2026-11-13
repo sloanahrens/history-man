@@ -246,8 +246,8 @@ type Root struct {
 	Path  string
 	IsRig bool
 	// GitDir is where git data for the root is read: a rig's bare
-	// <town>/<rig>/.repo.git when present (the refinery writes om notes
-	// there, and mayor/rig fetches only main), else the clone's own .git.
+	// <town>/<rig>/.repo.git when present (it holds the historical om
+	// notes and is what the town fetches), else the clone's own .git.
 	GitDir string
 }
 

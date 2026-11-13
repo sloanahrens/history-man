@@ -22,9 +22,11 @@ type Provider struct {
 	// chunks — before it is embedded. Instruction-tuned embedders such as
 	// Qwen3-Embedding expect "Instruct: <task>\nQuery:" there.
 	QueryPrefix string `json:"query_prefix,omitempty"`
-	// KeepAlive (ollama only) is the Ollama duration ("30m", "-1") sent as
+	// KeepAlive (ollama only) is the duration ("30m", "-1m") sent as
 	// keep_alive with each request, so the model stays loaded between queries.
-	// Empty sends no key and Ollama's own default applies.
+	// Ollama parses the string as a Go duration, so a bare number has no unit
+	// and is refused: "-1" fails where "-1m" (never unload) parses. Empty sends
+	// no key and Ollama's own default applies.
 	KeepAlive string `json:"keep_alive,omitempty"`
 	// RerankFallback (rerank only, provider "jev+llamacpp") is the reranker
 	// that answers when jev cannot; nil means the default llamacpp one.
@@ -195,6 +197,20 @@ func Load(path string) (Config, error) {
 	if err := c.decodeRerank(raw.Rerank); err != nil {
 		return c, err
 	}
+	// keep_alive is sent to Ollama with every request, and Ollama refuses a
+	// value it cannot parse as a duration: a bad one would fail each embed or
+	// rerank, not the load. Only an ollama block is judged; another provider
+	// never reads the field.
+	if c.Embed.Provider == "ollama" {
+		if err := checkKeepAlive("embed.keep_alive", c.Embed.KeepAlive); err != nil {
+			return c, err
+		}
+	}
+	if c.Rerank.Provider == "ollama" {
+		if err := checkKeepAlive("rerank.keep_alive", c.Rerank.KeepAlive); err != nil {
+			return c, err
+		}
+	}
 	if _, set := raw.Embed["query_prefix"]; !set && !strings.HasPrefix(c.Embed.Model, "qwen3-embedding") {
 		c.Embed.QueryPrefix = ""
 	}
@@ -203,6 +219,18 @@ func Load(path string) (Config, error) {
 		c.ExtraRepos[i] = expand(r)
 	}
 	return c, nil
+}
+
+// checkKeepAlive returns an error naming key and value when value is a
+// keep_alive Ollama cannot parse. Empty is valid: it sends no key.
+func checkKeepAlive(key, value string) error {
+	if value == "" {
+		return nil
+	}
+	if _, err := time.ParseDuration(value); err != nil {
+		return fmt.Errorf("%s %q is not an Ollama duration: %w", key, value, err)
+	}
+	return nil
 }
 
 // decodeRerank sets c.Rerank from the file's rerank block. The compiled

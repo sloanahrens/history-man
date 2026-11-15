@@ -330,7 +330,7 @@ much it deferred during the burst is not visible in its log.
 `make build` · `make test` (Docker-backed: one testcontainers Postgres per test binary,
 a fresh database per test; no model calls; also the shell tests for the plugin and `scripts/services.sh`) ·
 `make lint` (`go vet` + `gofmt` + `shellcheck`; `brew install shellcheck`). In the town, run the suite under the container gate:
-`gt slot run --role hm/crew/<you> -- make test`. CI (self-hosted `hm-mac`) does the same.
+`gt slot run --role hm/crew/<you> -- make test`. CI is the Forgejo gate on the control cluster, and GitHub gets main by promotion only.
 
 After changing one source's rendering, bump that source's `Version()` (beads, verdicts):
 the next sync re-fetches that source's documents, and only those whose text changed get new

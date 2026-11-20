@@ -27,6 +27,7 @@ const DefaultPrimaryTimeout = 4 * time.Second
 // The failure classes a log line names.
 const (
 	ClassNoKey    = "no-key"
+	ClassDailyCap = "daily-cap"
 	ClassRefused  = "connection-refused"
 	ClassTimeout  = "timeout"
 	ClassHTTP5xx  = "http-5xx"
@@ -142,13 +143,18 @@ func (r *Reranker) Model() string {
 }
 
 // Class names why err happened, in a word a log reader can count: no-key,
-// connection-refused, timeout, http-5xx, http-4xx, network or error.
+// daily-cap, connection-refused, timeout, http-5xx, http-4xx, network or
+// error. daily-cap is the hosted primary's own refusal to post once its spend
+// today reached the cap; it is checked before the transport shapes because it
+// is the provider's answer, not a failed request.
 func Class(err error) string {
 	var status *provider.StatusError
 	var netErr net.Error
 	switch {
 	case errors.Is(err, provider.ErrNoKey):
 		return ClassNoKey
+	case errors.Is(err, provider.ErrDailyCap):
+		return ClassDailyCap
 	case errors.Is(err, syscall.ECONNREFUSED):
 		return ClassRefused
 	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &netErr) && netErr.Timeout():

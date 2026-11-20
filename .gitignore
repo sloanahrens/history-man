@@ -1,3 +1,10 @@
 bin/
 *.test
 coverage.out
+
+# Seat runtime state, written into each worktree at session start: never
+# committed. gastown's .gitignore carries the same entries.
+.runtime/
+.beads/redirect
+.claude/
+/CLAUDE.md

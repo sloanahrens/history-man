@@ -3,6 +3,7 @@ package fallback_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -175,6 +176,52 @@ func TestEachFailureClassReturnsTheFallbacksScores(t *testing.T) {
 				t.Fatal("the key reached the log")
 			}
 		})
+	}
+}
+
+// dailyCapPrimary fails every call with the error the hosted jev client
+// returns once its spend today reaches the cap, so the class the fallback
+// logs can be driven without a ledger or a server.
+type dailyCapPrimary struct{}
+
+func (dailyCapPrimary) Rerank(context.Context, string, []string) ([]float64, error) {
+	return nil, fmt.Errorf("jev: spent $0.60 of $0.50 today: %w", provider.ErrDailyCap)
+}
+
+func (dailyCapPrimary) Model() string { return "jev-1.13.0" }
+
+func TestDailyCapIsNamedAndFallsBack(t *testing.T) {
+	for name, err := range map[string]error{
+		"wrapped": fmt.Errorf("jev: spent $0.60 of $0.50 today: %w", provider.ErrDailyCap),
+		"bare":    provider.ErrDailyCap,
+	} {
+		if got := fallback.Class(err); got != "daily-cap" {
+			t.Fatalf("%s: Class(%v) = %q, want daily-cap", name, err, got)
+		}
+	}
+
+	log := &strings.Builder{}
+	rr := &fallback.Reranker{
+		Primary:       dailyCapPrimary{},
+		Secondary:     &llamacpp.Reranker{URL: llamaServer(t).URL, ModelName: "qwen3-reranker-0.6b"},
+		PrimaryName:   "jev",
+		SecondaryName: "llamacpp",
+		Log:           log,
+	}
+	got, err := rr.Rerank(context.Background(), "q", docs)
+	if err != nil {
+		t.Fatalf("a primary daily-cap refusal failed the query: %v", err)
+	}
+	if want := []float64{0.9, 0.5, 0.1}; !equal(got, want) {
+		t.Fatalf("scores %v, want llamacpp's %v", got, want)
+	}
+	if rr.Answered() != "llamacpp" {
+		t.Fatalf("answered by %q, want llamacpp", rr.Answered())
+	}
+	lines := strings.Split(strings.TrimSpace(log.String()), "\n")
+	if len(lines) != 1 || !strings.Contains(lines[0], "jev failed (daily-cap)") ||
+		!strings.Contains(lines[0], "answering from llamacpp") {
+		t.Fatalf("log = %q, want one line naming jev, class daily-cap and the fallback", log.String())
 	}
 }
 

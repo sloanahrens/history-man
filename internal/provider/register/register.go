@@ -21,7 +21,10 @@ func init() {
 		return &ollama.Reranker{URL: p.URL, ModelName: p.Model, KeepAlive: p.KeepAlive}, nil
 	})
 	provider.RegisterReranker("jev", func(p config.Provider) (provider.Reranker, error) {
-		return &jev.Reranker{URL: p.URL, ModelName: p.Model, Scrub: p.Scrub}, nil
+		return &jev.Reranker{
+			URL: p.URL, ModelName: p.Model, Scrub: p.Scrub,
+			DailyCapUSD: p.DailyCapUSD, USDPerBillionTokens: p.USDPerBillionTokens,
+		}, nil
 	})
 	provider.RegisterReranker("llamacpp", func(p config.Provider) (provider.Reranker, error) {
 		return &llamacpp.Reranker{URL: p.URL, ModelName: p.Model}, nil

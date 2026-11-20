@@ -36,6 +36,12 @@ type Redactor interface {
 // API key to send, so a caller can tell "no key" from a failed request.
 var ErrNoKey = errors.New("no api key")
 
+// ErrDailyCap is wrapped by the error the hosted reranker (jev) returns when
+// its own spend today has reached the daily cap and it refuses to post, so a
+// caller can tell the cap apart from a failed request. The fallback reranker
+// reads it to class the refusal (internal/provider/fallback, hm-abs).
+var ErrDailyCap = errors.New("daily spend cap reached")
+
 // StatusError is a non-2xx answer from a model runtime. Providers wrap it with
 // %w so a caller can tell a server fault from a client one without parsing
 // error text.

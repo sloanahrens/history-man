@@ -130,6 +130,57 @@ func TestJevLlamacppCannotFallBackToItself(t *testing.T) {
 	}
 }
 
+// TestJevRerankerGetsTheCap pins the rerank block's daily cap and token price
+// onto the hosted jev reranker config builds, both when it is named directly
+// and as the primary of the jev+llamacpp composite: without them the reranker
+// spends its compiled defaults and the operator's ceiling is ignored (hm-0ds).
+func TestJevRerankerGetsTheCap(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	load := func(json string) config.Config {
+		path := filepath.Join(t.TempDir(), "c.json")
+		if err := os.WriteFile(path, []byte(json), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		c, err := config.Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	itself := func(rr provider.Reranker) provider.Reranker { return rr }
+	primaryOf := func(rr provider.Reranker) provider.Reranker {
+		fb, ok := rr.(*fallback.Reranker)
+		if !ok {
+			t.Fatalf("reranker = %T, want *fallback.Reranker", rr)
+		}
+		return fb.Primary
+	}
+
+	for name, tc := range map[string]struct {
+		json       string
+		jevOf      func(provider.Reranker) provider.Reranker
+		cap, price float64
+	}{
+		"jev":          {`{"rerank":{"provider":"jev","daily_cap_usd":2,"usd_per_billion_tokens":50}}`, itself, 2, 50},
+		"jev+llamacpp": {`{"rerank":{"provider":"jev+llamacpp","daily_cap_usd":2,"usd_per_billion_tokens":50}}`, primaryOf, 2, 50},
+		// No keys: the reranker's own defaults apply, so the fields stay zero.
+		"keys absent": {`{"rerank":{"provider":"jev"}}`, itself, 0, 0},
+	} {
+		c := load(tc.json)
+		rr, err := provider.NewReranker(c.Rerank)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		got, ok := tc.jevOf(rr).(*jev.Reranker)
+		if !ok {
+			t.Fatalf("%s: reranker = %T, want *jev.Reranker", name, tc.jevOf(rr))
+		}
+		if got.DailyCapUSD != tc.cap || got.USDPerBillionTokens != tc.price {
+			t.Errorf("%s: cap %v price %v, want %v and %v", name, got.DailyCapUSD, got.USDPerBillionTokens, tc.cap, tc.price)
+		}
+	}
+}
+
 // TestScrubReachesTheJevPrimaryOfTheDefaultComposite pins the wiring the switch
 // depends on: {"rerank":{"scrub":true}} on the default jev+llamacpp block (and on
 // an explicit composite) must reach the jev primary the composite builds, and a

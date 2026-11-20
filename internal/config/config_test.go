@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -74,6 +75,49 @@ func TestGateSlotsZeroDisables(t *testing.T) {
 	}
 	if c.Gate.Slots != 0 {
 		t.Fatalf("gate slots %d, want 0", c.Gate.Slots)
+	}
+}
+
+// The rerank block carries the hosted reranker's daily cap and token price, so
+// the operator moves them without a code change. A block that leaves either
+// key out keeps 0 on the Provider, which the reranker reads as its own default.
+// A negative value, and an exponent too large to be finite, is a config error
+// that names the key.
+func TestRerankDailyCapConfig(t *testing.T) {
+	for name, tc := range map[string]struct {
+		json       string
+		cap, price float64
+		errKey     string // the key the error must name; "" means Load succeeds
+	}{
+		"cap set":         {`{"rerank":{"provider":"jev","daily_cap_usd":2}}`, 2, 0, ""},
+		"price set":       {`{"rerank":{"provider":"jev","usd_per_billion_tokens":50}}`, 0, 50, ""},
+		"cap and price":   {`{"rerank":{"provider":"jev","daily_cap_usd":2,"usd_per_billion_tokens":50}}`, 2, 50, ""},
+		"composite":       {`{"rerank":{"provider":"jev+llamacpp","daily_cap_usd":3}}`, 3, 0, ""},
+		"absent is zero":  {`{"rerank":{"provider":"jev"}}`, 0, 0, ""},
+		"default config":  {`{}`, 0, 0, ""},
+		"negative cap":    {`{"rerank":{"provider":"jev","daily_cap_usd":-1}}`, 0, 0, "daily_cap_usd"},
+		"negative price":  {`{"rerank":{"provider":"jev","usd_per_billion_tokens":-0.5}}`, 0, 0, "usd_per_billion_tokens"},
+		"unbounded cap":   {`{"rerank":{"provider":"jev","daily_cap_usd":1e400}}`, 0, 0, "daily_cap_usd"},
+		"unbounded price": {`{"rerank":{"provider":"jev","usd_per_billion_tokens":1e400}}`, 0, 0, "usd_per_billion_tokens"},
+	} {
+		p := filepath.Join(t.TempDir(), "c.json")
+		if err := os.WriteFile(p, []byte(tc.json), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		c, err := Load(p)
+		if tc.errKey != "" {
+			if err == nil || !strings.Contains(err.Error(), tc.errKey) {
+				t.Errorf("%s: err %v, want one naming %s", name, err, tc.errKey)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if c.Rerank.DailyCapUSD != tc.cap || c.Rerank.USDPerBillionTokens != tc.price {
+			t.Errorf("%s: cap %v price %v, want %v and %v", name, c.Rerank.DailyCapUSD, c.Rerank.USDPerBillionTokens, tc.cap, tc.price)
+		}
 	}
 }
 

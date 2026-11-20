@@ -201,6 +201,16 @@ func (r *Reranker) Rerank(ctx context.Context, query string, docs []string) ([]f
 	if err != nil {
 		return nil, err
 	}
+	// Today's own spend is measured before the first request, so a day at its
+	// cap costs no call. A ledger that cannot be read does not stop the
+	// rerank; the warning for it is hm-3x4.
+	ledger := r.LedgerPath
+	if ledger == "" {
+		ledger = LedgerPath()
+	}
+	if spent, err := spentToday(ledger, r.now(), r.usdPerBillion()); err == nil && spent >= r.dailyCap() {
+		return nil, fmt.Errorf("jev: spent $%.2f of $%.2f today: %w", spent, r.dailyCap(), provider.ErrDailyCap)
+	}
 	scores := make([]float64, 0, len(docs))
 	for start := 0; start < len(docs); start += MaxCandidates {
 		end := min(start+MaxCandidates, len(docs))

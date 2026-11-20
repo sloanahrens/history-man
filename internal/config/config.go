@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -35,6 +36,12 @@ type Provider struct {
 	// passages before they leave the machine. Off by default: with it off the
 	// request is what it always was.
 	Scrub bool `json:"scrub,omitempty"`
+	// DailyCapUSD (rerank only, hosted jev) is the ceiling, in dollars, on one
+	// local day of reranking; zero keeps the reranker's own default.
+	DailyCapUSD float64 `json:"daily_cap_usd,omitempty"`
+	// USDPerBillionTokens (rerank only, hosted jev) is what a billion input
+	// and output tokens cost; zero keeps the reranker's own default.
+	USDPerBillionTokens float64 `json:"usd_per_billion_tokens,omitempty"`
 }
 
 // JevLlamacpp is the rerank provider that tries jev and falls back to
@@ -197,6 +204,9 @@ func Load(path string) (Config, error) {
 	if err := c.decodeRerank(raw.Rerank); err != nil {
 		return c, err
 	}
+	if err := checkRerankCosts(c.Rerank); err != nil {
+		return c, err
+	}
 	// keep_alive is sent to Ollama with every request, and Ollama refuses a
 	// value it cannot parse as a duration: a bad one would fail each embed or
 	// rerank, not the load. Only an ollama block is judged; another provider
@@ -229,6 +239,25 @@ func checkKeepAlive(key, value string) error {
 	}
 	if _, err := time.ParseDuration(value); err != nil {
 		return fmt.Errorf("%s %q is not an Ollama duration: %w", key, value, err)
+	}
+	return nil
+}
+
+// checkRerankCosts returns an error naming the key when the rerank block gives
+// the hosted reranker a cost it cannot enforce: a negative daily cap or token
+// price would make every rerank free, and a non-finite one no cap at all.
+// Zero is valid and keeps the reranker's own default.
+func checkRerankCosts(p Provider) error {
+	for _, cost := range []struct {
+		key string
+		v   float64
+	}{
+		{"rerank.daily_cap_usd", p.DailyCapUSD},
+		{"rerank.usd_per_billion_tokens", p.USDPerBillionTokens},
+	} {
+		if math.IsNaN(cost.v) || math.IsInf(cost.v, 0) || cost.v < 0 {
+			return fmt.Errorf("%s %v must be zero or a positive finite number", cost.key, cost.v)
+		}
 	}
 	return nil
 }

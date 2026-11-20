@@ -100,9 +100,10 @@ type Reranker struct {
 	// time.Now. Tests set it so the boundary does not depend on the clock.
 	Now func() time.Time
 
-	mu    sync.Mutex
-	key   string
-	calls int
+	mu        sync.Mutex
+	key       string
+	calls     int
+	capWarned bool
 }
 
 func (r *Reranker) Model() string {
@@ -157,6 +158,25 @@ func (r *Reranker) now() time.Time {
 	return r.Now()
 }
 
+// warnCapUnreadable writes, at most once per Reranker, that the daily cap
+// could not be checked because the usage ledger could not be read. A cap check
+// that cannot run is not one that passed, so the rerank proceeds without it
+// and says so; warning on every call would bury the line in a long run.
+func (r *Reranker) warnCapUnreadable(err error) {
+	r.mu.Lock()
+	first := !r.capWarned
+	r.capWarned = true
+	r.mu.Unlock()
+	if !first {
+		return
+	}
+	w := r.Warnings
+	if w == nil {
+		w = os.Stderr
+	}
+	fmt.Fprintf(w, "hm: jev rerank: the usage ledger could not be read for the daily cap: %v\n", err)
+}
+
 type candidate struct {
 	N    int    `json:"n"`
 	Text string `json:"text"`
@@ -203,13 +223,18 @@ func (r *Reranker) Rerank(ctx context.Context, query string, docs []string) ([]f
 	}
 	// Today's own spend is measured before the first request, so a day at its
 	// cap costs no call. A ledger that cannot be read does not stop the
-	// rerank; the warning for it is hm-3x4.
+	// rerank: it is not a refusal, only a cap check that did not run, and the
+	// rerank says so once (see warnCapUnreadable).
 	ledger := r.LedgerPath
 	if ledger == "" {
 		ledger = LedgerPath()
 	}
-	if spent, err := spentToday(ledger, r.now(), r.usdPerBillion()); err == nil && spent >= r.dailyCap() {
-		return nil, fmt.Errorf("jev: spent $%.2f of $%.2f today: %w", spent, r.dailyCap(), provider.ErrDailyCap)
+	if spent, err := spentToday(ledger, r.now(), r.usdPerBillion()); err == nil {
+		if spent >= r.dailyCap() {
+			return nil, fmt.Errorf("jev: spent $%.2f of $%.2f today: %w", spent, r.dailyCap(), provider.ErrDailyCap)
+		}
+	} else {
+		r.warnCapUnreadable(err)
 	}
 	scores := make([]float64, 0, len(docs))
 	for start := 0; start < len(docs); start += MaxCandidates {

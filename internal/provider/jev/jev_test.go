@@ -456,6 +456,44 @@ func TestDailyCapRefuses(t *testing.T) {
 	}
 }
 
+// A ledger the cap check cannot read costs the rerank nothing: both calls post,
+// and the cap warning is written once rather than once per call. The ledger
+// path is a directory, so the same fixture also fails to append after each
+// call; that write failure is recorded separately (record) and is not counted
+// here.
+func TestDailyCapUnreadableLedger(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		answerAll(t, w, r, 1, 1)
+	}))
+	defer srv.Close()
+	f := newFixture(t, srv)
+	if err := os.MkdirAll(f.ledger, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	for i := int32(1); i <= 2; i++ {
+		scores, err := f.rr.Rerank(context.Background(), "q", []string{"a", "b"})
+		if err != nil {
+			t.Fatalf("rerank %d: err = %v, want it to run without the cap check", i, err)
+		}
+		if len(scores) != 2 {
+			t.Fatalf("rerank %d: scores = %v, want 2", i, scores)
+		}
+		if got := calls.Load(); got != i {
+			t.Fatalf("after rerank %d: %d requests, want %d", i, got, i)
+		}
+	}
+	const prefix = "hm: jev rerank: the usage ledger could not be read for the daily cap:"
+	if got := f.warn.String(); strings.Count(got, prefix) != 1 {
+		t.Fatalf("cap warnings in %q, want exactly 1 after two reranks", got)
+	}
+	if got := f.warn.String(); !strings.Contains(got, "is not a regular file") {
+		t.Fatalf("warning = %q, want it to carry the ledger's error", got)
+	}
+}
+
 // A 429 waits the Retry-After once and retries; a second 429 is the error.
 func TestRateLimitHonoursRetryAfterOnce(t *testing.T) {
 	for name, tc := range map[string]struct {

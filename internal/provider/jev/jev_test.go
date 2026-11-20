@@ -3,6 +3,7 @@ package jev
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/sloanahrens/history-man/internal/provider"
 )
 
 const testKey = "sk-test-0123456789"
@@ -382,6 +385,74 @@ func TestLedgerOnlyRecordsAnsweredCallsAndNeverFailsTheCall(t *testing.T) {
 	}
 	if !strings.Contains(f.warn.String(), "usage ledger") {
 		t.Fatalf("warning = %q", f.warn.String())
+	}
+}
+
+// The daily cap: a call at or over today's own spend refuses with
+// provider.ErrDailyCap and posts nothing; under it, the call goes out.
+func TestDailyCapRefuses(t *testing.T) {
+	const (
+		// $2 per billion tokens: 3e8 tokens is $0.60, 2.5e8 is $0.50, and
+		// 2e8 is $0.40. The cap stays at the default, $0.50.
+		usdPerBillion = 2.0
+		lineOverCap   = `{"ts":"2026-11-19T20:00:00Z","caller":"hm-rerank","model":"jev-1.13.0","input_tokens":200000000,"output_tokens":100000000}`
+		lineAtCap     = `{"ts":"2026-11-19T20:00:00Z","caller":"hm-rerank","model":"jev-1.13.0","input_tokens":150000000,"output_tokens":100000000}`
+		lineUnderCap  = `{"ts":"2026-11-19T20:00:00Z","caller":"hm-rerank","model":"jev-1.13.0","input_tokens":100000000,"output_tokens":100000000}`
+	)
+	cases := []struct {
+		name      string
+		ledger    string // "" leaves the ledger unwritten
+		wantRef   bool
+		wantSpend string // the error must name the spend and the cap
+	}{
+		{name: "over_the_default_cap_refuses", ledger: lineOverCap, wantRef: true, wantSpend: "$0.60 of $0.50"},
+		{name: "at_the_default_cap_refuses", ledger: lineAtCap, wantRef: true, wantSpend: "$0.50 of $0.50"},
+		{name: "under_the_default_cap_posts", ledger: lineUnderCap},
+		{name: "no_ledger_posts"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				answerAll(t, w, r, 1, 1)
+			}))
+			defer srv.Close()
+			f := newFixture(t, srv)
+			f.rr.USDPerBillionTokens = usdPerBillion
+			f.rr.Now = func() time.Time { return ledgerNow }
+			if tc.ledger != "" {
+				if err := os.MkdirAll(filepath.Dir(f.ledger), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(f.ledger, []byte(tc.ledger+"\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			scores, err := f.rr.Rerank(context.Background(), "q", []string{"a", "b"})
+			if tc.wantRef {
+				if !errors.Is(err, provider.ErrDailyCap) {
+					t.Fatalf("err = %v, want one wrapping provider.ErrDailyCap", err)
+				}
+				if !strings.Contains(err.Error(), tc.wantSpend) {
+					t.Errorf("error %q does not name the spend and the cap %q", err, tc.wantSpend)
+				}
+				if scores != nil {
+					t.Errorf("scores %v on a refused call", scores)
+				}
+				if calls.Load() != 0 {
+					t.Fatalf("%d requests went out past the cap", calls.Load())
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("err = %v", err)
+			}
+			if len(scores) != 2 || calls.Load() != 1 {
+				t.Fatalf("scores %v from %d requests, want 2 scores from 1", scores, calls.Load())
+			}
+		})
 	}
 }
 

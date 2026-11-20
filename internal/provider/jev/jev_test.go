@@ -472,6 +472,46 @@ func TestModelDefaultsToThePinnedJev(t *testing.T) {
 	}
 }
 
+// The spend settings the daily cap is checked against: a Reranker left unset
+// answers the documented defaults, and one with fields set answers them.
+func TestDailyCapSettings(t *testing.T) {
+	tests := []struct {
+		name      string
+		rr        *Reranker
+		wantCap   float64
+		wantPrice float64
+	}{
+		{"zero_uses_the_defaults", &Reranker{}, 0.5, 42},
+		{"set_fields_are_answered", &Reranker{DailyCapUSD: 2.5, USDPerBillionTokens: 7.5}, 2.5, 7.5},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.rr.dailyCap(); got != tt.wantCap {
+				t.Errorf("dailyCap() = %v, want %v", got, tt.wantCap)
+			}
+			if got := tt.rr.usdPerBillion(); got != tt.wantPrice {
+				t.Errorf("usdPerBillion() = %v, want %v", got, tt.wantPrice)
+			}
+		})
+	}
+
+	t.Run("zero_uses_the_wall_clock", func(t *testing.T) {
+		before := time.Now()
+		got := (&Reranker{}).now()
+		after := time.Now()
+		if got.Before(before) || got.After(after) {
+			t.Errorf("now() = %v, outside the wall clock [%v, %v]", got, before, after)
+		}
+	})
+
+	t.Run("clock_uses_Now", func(t *testing.T) {
+		fixed := time.Date(2026, 11, 20, 13, 45, 0, 0, time.UTC)
+		if got := (&Reranker{Now: func() time.Time { return fixed }}).now(); !got.Equal(fixed) {
+			t.Errorf("now() = %v, want the Now clock's %v", got, fixed)
+		}
+	})
+}
+
 func countLines(t *testing.T, path string) int {
 	t.Helper()
 	data, err := os.ReadFile(path)

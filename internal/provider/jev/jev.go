@@ -90,6 +90,16 @@ type Reranker struct {
 	// so they neither sleep nor depend on the clock.
 	Wait func(ctx context.Context, d time.Duration) error
 
+	// DailyCapUSD is the ceiling, in dollars, on one local day's reranking;
+	// zero means DefaultDailyCapUSD.
+	DailyCapUSD float64
+	// USDPerBillionTokens prices a billion input and output tokens; zero means
+	// DefaultUSDPerBillionTokens.
+	USDPerBillionTokens float64
+	// Now supplies the time a day boundary is counted from; nil means
+	// time.Now. Tests set it so the boundary does not depend on the clock.
+	Now func() time.Time
+
 	mu    sync.Mutex
 	key   string
 	calls int
@@ -120,6 +130,31 @@ func (r *Reranker) Calls() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.calls
+}
+
+// dailyCap is DailyCapUSD, or DefaultDailyCapUSD when it is zero.
+func (r *Reranker) dailyCap() float64 {
+	if r.DailyCapUSD == 0 {
+		return DefaultDailyCapUSD
+	}
+	return r.DailyCapUSD
+}
+
+// usdPerBillion is USDPerBillionTokens, or DefaultUSDPerBillionTokens when it
+// is zero.
+func (r *Reranker) usdPerBillion() float64 {
+	if r.USDPerBillionTokens == 0 {
+		return DefaultUSDPerBillionTokens
+	}
+	return r.USDPerBillionTokens
+}
+
+// now is the clock a day boundary is counted from: Now, or time.Now when nil.
+func (r *Reranker) now() time.Time {
+	if r.Now == nil {
+		return time.Now()
+	}
+	return r.Now()
 }
 
 type candidate struct {

@@ -51,6 +51,9 @@ type Verdicts struct {
 func (*Verdicts) Name() string     { return "verdicts" }
 func (*Verdicts) Kind() model.Kind { return model.KindVerdict }
 
+// ReadsGit reports that the source reads the root's git notes.
+func (*Verdicts) ReadsGit() bool { return true }
+
 // note is the subset of gastown's editorial.Note that hm renders. Unknown
 // fields are ignored; reviewed_at is a string so one malformed time costs the
 // note its time, not the note.

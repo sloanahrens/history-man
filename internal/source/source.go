@@ -30,3 +30,9 @@ type Source interface {
 	List(ctx context.Context, root config.Root) ([]Listing, error)
 	Fetch(ctx context.Context, root config.Root, id string) (model.Document, error)
 }
+
+// GitReader is a Source that reads git; config.Root.NoGit marks a root with none.
+type GitReader interface {
+	Source
+	ReadsGit() bool
+}

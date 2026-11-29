@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -167,9 +168,23 @@ func open(t *testing.T, dsn string) *store.Store {
 	return s
 }
 
+// dockerProbeErr is the error start() records when probe (docker info) fails.
+// Outside CI that is the skip error, so a machine without Docker skips the
+// database tests. In CI it is an ordinary error: a runner that lost Docker
+// must fail the tests instead of passing the gate with every one skipped.
+func dockerProbeErr(probe error, getenv func(string) string) error {
+	if probe == nil {
+		return nil
+	}
+	if getenv("GITHUB_ACTIONS") == "true" {
+		return fmt.Errorf("container engine unavailable: CI does not skip database tests: %w", probe)
+	}
+	return errSkip{fmt.Errorf("docker unavailable: %w", probe)}
+}
+
 func start() {
-	if err := exec.Command("docker", "info").Run(); err != nil {
-		initErr = errSkip{fmt.Errorf("docker unavailable: %w", err)}
+	if err := dockerProbeErr(exec.Command("docker", "info").Run(), os.Getenv); err != nil {
+		initErr = err
 		return
 	}
 	ctx := context.Background()

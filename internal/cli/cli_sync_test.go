@@ -12,6 +12,7 @@ import (
 
 	"github.com/sloanahrens/history-man/internal/store"
 	"github.com/sloanahrens/history-man/internal/store/testdb"
+	hmsync "github.com/sloanahrens/history-man/internal/sync"
 )
 
 // town builds a one-rig town ("gt") with a docs file committed to its
@@ -214,5 +215,17 @@ func TestSyncCLIBudget(t *testing.T) {
 	var out, errb bytes.Buffer
 	if code := Run([]string{"sync", "--json", "--budget", "1ns"}, &out, &errb); code != 0 || !strings.Contains(out.String(), `"budget_reached": true`) {
 		t.Fatalf("exit %d %s %s", code, out.String(), errb.String())
+	}
+}
+
+// A skipped (source, rig) row reads skipped with its reason, never ok.
+func TestPrintSyncSkipped(t *testing.T) {
+	var out bytes.Buffer
+	rep := hmsync.Report{Rigs: []hmsync.RigReport{{Source: "commits", Rig: "tracker", Skipped: "no git directory"}}}
+	if err := printSync(&Output{W: &out}, rep); err != nil {
+		t.Fatal(err)
+	}
+	if s := out.String(); !strings.Contains(s, "skipped: no git directory") || strings.Contains(s, "ok") {
+		t.Fatalf("a skipped row must read skipped with its reason, never ok: %q", s)
 	}
 }

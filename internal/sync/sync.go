@@ -48,6 +48,8 @@ type RigReport struct {
 	Tombstoned  int    `json:"tombstoned"`
 	FetchFailed int    `json:"fetch_failed"`
 	Err         string `json:"error,omitempty"`
+	// Skipped is why this (source, rig) was not run: neither run nor failed.
+	Skipped string `json:"skipped,omitempty"`
 	// storeErr marks Err as a database failure rather than a source one. A
 	// source may fail for one rig and the run carries on; the database is
 	// shared, so its failure fails the run.
@@ -117,6 +119,12 @@ sources:
 			if d.past() {
 				rep.BudgetReached = true
 				break sources
+			}
+			// A source that reads git has nothing to read on a tracker-only
+			// root: not run, so neither run nor failed; other roots decide.
+			if gr, ok := src.(source.GitReader); root.NoGit && ok && gr.ReadsGit() {
+				rep.Rigs = append(rep.Rigs, RigReport{Rig: root.Name, Source: src.Name(), Skipped: "no git directory"})
+				continue
 			}
 			rr := syncOne(ctx, d, src, root)
 			rep.BudgetReached = rep.BudgetReached || rr.budget

@@ -76,7 +76,10 @@ func printSync(out *Output, rep hmsync.Report) error {
 	}
 	for _, r := range rep.Rigs {
 		status := "ok"
-		if r.Err != "" {
+		switch {
+		case r.Skipped != "":
+			status = "skipped: " + r.Skipped
+		case r.Err != "":
 			status = "ERR " + r.Err
 		}
 		fmt.Fprintf(out.W, "%-6s %-10s listed=%d fetched=%d changed=%d tombstoned=%d fetch_failed=%d %s\n",

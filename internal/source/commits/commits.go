@@ -84,6 +84,9 @@ type commit struct {
 func (*Commits) Name() string     { return "commits" }
 func (*Commits) Kind() model.Kind { return model.KindCommit }
 
+// ReadsGit reports that the source reads the root's git history.
+func (*Commits) ReadsGit() bool { return true }
+
 func (c *Commits) bin() string {
 	if c.GIT == "" {
 		return "git"

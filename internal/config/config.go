@@ -310,6 +310,9 @@ type Root struct {
 	// <town>/<rig>/.repo.git when present (it holds the historical om
 	// notes and is what the town fetches), else the clone's own .git.
 	GitDir string
+	// NoGit marks an extra repo with no <path>/.git, a tracker only such as
+	// a beads database with no source tree; a rig is never marked.
+	NoGit bool
 }
 
 type rigsFile struct {
@@ -400,7 +403,15 @@ func (c Config) Roots() ([]Root, error) {
 		out = append(out, Root{Name: n, Path: path, IsRig: true, GitDir: gitDir})
 	}
 	for _, p := range c.ExtraRepos {
-		out = append(out, Root{Name: filepath.Base(p), Path: p, GitDir: filepath.Join(p, ".git")})
+		gitDir := filepath.Join(p, ".git")
+		r := Root{Name: filepath.Base(p), Path: p, GitDir: gitDir}
+		// A missing .git is tracker only; any other stat error is an error.
+		if _, err := os.Stat(gitDir); errors.Is(err, os.ErrNotExist) {
+			r.NoGit = true
+		} else if err != nil {
+			return nil, fmt.Errorf("extra repo %s: %w", p, err)
+		}
+		out = append(out, r)
 	}
 	return out, nil
 }

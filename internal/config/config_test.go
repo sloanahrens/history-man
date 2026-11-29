@@ -282,6 +282,35 @@ func TestRootsGitDirUnreadableIsAnError(t *testing.T) {
 	}
 }
 
+// An extra repo with no .git is tracker only (NoGit); a rig and a repo with
+// .git are not, and a .git that cannot be checked is an error naming the repo.
+func TestRootsNoGit(t *testing.T) {
+	town := t.TempDir()
+	os.WriteFile(filepath.Join(town, "rigs.json"), []byte(`{"rigs":{"plain":{}}}`), 0o644)
+	tracker, withGit := t.TempDir(), t.TempDir()
+	os.MkdirAll(filepath.Join(withGit, ".git"), 0o755)
+	c := Default()
+	c.TownRoot, c.ExtraRepos = town, []string{tracker, withGit}
+	roots, err := c.Roots()
+	if err != nil || len(roots) != 3 {
+		t.Fatalf("roots %+v, err %v", roots, err)
+	}
+	want := map[string]bool{"plain": false, filepath.Base(tracker): true, filepath.Base(withGit): false}
+	for _, r := range roots {
+		if r.NoGit != want[r.Name] {
+			t.Fatalf("%s: NoGit %v, want %v", r.Name, r.NoGit, want[r.Name])
+		}
+	}
+
+	locked := t.TempDir()
+	os.Chmod(locked, 0)
+	t.Cleanup(func() { os.Chmod(locked, 0o755) })
+	c.ExtraRepos = []string{locked}
+	if roots, err := c.Roots(); err == nil || !strings.Contains(err.Error(), locked) {
+		t.Fatalf("roots %+v, err %v: want an error naming %s", roots, err, locked)
+	}
+}
+
 // Since the two-file town config the registry lives in mayor/town.json
 // (registry.rigs) and rigs.json is gone; it wins when both exist.
 func TestRootsFromTownJSONRegistry(t *testing.T) {

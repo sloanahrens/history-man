@@ -400,6 +400,71 @@ func (f *fixedSource) Fetch(_ context.Context, root config.Root, id string) (mod
 		Units: []model.Unit{{Text: f.items[id] + " body"}}}, nil
 }
 
+// gitSource is a fixedSource that reads git; fail errors List, lists counts calls.
+type gitSource struct {
+	*fixedSource
+	name  string
+	fail  bool
+	lists int
+}
+
+func (g *gitSource) Name() string   { return g.name }
+func (g *gitSource) ReadsGit() bool { return true }
+func (g *gitSource) List(ctx context.Context, root config.Root) ([]source.Listing, error) {
+	g.lists++
+	if g.fail {
+		return nil, errors.New("git: not a git directory")
+	}
+	return g.fixedSource.List(ctx, root)
+}
+
+// A git-reading source on a tracker-only root is not listed or fetched there,
+// records no attempt, and says why; non-git sources and git roots still run.
+func TestSyncSkipsGitSourcesOnNoGitRoot(t *testing.T) {
+	e := newEnv(t, "repo", "tracker")
+	e.deps.Roots[1].NoGit = true
+	g := &gitSource{fixedSource: &fixedSource{kind: model.KindCommit, items: map[string]string{"c1": "one"}}, name: "gitx"}
+	e.deps.Sources = []source.Source{g,
+		&fixedSource{kind: model.KindBead, items: map[string]string{"b1": "one"}}}
+	r, err := e.run(t, hmsync.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := report(r, "gitx", "tracker"); s.Skipped != "no git directory" || s.Listed != 0 || s.Fetched != 0 || s.Err != "" {
+		t.Fatalf("git source on a NoGit root: %+v", s)
+	}
+	for _, p := range []struct{ src, rig string }{{"gitx", "repo"}, {"fixed", "tracker"}} {
+		if s := report(r, p.src, p.rig); s.Skipped != "" || s.Listed != 1 || s.Fetched != 1 || s.Err != "" {
+			t.Fatalf("%s/%s must run: %+v", p.src, p.rig, s)
+		}
+	}
+	if g.lists != 1 {
+		t.Fatalf("git source listed %d roots; want only the git root", g.lists)
+	}
+	stats, err := e.s.SourceStats(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := stats["gitx/tracker"]; s != nil && s.AttemptedAt != nil {
+		t.Fatalf("a skipped pair recorded an attempt: %+v", s)
+	}
+	if s := stats["fixed/tracker"]; s == nil || s.AttemptedAt == nil {
+		t.Fatalf("a pair that ran must record an attempt: %+v", s)
+	}
+}
+
+// A skipped tracker-only root does not excuse a source that failed on every
+// root it actually ran on.
+func TestSyncSkipsGitSourcesOnNoGitRootStillFailsWhenOthersFail(t *testing.T) {
+	e := newEnv(t, "repo", "tracker")
+	e.deps.Roots[1].NoGit = true
+	e.deps.Sources = []source.Source{&gitSource{fixedSource: &fixedSource{kind: model.KindCommit}, name: "gitx", fail: true}}
+	_, err := e.run(t, hmsync.Options{})
+	if err == nil || !strings.Contains(err.Error(), "gitx failed on every rig (1)") {
+		t.Fatalf("err = %v; a skip must not count as a run for the failing source", err)
+	}
+}
+
 // A source's Kind, not its name, decides which documents its listing is
 // diffed against and tombstoned under.
 func TestSourceKindScopesListingAndTombstones(t *testing.T) {

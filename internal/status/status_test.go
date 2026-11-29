@@ -109,6 +109,42 @@ func TestUnconfiguredRigIsReportedNotJudged(t *testing.T) {
 	}
 }
 
+// A tracker-only root has no git directory: a git-reading source gets no
+// configured row there and one warning saying why, while the bead row is
+// judged. A stored row for the pair is shown unconfigured, never judged.
+func TestStatusNoGitRoot(t *testing.T) {
+	s := testdb.New(t)
+	ctx := context.Background()
+	now := time.Now()
+	// Stored before the root lost its git directory: unconfigured, not stale.
+	s.PutCursor(ctx, "commits", "tracker", store.Cursor{RanAt: now.Add(-48 * time.Hour)})
+	in := input(s)
+	in.Roots = []config.Root{{Name: "tracker", NoGit: true}}
+	in.Sources = []string{"beads", "commits", "verdicts"}
+	in.GitSources = []string{"commits", "verdicts"}
+	r, _ := Collect(ctx, in, now)
+	if len(r.Sources) != 2 {
+		t.Fatalf("rows %+v; want beads/tracker and the stored commits/tracker", r.Sources)
+	}
+	b, c := r.Sources[0], r.Sources[1]
+	if b.Source != "beads" || !b.Configured || b.Stale || b.Failing || c.Source != "commits" || c.Configured || c.Stale || c.Failing {
+		t.Fatalf("want beads/tracker judged as today, then the stored commits/tracker unconfigured and unjudged: %+v %+v", b, c)
+	}
+	want := "commits/tracker: not read: no git directory|verdicts/tracker: not read: no git directory"
+	if got := strings.Join(r.Warnings, "|"); got != want {
+		t.Fatalf("warnings %q; want one per pair: %q", got, want)
+	}
+	if !r.Healthy {
+		t.Fatalf("a tracker-only root must not make the report unhealthy: %v", r.Problems)
+	}
+	if err := s.RecordAttempt(ctx, "beads", "tracker", now, "bd list: exit status 1"); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ = Collect(ctx, in, now); r.Healthy {
+		t.Fatalf("a failed bead attempt must be judged: %+v", r.Sources)
+	}
+}
+
 func TestWarningsDoNotMakeItUnhealthy(t *testing.T) {
 	s := testdb.New(t)
 	seed(t, s) // 3 chunks, 2 embedded, no index

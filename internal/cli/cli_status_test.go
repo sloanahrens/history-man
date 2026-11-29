@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sloanahrens/history-man/internal/config"
 	"github.com/sloanahrens/history-man/internal/status"
 	"github.com/sloanahrens/history-man/internal/store/testdb"
 )
@@ -31,6 +32,16 @@ func TestStatusCLIUnreachableDBIsExit1WithAReport(t *testing.T) {
 	code, stderr := runJSON(t, &r, "status")
 	if code != 1 || r.DB != status.DBUnreachable || r.DBError == "" || r.Healthy || strings.Contains(r.DBError+stderr, "secret") {
 		t.Fatalf("exit %d db %q stderr %q", code, r.DB, stderr)
+	}
+}
+
+// The input the command hands status names every source and only the git readers.
+func TestStatusInputGitSources(t *testing.T) {
+	cfg := config.Default()
+	cfg.TownRoot = t.TempDir()
+	in := statusInput(cfg, []config.Root{{Name: "gt", IsRig: true}}, "stub", nil)
+	if got := strings.Join(in.Sources, ",") + " git:" + strings.Join(in.GitSources, ","); got != "beads,docs,commits,verdicts git:commits,verdicts" {
+		t.Fatalf("sources %q; want every source and exactly the git readers", got)
 	}
 }
 

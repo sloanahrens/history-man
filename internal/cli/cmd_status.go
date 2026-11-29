@@ -12,6 +12,7 @@ import (
 
 	"github.com/sloanahrens/history-man/internal/config"
 	"github.com/sloanahrens/history-man/internal/provider"
+	"github.com/sloanahrens/history-man/internal/source"
 	"github.com/sloanahrens/history-man/internal/status"
 	"github.com/sloanahrens/history-man/internal/store"
 )
@@ -37,10 +38,7 @@ func cmdStatus(ctx context.Context, args []string, out *Output) error {
 	if err != nil {
 		return ExitError{2, err}
 	}
-	in := status.Input{Config: cfg, Roots: roots, Model: e.Model(), Client: &http.Client{Timeout: 2 * time.Second}}
-	for _, src := range sourcesFor(cfg) {
-		in.Sources = append(in.Sources, src.Name())
-	}
+	in := statusInput(cfg, roots, e.Model(), &http.Client{Timeout: 2 * time.Second})
 	openCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if in.Store, err = store.Open(openCtx, cfg.DatabaseURL); err != nil {
@@ -64,6 +62,18 @@ func cmdStatus(ctx context.Context, args []string, out *Output) error {
 		return ExitError{1, errors.New("unhealthy: " + strings.Join(rep.Problems, "; "))}
 	}
 	return nil
+}
+
+// statusInput is the status command's report input, naming the git readers.
+func statusInput(cfg config.Config, roots []config.Root, model string, client *http.Client) status.Input {
+	in := status.Input{Config: cfg, Roots: roots, Model: model, Client: client}
+	for _, src := range sourcesFor(cfg) {
+		in.Sources = append(in.Sources, src.Name())
+		if gr, ok := src.(source.GitReader); ok && gr.ReadsGit() {
+			in.GitSources = append(in.GitSources, src.Name())
+		}
+	}
+	return in
 }
 
 func printStatus(w io.Writer, r status.Report) error {

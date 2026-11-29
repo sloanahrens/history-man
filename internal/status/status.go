@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"time"
 
@@ -82,8 +83,10 @@ type Input struct {
 	Config  config.Config
 	Roots   []config.Root
 	Sources []string
-	Model   string
-	Client  *http.Client
+	// GitSources names the sources that read git: a NoGit root has no git dir.
+	GitSources []string
+	Model      string
+	Client     *http.Client
 }
 
 // Collect builds the report. It never fails for an unhealthy system — that
@@ -100,7 +103,7 @@ func Collect(ctx context.Context, in Input, now time.Time) (Report, error) {
 	if in.Store == nil {
 		r.DB, r.DBError = DBUnreachable, fmt.Sprint(in.DBErr)
 		r.Sources = rows(in, nil, now)
-		return r.judge().withFetch(in, now), nil
+		return r.judge().withFetch(in, now).withNoGit(in), nil
 	}
 	r.DB = DBOK
 	if r.SchemaVersion, err = in.Store.SchemaVersion(ctx); err != nil {
@@ -111,7 +114,7 @@ func Collect(ctx context.Context, in Input, now time.Time) (Report, error) {
 		// not exist yet.
 		r.DB = DBUnmigrated
 		r.Sources = rows(in, nil, now)
-		return r.judge().withFetch(in, now), nil
+		return r.judge().withFetch(in, now).withNoGit(in), nil
 	}
 	stats, err := in.Store.SourceStats(ctx)
 	if err != nil {
@@ -143,7 +146,7 @@ func Collect(ctx context.Context, in Input, now time.Time) (Report, error) {
 	if st, err := in.Store.QueryStats(ctx, now.Add(-time.Hour)); err == nil {
 		r.Queries = &st
 	}
-	return r.judge().withFetch(in, now), nil
+	return r.judge().withFetch(in, now).withNoGit(in), nil
 }
 
 // FetchMaxAge is how long a rig clone may go unfetched before status warns.
@@ -154,6 +157,21 @@ func (r Report) withFetch(in Input, now time.Time) Report {
 	for _, s := range in.Sources {
 		if s == "commits" {
 			r.Warnings = append(r.Warnings, fetchWarnings(in.Roots, now)...)
+		}
+	}
+	return r
+}
+
+// withNoGit adds one warning per git-reading source on each tracker-only root.
+func (r Report) withNoGit(in Input) Report {
+	for _, src := range in.Sources {
+		if !slices.Contains(in.GitSources, src) {
+			continue
+		}
+		for _, root := range in.Roots {
+			if root.NoGit {
+				r.Warnings = append(r.Warnings, fmt.Sprintf("%s/%s: not read: no git directory", src, root.Name))
+			}
 		}
 	}
 	return r
@@ -194,7 +212,8 @@ func fetchWarnings(roots []config.Root, now time.Time) []string {
 }
 
 // rows lists every configured (source, rig) — so one never synced is
-// visible, not absent — then any the store still holds data for that is no
+// visible, not absent — except a git-reading source on a tracker-only root,
+// which is not read there; then any the store still holds data for that is no
 // longer configured, which is shown but never judged.
 func rows(in Input, stats map[string]*store.SourceStat, now time.Time) []SourceRow {
 	seen := map[string]bool{}
@@ -222,6 +241,10 @@ func rows(in Input, stats map[string]*store.SourceStat, now time.Time) []SourceR
 	}
 	for _, src := range in.Sources {
 		for _, root := range in.Roots {
+			// A tracker-only root has no git directory: not read (withNoGit says why).
+			if root.NoGit && slices.Contains(in.GitSources, src) {
+				continue
+			}
 			add(src, root.Name, true)
 		}
 	}

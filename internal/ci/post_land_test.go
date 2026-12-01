@@ -73,8 +73,8 @@ func TestPostLandWorkflow(t *testing.T) {
 		if got, want := childKeys(t, lines, jobIdx), []string{"runs-on", "steps"}; !slices.Equal(got, want) {
 			t.Fatalf("check job keys = %q, want %q", got, want)
 		}
-		if got := mappingValue(t, lines, childIndex(t, lines, jobIdx, "runs-on")); got != "ci-base" {
-			t.Fatalf("runs-on = %q, want ci-base", got)
+		if got := mappingValue(t, lines, childIndex(t, lines, jobIdx, "runs-on")); got != "ci-aux" {
+			t.Fatalf("runs-on = %q, want ci-aux", got)
 		}
 	})
 

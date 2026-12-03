@@ -18,6 +18,7 @@ or human — pushes to `main` directly.
    pinned to the candidate's exact commit. `main` accepts no direct push and
    only the landing bot may merge; a candidate that went stale is rebuilt and
    retried.
-6. GitHub's `main` is fast-forwarded only once the post-landing check
-   (`make test` at the landed commit) is green, never on every commit. The
-   Forgejo repository is the origin; GitHub follows.
+6. `.forgejo/workflows/post-land.yml` runs `make gate` on every push to `main` and
+   posts `post-land / check (push)`; the worker reads it as the verdict on its own
+   `main`. GitHub's `main` is fast-forwarded later, to a commit the tier sweep (gastown's
+   "The life of a piece of work") found green, never by this repository's workflows. The Forgejo repository is the origin.

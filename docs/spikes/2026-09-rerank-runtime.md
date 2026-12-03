@@ -1,6 +1,6 @@
 # Spike: reranker runtime on the operator Mac (2026-09-11)
 
-Question (plan Task 14): which local runtime can score (query, document) pairs with
+Question: which local runtime can score (query, document) pairs with
 Qwen3-Reranker-0.6B, so that `hm query` can rerank from day one?
 
 ## Result
@@ -58,8 +58,9 @@ llama-server --reranking -m ~/.cache/hm/models/qwen3-reranker-0.6b-q8_0.gguf \
 curl -s localhost:8012/v1/rerank -d '{"query":"dolt hang","documents":["dolt server hung on push","banana bread"]}'
 ```
 
-llama.cpp ships no service; `make rerank-serve` (Task 14) runs the command above in the
-foreground, and a launchd plist is a follow-up once M1 lands.
+llama.cpp ships no service; `make rerank-serve` runs the command above in the foreground
+(with the batch and memory flags in the README) and `make rerank-service` installs it as a
+launchd login job.
 
 ## Provider contract confirmed
 

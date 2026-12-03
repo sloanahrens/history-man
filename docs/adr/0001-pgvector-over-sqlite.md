@@ -1,10 +1,10 @@
 # ADR 0001: pgvector in Postgres over SQLite + sqlite-vec
 
-Source of record for this decision; also Appendix A of `docs/specs/2026-09-11-history-man-design.md`.
+Source of record for this decision.
 
 **Status**: accepted, 2026-09-07 (the operator), recorded 2026-09-11.
 
-**Context.** The research notes (`docs/research/agentcore-kb.md`) recommend one SQLite
+**Context.** The original research notes (not kept in this repo) recommended one SQLite
 file with FTS5 and sqlite-vec: a single-user corpus of 10⁴–10⁶ chunks fits in-process,
 and beads then lived in SQLite. Since then beads moved to Dolt, the KB gained three
 concurrent callers (the 15-minute sync plugin, om mid-review, the operator's CLI), and

@@ -10,9 +10,7 @@ Reranking is the one step that is not local by default: `hm` sends the query and
 candidate passages to Jev, a hosted API (see **Reranker** under Install for the cost and
 how to keep everything on the machine with `{"rerank": {"provider": "llamacpp"}}`).
 
-- Design: `docs/specs/2026-09-11-history-man-design.md`
-- Plans: `docs/specs/2026-09-11-history-man-plan.md` (M1),
-  `docs/specs/2026-09-29-history-man-m2-plan.md` (M2; one task = one rig bead)
+- Design: `docs/specs/2026-09-11-history-man-design.md` · Architecture: `docs/architecture.md`
 - Decisions: `docs/adr/` · Vocabulary: `CONTEXT.md`
 
 ## Install
@@ -47,7 +45,7 @@ rule for a central Postgres), so a recreated container keeps them; read them wit
 dolt/testcontainers/ryuk containers).
 
 **Reranker.** `make rerank-serve` runs `llama-server --reranking` on the ggml-org GGUF
-with `-ngl 99 -b 4096 -ub 4096 -c 16384 --cache-ram 0` in the foreground. The batch flags
+with `-ngl 99 -np 2 -b 4096 -ub 4096 -c 16384 --cache-ram 0` in the foreground (two slots, port 8012). The batch flags
 matter: llama-server scores each (query, passage) pair as one sequence and rejects any
 longer than its physical batch (default 512 tokens) with HTTP 500. `-c` and `--cache-ram`
 are memory: by default llama-server sizes its KV cache to the model's 40960-token context
@@ -70,7 +68,9 @@ matched passages (title plus child, each cut to 800 characters) are posted to Ty
 default; nothing but the rerank path talks to it, and a host that must stay offline names
 llamacpp (end of this paragraph). The key is `JEV_API_KEY` (or gastown's `TYPESAFE_API_KEY`) in
 `$XDG_CONFIG_HOME/gt/jev.env` or `~/.config/gt/jev.env`, mode 0600, read when a rerank runs.
-A query costs about 0.03 cent: the eval's 130 Jev calls came to 0.036 USD. Each request appends
+Spend is capped: once the day's Jev calls (read from the usage ledger described below, since local midnight) reach
+`rerank.daily_cap_usd` (default 0.50 USD, priced at `usd_per_billion_tokens`, default 42),
+reranking falls back to llamacpp. A query costs about 0.03 cent: the eval's 130 Jev calls came to 0.036 USD. Each request appends
 its token counts to `~/gt/.runtime/jev/usage.jsonl` (`$GT_TOWN_ROOT` moves the town) as caller
 `hm-rerank`, so `gt jev spend` prices it. To stay fully local, name llamacpp:
 `{"rerank": {"provider": "llamacpp"}}`; a config that already names it, or has a rerank block
@@ -111,7 +111,7 @@ missing key file, a network failure, a timeout (4s) or a non-2xx from jev never 
 `{"rerank": {"provider": "jev+llamacpp", "model": "jev-1.13.0", "rerank_fallback": {"provider": "llamacpp", "model": "qwen3-reranker-0.6b", "url": "http://localhost:8012"}}}`.
 `rerank_fallback` is optional and defaults to exactly that llamacpp block; a partial block keeps
 the default for what it leaves out. Each fallback writes one line to stderr naming jev, the
-failure class (`no-key`, `connection-refused`, `timeout`, `http-5xx`, `http-4xx`, `network`,
+failure class (`no-key`, `daily-cap`, `connection-refused`, `timeout`, `http-5xx`, `http-4xx`, `network`,
 `error`), the milliseconds jev took and the fallback that answered. `hm status` and `hm up` show
 both rows (`rerank jev ok   fallback llamacpp ok`, JSON `rerank` and `rerank_fallback`): jev reads
 `ok` when a usable key file is there and `key-missing` when not, which `hm status` reports as a
@@ -134,7 +134,7 @@ shown. `hm` never reads the file's absence as an error.
              "query_prefix": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:"},
   "rerank": {"provider": "jev+llamacpp", "model": "jev-1.13.0",
              "rerank_fallback": {"provider": "llamacpp", "model": "qwen3-reranker-0.6b", "url": "http://localhost:8012"},
-             "scrub": false},
+             "scrub": false, "daily_cap_usd": 0.5, "usd_per_billion_tokens": 42},
   "sync_interval": "15m",
   "min_score": 0.05
 }
@@ -209,121 +209,30 @@ any clone; `hm status` still warns when a clone has gone a day unfetched.
 | `hm status` | database and schema, per (source, rig) last sync / failing / stale, stale-model chunks, index, runtimes; `problems[]` (unhealthy, exit 1) and `warnings[]` |
 | `hm eval [--golden eval/golden.jsonl] [--k 6]` | recall@k per golden case, per type (`query`, `change`) and overall; no threshold, exit 0. A change case `{"change": "<rig>:<base>..<head>", "expected": [...]}` replays a real range through `hm context` |
 
-## Baseline
+## Quality and load
 
-`hm eval` over `eval/golden.jsonl`: 50 hand-written queries against the first full-town
-sync (2026-09-29: 2011 beads, 367 docs, 21337 chunks), all with the query prefix. Query
-time is the mean of three warm queries on an otherwise idle M-series Mac.
+`hm eval` scores `eval/golden.jsonl`, a manual benchmark over the real town (its ids assume
+that town, so it cannot run in CI). Re-run it after any model or pipeline change. Last
+recorded readings (query = 63 query cases, change = 11 replayed reviews):
 
-| Embedder | Reranker | recall@6 | query |
+| Date | Setup | query recall@6 | change recall@6 |
 |---|---|---|---|
-| qwen3-embedding:0.6b | Qwen3-Reranker-0.6B Q8_0 | 0.94 | 0.55 s |
-| qwen3-embedding:0.6b | Qwen3-Reranker-4B Q8_0 | 0.96 | 2.5 s |
-| **qwen3-embedding:4b-q8_0** | **Qwen3-Reranker-0.6B Q8_0** | **1.00** | **0.56 s** |
-| qwen3-embedding:4b-q8_0 | Qwen3-Reranker-4B Q8_0 | 1.00 | 2.5 s |
+| 2026-10-04 | llamacpp reranker, 4B embedder | 0.887 | 0.636 |
+| 2026-10-20 | Jev reranker vs llamacpp (hm-4ds) | 0.86 vs 0.82 (all cases) | 0.68 vs 0.55 |
 
-The defaults are the bold row. The larger embedder is what fixed the three misses
-(paraphrased queries whose answer never reached the reranker's 30 candidates); a larger
-reranker then adds nothing but latency. Costs of the 4B embedder: sync embeds ~325 chunks
-a minute (a full re-embed takes about an hour; an incremental sync, seconds), Ollama holds
-it at ~8 GB while loaded, and it needs `halfvec` indexing (pgvector's `vector` HNSW stops
-at 2000 dimensions).
+Against an idealized `bd search` keyword agent (`hm eval --baseline bd`, told which rig holds
+the answer) the 2026-09-30 reading was 0.62 for `bd` at 14 calls and ~1.7 MB read per case,
+against 0.95 for `hm query` at 1 call and ~31 KB.
 
-Most of the residual misses before the switch were near-duplicate beads, not bad ranking.
+Choices behind the defaults: the 4B embedder fixed paraphrased queries whose answer never
+reached the reranker (a full re-embed takes about an hour; it needs `halfvec` indexing since
+pgvector's `vector` HNSW stops at 2000 dimensions); a larger reranker added latency only;
+full-text search takes any word of the query, vector search runs at `ef_search` 1000, and
+hits sort by reranker logit plus 4 x the relative fused score.
 
-**Against plain `bd search` (2026-09-30).** `hm eval --baseline bd` scores the 63 query
-cases with an idealized keyword agent: for each content word of the query it runs
-`bd search <word>` and `bd list --brief --desc-contains <word>` (all statuses) in the
-answer's rig, then ranks by how many distinct words a bead matched. Change cases have no `bd` equivalent and are skipped.
-
-| | recall@6 | calls per case | bytes read per case |
-|---|---|---|---|
-| `bd` keyword agent | 0.62 | 14.4 | ~1.7 MB |
-| `hm query` | 0.95 | 1 | ~31 KB |
-
-The baseline is generous (it is told which rig holds the answer), and `bd search` has no
-`--brief`, so its bytes are an upper bound on what an agent would read. `hm` bytes are
-the indented JSON `hm query --json` prints.
-
-Some golden answers are docs, commits or om verdicts, which `bd` cannot return at all. On the
-46 cases whose expected answers are all beads, the keyword agent scores 0.83 and `hm` 1.00,
-so the gap is about 0.17 of recall on bead questions and a cost of 14 calls, not 1.
-
-**M2 cases (2026-09-29).** 13 query cases whose answer is an om verdict or a commit, and
-11 change cases that replay a real review follow-up (the fix commit's range) through
-`hm context`, expecting the earlier `request_changes` verdict it answered. Same defaults,
-after the first commits and verdicts sync (1846 commits, 586 verdicts):
-
-| cases | n | recall@6 |
-|---|---|---|
-| query (50 original + 13 new) | 63 | 0.90 (new: 8/13) |
-| change | 11 | 0.45 |
-| all | 74 | 0.84 |
-
-Since then: verdict titles lead with their most severe finding (new query cases 9/13), and
-an MR a follow-up names pins that MR's verdicts (change 0.45 → 0.55). At `0ffaaeb`:
-query 0.90, change 0.55, all 0.85.
-
-Then ranking (hm-1g5.12): the reranker's 0.99+ scores are confident, not tied (0.99 vs
-0.9996 is logit 4.6 vs 7.9), and it is confidently wrong on near-duplicates, such as a
-commit that restates its bead. Hits now sort by logit + 4 × relative fused retrieval
-score, from 60 candidates per retriever instead of 30. Query recall 0.905 → **0.937**,
-the same at every blend weight from 3 to 8. Change recall 0.545 → 0.682 at weight 4, but
-it moves with the weight (one of 11 cases flipping), so treat it as noise. Query time
-0.83 s → 1.2 s. 100 candidates reached 0.952 at 1.8 s; not taken. A hit's `score` is
-still the reranker's own, so it no longer strictly falls with `rank`; order by `rank`.
-
-Then retrieval itself (2026-09-30). Full-text search required every query word, so 46 of
-63 golden queries matched nothing and "hybrid" was vector-only; it now takes any word,
-ranked with length normalization, and the expected answer reaches its top 60 for 47 of
-65 answers instead of 12. Only its top 20 enter fusion: at 60, long wordy beads rode the
-blend over the answer. Vector search ran at pgvector's default `ef_search` of 40 for 60
-candidates and kept 0.964 of the exact top 60 (worst query 0.717); it now runs at 1000
-(~30 ms). Query recall 0.937 → **0.952**, change 0.682, all **0.912**; warm query time
-1.95 s → 1.3 s, since fewer candidates reach the reranker.
-
-Then the reviews ingested twice (hm-vxc, 2026-10-04). hm-1g5.13 made the source read the
-reviews land records on work beads as well as the git notes the refinery wrote, and one
-review is one document when the block names the head om read — but a rejection land wrote
-before it recorded a Head keeps an id of its own (`<bead>:reject1`), so 63 reviews the
-notes already held entered the store a second time. A change's six hits are mostly the
-beads and commits the change names, and the copy took the slot the answer needed: one
-change case and one query case scored 0. A block is now matched to a git note by the head
-it read or, when it names no head, by its MR together with the ids om derives from the
-findings it reports, and the git note — which carries those ids, the prior-findings ledger
-and the patch id — is the record listed. Change recall 0.545 → **0.636** (the case
-recovered is `gastown:d5d6f65..8eab793`), query 0.876 → **0.887**, all **0.861** —
-measured 2026-10-04 against a copy of the town's store synced with the fix.
-
-The golden file is a manual benchmark over the real town, not a test fixture: it cannot
-run in CI, and its ids assume that town. It stays strict so the number compares models,
-not judgement calls; re-run `hm eval` after any model or pipeline change.
-
-### Under load (2026-10-04)
-
-`scripts/loadtest.sh 12 3` with the reranker service (2 slots) and no sync running:
-p50 3.0–3.8 s and p95 4.5–4.6 s over three runs, 24 of 36 answers unreranked, 0 busy.
-The unreranked answers are the 5 s deadline (the default then; 8 s since 2026-10-05) degrading rather than queueing, not errors —
-every exit code was 0. One run taken while unrelated host load was high reached p95
-5.05 s. A single query: p50 1.22 s over 20 calls.
-
-Deadline sweep (2026-10-05, same script, sync paused, 3 rounds): at 6 concurrent callers
-the 5 s default degraded 6 of 18 answers (p50 3.55 s, p95 5.06 s) and `--deadline 8s`
-degraded none (p50 4.12 s, p95 7.26 s); at 12 callers 5 s degraded 24 of 36 and 8 s
-16 of 36 (p95 7.49 s). Every exit code was 0. The default for `query` and `related` is
-therefore 8 s; `context` keeps 20 s. `scripts/loadtest.sh` drives `hm query`;
-`scripts/loadtest.sh 12 3 context` drives `hm context` over recent landings, and `hm
-context` is not yet measured under load.
-
-`hm eval`: a first reading taken at the time of the load run was query 0.88, change 0.55
-(change under its ≥ 0.636 budget). The cause was not the ranking: duplicated verdicts
-(fixed by hm-vxc) were crowding the answers out. With that fix installed and the store
-re-synced it reads query 0.89 / change 0.64 (2026-10-04, unchanged on 2026-10-05), inside
-both budgets.
-
-A sync started 3 s before a 12-way burst finished in 78 s inside its 2 m budget,
-embedding 236 chunks with no failures. `hm sync` prints no per-batch timestamps, so how
-much it deferred during the burst is not visible in its log.
+Under 12 concurrent callers (`scripts/loadtest.sh 12 3`; `... 12 3 context` drives
+`hm context`) the 8 s default deadline degraded 16 of 36 answers to unreranked and none
+failed (p95 7.5 s, 2026-10-05). A single query takes about 1.2 s.
 
 ## Develop
 

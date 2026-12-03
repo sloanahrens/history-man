@@ -13,6 +13,15 @@ how to keep everything on the machine with `{"rerank": {"provider": "llamacpp"}}
 - Design: `docs/specs/2026-09-11-history-man-design.md` · Architecture: `docs/architecture.md`
 - Decisions: `docs/adr/` · Vocabulary: `CONTEXT.md`
 
+## Part of Gas Town
+
+This repository is one part of Gas Town.
+
+- [the whole system](https://github.com/sloanahrens/gastown/blob/main/docs/overview.md): start here.
+- [gastown](https://github.com/sloanahrens/gastown): the orchestrator that runs the work and lands it.
+- [organic-mechanic](https://github.com/sloanahrens/organic-mechanic): the reviewer whose verdicts hm indexes.
+- [beads](https://github.com/sloanahrens/beads): the tracker whose records hm indexes.
+
 ## Install
 
 ```bash

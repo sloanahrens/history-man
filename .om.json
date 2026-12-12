@@ -32,6 +32,11 @@
       "name": "fail-open-branch",
       "weight": 2,
       "guidance": "A provider or Postgres failure must surface as exit 2 or as a stale count in status \u2014 never as an empty successful result, a swallowed error, or a cursor advance."
+    },
+    {
+      "name": "alarming-branch",
+      "weight": 3,
+      "guidance": "Any check, guard, probe or alarm needs a test that drives its failing branch and asserts the alarm is observable: coverage of the passing path is not evidence, and a check whose failure is indistinguishable from its success is not a check. Scope is code whose purpose is to detect or report a condition \u2014 doctor checks, gates, probes, alarms, escalation paths, liveness tests, and the counters feeding them; a change reporting no verdict is out of scope, so this is not a coverage mandate. Can this check's failing branch produce the same value as its succeeding branch? If so it is not shippable; if you cannot tell, the test that answers it is missing. Rejected example: a doctor check returning OK when its probe cannot run, tested only on the healthy verdict \u2014 a broken probe reads exactly like a clean town. A confirmed finding blocks on its own; name the missing assertion."
     }
   ]
 }

@@ -2,8 +2,10 @@
 
 `plugins/hm-sync/` is a script plugin: every 15 minutes the daemon runs
 `run.sh`, which runs `hm sync` and then prints `hm status` for the run
-receipt. The run fails — and notifies — only when the sync fails (Postgres
-unreachable, embedder down, bd failing on every rig). See `plugin.md`.
+receipt. The run fails — and notifies — when the sync fails (Postgres
+unreachable, embedder down, bd failing on every rig), or on the second
+unhealthy `hm status` in a row, including one caused by a single failing rig.
+See `plugin.md`.
 
 ## Install
 

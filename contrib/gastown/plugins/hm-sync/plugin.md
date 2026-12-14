@@ -32,9 +32,11 @@ unreachable (run `hm up` by hand), when the embedder rejects every chunk
 is never skipped because status is unhealthy: staleness and a failed rig are
 what the next sync repairs, so gating on them would stop sync for good.
 Problems status reports that sync does not need (the reranker, say) appear in
-the receipt without failing the run. So does one rig failing while others
-sync: that is deliberate (the next run retries it), and hm status shows it as
-failing.
+the receipt without failing the run. One rig failing while others sync is
+deliberate for the sync (the next run retries it), but it makes `hm status`
+unhealthy, so the second such run in a row fails: the run fails when the sync
+fails or on the second unhealthy status in a row, including one caused by a
+single failing rig.
 
 `run.sh` records an unhealthy status in a marker beside the script
 (`$HM_SYNC_STATE_DIR`, default `<script dir>/.state`) and only fails on the

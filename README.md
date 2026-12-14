@@ -61,7 +61,7 @@ are memory: by default llama-server sizes its KV cache to the model's 40960-toke
 and keeps an 8 GiB prompt cache that reranking never reuses, 11-16 GB resident for the
 0.6B model; with them, ~4 GB and the same scores. Tested on llama.cpp build 10809 (brew
 0.4.0); a build without `--cache-ram` refuses to start, so `brew upgrade llama.cpp`. hm sends the matched passage — title
-plus child, ≤ 2400 bytes — never a whole parent. The first start after a reboot
+plus child, ≤ 800 bytes — never a whole parent. The first start after a reboot
 compiles Metal shaders through macOS's `MTLCompilerService` and can take minutes under
 load; later starts take seconds. llama.cpp ships no service; `make rerank-service` installs
 `contrib/launchd/com.hm.rerank.plist` as one (log `~/.cache/hm/rerank.log`), and
@@ -210,7 +210,7 @@ any clone; `hm status` still warns when a clone has gone a day unfetched.
 | Command | What it does |
 |---|---|
 | `hm up` / `hm down` | start (and migrate) / stop Postgres; `up` reports each runtime as `{status: ok\|unreachable\|skipped, …}` |
-| `hm sync [--rig r] [--source beads\|docs]` | incremental sync: list, fetch changed, chunk, upsert, tombstone what the listing no longer holds, embed. One rig's source failing is reported and the run continues; a database error, or a source failing on every rig, is exit 2 |
+| `hm sync [--rig r] [--source beads\|docs\|commits\|verdicts]` | incremental sync: list, fetch changed, chunk, upsert, tombstone what the listing no longer holds, embed. One rig's source failing is reported and the run continues; a database error, or a source failing on every rig, is exit 2 |
 | `hm reindex` | embed pending chunks for the current model, then build its HNSW index |
 | `hm query [filters] <text>` | hybrid vector top-60 + full-text top-20 (any word of the text matches; no phrase or `-term` syntax), reciprocal rank fusion, rerank, then order by the reranker's logit plus retrieval agreement; top `--limit` (6) parents with provenance, identical documents in two repos collapsed. Filters (repeatable): `--rig --kind --status --label --path --type`; also `--priority n`, `--since/--until` (RFC3339 or YYYY-MM-DD), `--min-score`, `--include-deleted` |
 | `hm context --diff <file\|-> [--bead id] [--branch b] [-C dir --range base..head] [--prior-findings f] [--limit 6] [--max-chars 2000]` | related history for a change under review: the beads it names (pinned, `via: ref`), verdicts and commits on the paths it touches (`path`) or mentioning its beads (`bead`), then similar text (`semantic`); at most three per kind. JSON is `{"query": {...}, "hits": [...]}`. Verdicts on the same patch id and the range's own commits are excluded. om calls it (om-sfm) |
@@ -264,6 +264,6 @@ older `hm` lists a dropped id again and the next sync brings the document back.
 ## Gastown
 
 `contrib/gastown/` holds the `hm-sync` script plugin (every 15 minutes: `hm sync`, then
-`hm status` for the receipt; the run fails only when the sync does) and `deploy.sh`,
+`hm status` for the receipt; the run fails when the sync fails or on the second unhealthy status in a row, including one caused by a single failing rig) and `deploy.sh`,
 which installs it with a manifest and checks it for drift. See
 `contrib/gastown/README.md`.

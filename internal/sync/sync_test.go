@@ -131,6 +131,29 @@ func TestSyncIngestsThenSkipsThenTombstones(t *testing.T) {
 	}
 }
 
+// A document holding bytes Postgres refuses is cleaned instead of stopping
+// its source; the log names the source, rig and id without the document text.
+func TestSyncCleansNULAndInvalidUTF8(t *testing.T) {
+	e := newEnv(t)
+	write(t, e.repo, "docs/bad.md", "# Bad\n\n\x00SECRETBODY\xff\n")
+	write(t, e.repo, "docs/good.md", "# Good\n\nclean text\n")
+	r, err := e.run(t, hmsync.Options{Source: "docs"})
+	if err != nil {
+		t.Fatalf("sync: %v; report %+v", err, r)
+	}
+	ids := live(t, e.s, model.KindDoc, "gt")
+	if len(ids) != 2 || ids["docs/bad.md"] == "" || ids["docs/good.md"] == "" {
+		t.Fatalf("live docs %v; want both", ids)
+	}
+	log := e.log.String()
+	if !strings.Contains(log, "clean docs/gt/docs/bad.md:") || strings.Count(log, "clean docs/") != 1 {
+		t.Fatalf("clean log %q; want one line naming source, rig and id", log)
+	}
+	if strings.Contains(log, "SECRETBODY") {
+		t.Fatalf("log holds document text: %q", log)
+	}
+}
+
 // A work bead is hooked for the whole life of a polecat session. Sync
 // tombstones every stored id a listing omits, so a listing that never held
 // hooked beads would delete a bead sitting at the head of a dispatch queue —

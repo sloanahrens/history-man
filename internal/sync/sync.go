@@ -254,6 +254,10 @@ func syncOne(ctx context.Context, d Deps, src source.Source, root config.Root) R
 			continue
 		}
 		rr.Fetched++
+		doc, cleaned := cleanDocument(doc)
+		if cleaned {
+			fmt.Fprintf(d.Log, "clean %s/%s/%s: removed NUL or invalid UTF-8\n", src.Name(), root.Name, l.ID)
+		}
 		// The hash carries the global pipeline version only: a source's own
 		// version forces the re-fetch (the cursor above), and only documents
 		// whose render actually changed get new chunks and new vectors.

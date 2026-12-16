@@ -583,3 +583,41 @@ func TestBdFailureFailsTheListing(t *testing.T) {
 		t.Fatal("a bd that cannot answer must fail the rig")
 	}
 }
+
+// The verdicts source runs bd where the rig's store is, the rule the beads
+// source applies: a root-style rig (<rig>/.beads with metadata.json, no
+// redirect) is run from the rig root. Both error texts name that directory.
+func TestVerdictsBDUsesRigRootForARootStyleRig(t *testing.T) {
+	r := newRepo(t)
+	r.commit("c")
+	r.publish()
+	rigRoot := filepath.Join(t.TempDir(), "gastown")
+	if err := os.MkdirAll(filepath.Join(rigRoot, ".beads"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(rigRoot, ".beads", "metadata.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	root := r.root()
+	root.Path = filepath.Join(rigRoot, "mayor", "rig")
+	log := filepath.Join(t.TempDir(), "argv.log")
+	t.Setenv("FAKEBD_LOG", log)
+	v := &Verdicts{BD: fakeBD(t, beadNotes(t, "gt-xiw7o", "2026-10-02T22:01:24Z"))}
+	if got := ids(t, v, root); len(got) != 2 {
+		t.Fatalf("listing %v; want the bead's two reviews", got)
+	}
+	argv, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(argv), "-C "+rigRoot+" list ") {
+		t.Fatalf("bd was called as %q; want -C %s", argv, rigRoot)
+	}
+	t.Setenv("FAKEBD_DIR", t.TempDir())
+	if _, err := (&Verdicts{BD: fakeBDBin(t)}).List(context.Background(), root); err == nil || !strings.Contains(err.Error(), "bd [list") || !strings.Contains(err.Error(), "in "+rigRoot) {
+		t.Fatalf("a failing bd must name %s: %v", rigRoot, err)
+	}
+	if _, err := (&Verdicts{BD: fakeBDBody(t, "[{")}).List(context.Background(), root); err == nil || !strings.Contains(err.Error(), "bd list json in "+rigRoot) {
+		t.Fatalf("an unreadable listing must name %s: %v", rigRoot, err)
+	}
+}

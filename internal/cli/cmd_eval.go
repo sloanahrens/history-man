@@ -210,9 +210,10 @@ func bdSearch(roots []config.Root) eval.BDSearch {
 			// bd search needs a query; a description-only match is bd list,
 			// which an agent would run --brief (the filter still reads the text) and
 			// must widen to closed beads, which bd list hides by default.
-			argv := append([]string{"-C", r.Path, "search"}, args...)
+			dir := r.BeadsWorkDir()
+			argv := append([]string{"-C", dir, "search"}, args...)
 			if len(args) > 0 && args[0] == "--desc-contains" {
-				argv = append([]string{"-C", r.Path, "list", "--brief", "--status", "open,in_progress,blocked,deferred,closed"}, args...)
+				argv = append([]string{"-C", dir, "list", "--brief", "--status", "open,in_progress,blocked,deferred,closed"}, args...)
 			}
 			cmd := exec.CommandContext(ctx, bin, append(argv, "--json", "-n", "0")...)
 			var errb bytes.Buffer

@@ -337,3 +337,57 @@ func TestRenderKeepsBookkeepingQuotedInComments(t *testing.T) {
 		t.Fatalf("a quoted line in a comment must stay:\n%s", d.Body)
 	}
 }
+
+// bd runs in the directory that holds a rig's store. A rig whose <rig>/.beads
+// holds metadata.json and no redirect keeps its store at the rig root, so bd
+// runs there; a redirected rig keeps it elsewhere, so bd runs in Path. A failing
+// call names the directory it ran in.
+func TestListUsesRigRootForARootStyleRig(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		redirect bool
+		wantRoot bool
+	}{
+		{"root style", false, true},
+		{"redirected", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, root := fakeAt(t, map[string]string{
+				"list.json": `[{"id":"gt-1","updated_at":"2026-09-10T10:00:00Z"}]`,
+			})
+			rigRoot := filepath.Join(t.TempDir(), "gastown")
+			if err := os.MkdirAll(filepath.Join(rigRoot, ".beads"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(rigRoot, ".beads", "metadata.json"), []byte("{}"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if tc.redirect {
+				if err := os.WriteFile(filepath.Join(rigRoot, ".beads", "redirect"), []byte("../elsewhere\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			root.Path = filepath.Join(rigRoot, "mayor", "rig")
+			want := root.Path
+			if tc.wantRoot {
+				want = rigRoot
+			}
+			log := filepath.Join(t.TempDir(), "argv.log")
+			t.Setenv("FAKEBD_LOG", log)
+			if _, err := b.List(context.Background(), root); err != nil {
+				t.Fatal(err)
+			}
+			argv, err := os.ReadFile(log)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.HasPrefix(string(argv), "-C "+want+" ") {
+				t.Fatalf("bd was called as %q; want -C %s", argv, want)
+			}
+			t.Setenv("FAKEBD_DIR", t.TempDir())
+			if _, err := b.List(context.Background(), root); err == nil || !strings.Contains(err.Error(), "in "+want) {
+				t.Fatalf("a failing bd must name %s: %v", want, err)
+			}
+		})
+	}
+}

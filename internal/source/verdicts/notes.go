@@ -169,7 +169,8 @@ func (v *Verdicts) loadNotes(ctx context.Context, root config.Root) (map[string]
 		// review that a listing missed is a review sync tombstones — which drops
 		// its chunks and embeddings and pays for them again when the bead comes
 		// back.
-		raw, err := v.bd(ctx, root, "list", "--json", "--limit", "0", "--status", "open,in_progress,blocked,deferred,closed,pinned,hooked")
+		dir := root.BeadsWorkDir()
+		raw, err := v.bd(ctx, dir, "list", "--json", "--limit", "0", "--status", "open,in_progress,blocked,deferred,closed,pinned,hooked")
 		if err != nil {
 			return nil, err
 		}
@@ -180,7 +181,7 @@ func (v *Verdicts) loadNotes(ctx context.Context, root config.Root) (map[string]
 		// as the whole and tombstones the reviews it omits.
 		var rows []beadRow
 		if err := json.Unmarshal(beads.UnwrapEnvelope(raw), &rows); err != nil {
-			return nil, fmt.Errorf("bd list json in %s: %w", root.Path, err)
+			return nil, fmt.Errorf("bd list json in %s: %w", dir, err)
 		}
 		for _, r := range rows {
 			blocks := parseNotes(r.Notes)
@@ -217,14 +218,15 @@ func blockName(b noteBlock) string {
 	return "MERGE REJECTION"
 }
 
-// bd runs the root's bd, the same way the beads source does and with the same
-// error shape: a bd that cannot answer is the rig's, not this call's.
-func (v *Verdicts) bd(ctx context.Context, root config.Root, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, v.BD, append([]string{"-C", root.Path}, args...)...)
+// bd runs bd in dir, the root's BeadsWorkDir, the same way the beads source
+// does and with the same error shape: a bd that cannot answer is the rig's,
+// not this call's.
+func (v *Verdicts) bd(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, v.BD, append([]string{"-C", dir}, args...)...)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("bd %v in %s: %w: %s", args, root.Path, err, strings.TrimSpace(errb.String()))
+		return nil, fmt.Errorf("bd %v in %s: %w: %s", args, dir, err, strings.TrimSpace(errb.String()))
 	}
 	return out.Bytes(), nil
 }

@@ -405,34 +405,43 @@ func TestRerankFallbackBlock(t *testing.T) {
 	}
 }
 
-// The rig root only for a rig whose <rig>/.beads has a metadata.json and no
-// redirect, including the toolbox shape where mayor/rig/.beads redirects there.
 func TestRootBeadsWorkDir(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name    string
-		isRig   bool
-		files   []string
-		rigRoot bool
+		name      string
+		isRig     bool
+		files     []string // regular files; ".beads" as a file makes stat fail
+		selfLinks []string // symlinks to themselves: stat answers ELOOP
+		rigRoot   bool
 	}{
-		{"metadata without redirect", true, []string{".beads/metadata.json"}, true},
-		{"redirect", true, []string{".beads/redirect"}, false},
-		{"neither", true, nil, false},
-		{"not a rig", false, []string{".beads/metadata.json"}, false},
-		{"toolbox shape", true, []string{".beads/metadata.json", "mayor/rig/.beads/redirect", "mayor/rig/.beads/metadata.json"}, true},
+		{"metadata without redirect", true, []string{".beads/metadata.json"}, nil, true},
+		{"redirect without metadata", true, []string{".beads/redirect"}, nil, false},
+		{"redirect wins over metadata", true, []string{".beads/metadata.json", ".beads/redirect"}, nil, false},
+		{"neither", true, nil, nil, false},
+		{"not a rig", false, []string{".beads/metadata.json"}, nil, false},
+		{"toolbox shape", true, []string{".beads/metadata.json", "mayor/rig/.beads/redirect", "mayor/rig/.beads/metadata.json"}, nil, true},
+		{"beads is a file", true, []string{".beads"}, nil, true},
+		{"metadata stat error", true, nil, []string{".beads/metadata.json"}, true},
+		{"redirect stat error", true, []string{".beads/metadata.json"}, []string{".beads/redirect"}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			rig := t.TempDir()
 			path := filepath.Join(rig, "mayor", "rig")
+			must := func(err error) {
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
 			for _, f := range tc.files {
 				p := filepath.Join(rig, filepath.FromSlash(f))
-				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(p, []byte("{}"), 0o644); err != nil {
-					t.Fatal(err)
-				}
+				must(os.MkdirAll(filepath.Dir(p), 0o755))
+				must(os.WriteFile(p, []byte("{}"), 0o644))
+			}
+			for _, f := range tc.selfLinks {
+				p := filepath.Join(rig, filepath.FromSlash(f))
+				must(os.MkdirAll(filepath.Dir(p), 0o755))
+				must(os.Symlink(p, p))
 			}
 			want := path
 			if tc.rigRoot {

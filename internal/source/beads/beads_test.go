@@ -337,37 +337,3 @@ func TestRenderKeepsBookkeepingQuotedInComments(t *testing.T) {
 		t.Fatalf("a quoted line in a comment must stay:\n%s", d.Body)
 	}
 }
-
-// A root-style rig is run in the rig root; a rig with a redirect in Path.
-func TestListUsesRigRootForARootStyleRig(t *testing.T) {
-	for _, tc := range []struct {
-		name, store string
-		rigRoot     bool
-	}{
-		{"root-style rig", ".beads/metadata.json", true},
-		{"rig with a redirect", ".beads/redirect", false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			b, root, log := fake(t)
-			rig := t.TempDir()
-			root.Path = filepath.Join(rig, "mayor", "rig")
-			if err := os.MkdirAll(filepath.Join(rig, ".beads"), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(rig, filepath.FromSlash(tc.store)), nil, 0o644); err != nil {
-				t.Fatal(err)
-			}
-			want := root.Path
-			if tc.rigRoot {
-				want = rig
-			}
-			if _, err := b.List(context.Background(), root); err != nil {
-				t.Fatal(err)
-			}
-			argv, _ := os.ReadFile(log)
-			if !strings.Contains(string(argv), "-C "+want+" ") {
-				t.Fatalf("argv %q, want -C %s", argv, want)
-			}
-		})
-	}
-}

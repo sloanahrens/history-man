@@ -583,39 +583,3 @@ func TestBdFailureFailsTheListing(t *testing.T) {
 		t.Fatal("a bd that cannot answer must fail the rig")
 	}
 }
-
-// The verdicts bd runs in the same directory the beads source does.
-func TestVerdictsBDUsesRigRootForARootStyleRig(t *testing.T) {
-	for _, tc := range []struct {
-		name, store string
-		rigRoot     bool
-	}{
-		{"root-style rig", ".beads/metadata.json", true},
-		{"rig with a redirect", ".beads/redirect", false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			rig := t.TempDir()
-			root := config.Root{Name: "hm", Path: filepath.Join(rig, "mayor", "rig"), IsRig: true}
-			if err := os.MkdirAll(filepath.Join(rig, ".beads"), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(rig, filepath.FromSlash(tc.store)), nil, 0o644); err != nil {
-				t.Fatal(err)
-			}
-			log := filepath.Join(t.TempDir(), "argv.log")
-			t.Setenv("FAKEBD_LOG", log)
-			v := &Verdicts{BD: fakeBD(t)}
-			if _, err := v.loadNotes(context.Background(), root); err != nil {
-				t.Fatal(err)
-			}
-			want := root.Path
-			if tc.rigRoot {
-				want = rig
-			}
-			argv, _ := os.ReadFile(log)
-			if !strings.Contains(string(argv), "-C "+want+" ") {
-				t.Fatalf("argv %q, want -C %s", argv, want)
-			}
-		})
-	}
-}

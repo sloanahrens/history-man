@@ -32,12 +32,11 @@ func (b Beads) bin() string {
 }
 
 func (b Beads) run(ctx context.Context, root config.Root, args ...string) ([]byte, error) {
-	dir := root.BeadsWorkDir()
-	cmd := exec.CommandContext(ctx, b.bin(), append([]string{"-C", dir}, args...)...)
+	cmd := exec.CommandContext(ctx, b.bin(), append([]string{"-C", root.Path}, args...)...)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("bd %v in %s: %w: %s", args, dir, err, errb.String())
+		return nil, fmt.Errorf("bd %v in %s: %w: %s", args, root.Path, err, errb.String())
 	}
 	return out.Bytes(), nil
 }

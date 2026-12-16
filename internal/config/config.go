@@ -316,8 +316,7 @@ type Root struct {
 }
 
 // BeadsWorkDir is where bd runs: the rig root when <rig>/.beads holds a
-// metadata.json and no redirect, else Path. The rule is copied from
-// constants.RigBeadsPath in the gastown rig; hm is a separate module.
+// metadata.json and no redirect, else Path (the rule of constants.RigBeadsPath).
 func (r Root) BeadsWorkDir() string {
 	if !r.IsRig {
 		return r.Path

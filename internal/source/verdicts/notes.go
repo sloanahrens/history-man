@@ -180,7 +180,7 @@ func (v *Verdicts) loadNotes(ctx context.Context, root config.Root) (map[string]
 		// as the whole and tombstones the reviews it omits.
 		var rows []beadRow
 		if err := json.Unmarshal(beads.UnwrapEnvelope(raw), &rows); err != nil {
-			return nil, fmt.Errorf("bd list json in %s: %w", root.BeadsWorkDir(), err)
+			return nil, fmt.Errorf("bd list json in %s: %w", root.Path, err)
 		}
 		for _, r := range rows {
 			blocks := parseNotes(r.Notes)
@@ -220,12 +220,11 @@ func blockName(b noteBlock) string {
 // bd runs the root's bd, the same way the beads source does and with the same
 // error shape: a bd that cannot answer is the rig's, not this call's.
 func (v *Verdicts) bd(ctx context.Context, root config.Root, args ...string) ([]byte, error) {
-	dir := root.BeadsWorkDir()
-	cmd := exec.CommandContext(ctx, v.BD, append([]string{"-C", dir}, args...)...)
+	cmd := exec.CommandContext(ctx, v.BD, append([]string{"-C", root.Path}, args...)...)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("bd %v in %s: %w: %s", args, dir, err, strings.TrimSpace(errb.String()))
+		return nil, fmt.Errorf("bd %v in %s: %w: %s", args, root.Path, err, strings.TrimSpace(errb.String()))
 	}
 	return out.Bytes(), nil
 }

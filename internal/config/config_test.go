@@ -404,3 +404,43 @@ func TestRerankFallbackBlock(t *testing.T) {
 		t.Fatalf("fallback %+v", fb)
 	}
 }
+
+// The rig root only for a rig whose <rig>/.beads has a metadata.json and no
+// redirect, including the toolbox shape where mayor/rig/.beads redirects there.
+func TestRootBeadsWorkDir(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		isRig   bool
+		files   []string
+		rigRoot bool
+	}{
+		{"metadata without redirect", true, []string{".beads/metadata.json"}, true},
+		{"redirect", true, []string{".beads/redirect"}, false},
+		{"neither", true, nil, false},
+		{"not a rig", false, []string{".beads/metadata.json"}, false},
+		{"toolbox shape", true, []string{".beads/metadata.json", "mayor/rig/.beads/redirect", "mayor/rig/.beads/metadata.json"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rig := t.TempDir()
+			path := filepath.Join(rig, "mayor", "rig")
+			for _, f := range tc.files {
+				p := filepath.Join(rig, filepath.FromSlash(f))
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte("{}"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want := path
+			if tc.rigRoot {
+				want = rig
+			}
+			if got := (Root{Name: "hm", Path: path, IsRig: tc.isRig}).BeadsWorkDir(); got != want {
+				t.Fatalf("BeadsWorkDir %q, want %q", got, want)
+			}
+		})
+	}
+}

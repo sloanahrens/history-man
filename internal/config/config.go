@@ -315,6 +315,38 @@ type Root struct {
 	NoGit bool
 }
 
+// BeadsWorkDir is where bd runs: the rig root when <rig>/.beads holds a
+// metadata.json and no redirect, else Path. The rule is copied from
+// constants.RigBeadsPath in the gastown rig; hm is a separate module.
+func (r Root) BeadsWorkDir() string {
+	if !r.IsRig {
+		return r.Path
+	}
+	rigRoot := filepath.Dir(filepath.Dir(r.Path))
+	redirect, err := exists(filepath.Join(rigRoot, ".beads", "redirect"))
+	if err != nil {
+		return rigRoot
+	}
+	if redirect {
+		return r.Path
+	}
+	meta, err := exists(filepath.Join(rigRoot, ".beads", "metadata.json"))
+	if err != nil || meta {
+		return rigRoot
+	}
+	return r.Path
+}
+
+// exists reports whether path is there. A stat error other than not-exist is
+// returned, not read as absent.
+func exists(path string) (bool, error) {
+	_, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 type rigsFile struct {
 	Rigs map[string]json.RawMessage `json:"rigs"`
 }

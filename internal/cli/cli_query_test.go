@@ -590,3 +590,58 @@ func TestQueryCLIBusyIsExit3(t *testing.T) {
 		t.Fatalf("exit %d, want 3; stderr %q", code, errb.String())
 	}
 }
+
+// A root-style rig (<rig>/.beads with metadata.json, no redirect) keeps its
+// store at the rig root, so --baseline bd runs its search and its list --brief
+// there, not in mayor/rig.
+func TestEvalCLIBaselineBDUsesRigRootForARootStyleRig(t *testing.T) {
+	townRoot := t.TempDir()
+	if err := os.WriteFile(filepath.Join(townRoot, "rigs.json"), []byte(`{"rigs":{"gt":{}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rigRoot := filepath.Join(townRoot, "gt")
+	if err := os.MkdirAll(filepath.Join(rigRoot, "mayor", "rig"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(rigRoot, ".beads"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(rigRoot, ".beads", "metadata.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := json.Marshal(map[string]any{"town_root": townRoot, "extra_repos": []string{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(townRoot, "config.json"), cfg, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HM_CONFIG", filepath.Join(townRoot, "config.json"))
+	dir := t.TempDir()
+	log := filepath.Join(dir, "argv.log")
+	stub := filepath.Join(dir, "bd")
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\necho \"$@\" >> "+log+"\necho '[{\"id\":\"gt-1\"}]'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HM_BD", stub)
+	p := filepath.Join(dir, "g.jsonl")
+	if err := os.WriteFile(p, []byte(`{"query":"dolt hang","expected":["gt:gt-1"]}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, errb bytes.Buffer
+	if code := Run([]string{"eval", "--baseline", "bd", "--golden", p}, &stdout, &errb); code != 0 {
+		t.Fatalf("exit %d\n%s%s", code, stdout.String(), errb.String())
+	}
+	b, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"-C " + rigRoot + " search dolt --json", "-C " + rigRoot + " list --brief --status"} {
+		if !strings.Contains(string(b), want) {
+			t.Fatalf("argv lacks %q:\n%s", want, b)
+		}
+	}
+	if strings.Contains(string(b), "mayor/rig") {
+		t.Fatalf("bd ran in mayor/rig:\n%s", b)
+	}
+}

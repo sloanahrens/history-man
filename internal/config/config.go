@@ -436,6 +436,11 @@ func (c Config) Roots() ([]Root, error) {
 	for _, p := range c.ExtraRepos {
 		gitDir := filepath.Join(p, ".git")
 		r := Root{Name: filepath.Base(p), Path: p, GitDir: gitDir}
+		// A path that is not there is an error, not a tracker only: a mistyped
+		// extra repo must not pass quietly.
+		if _, err := os.Stat(p); err != nil {
+			return nil, fmt.Errorf("extra repo %s: %w", p, err)
+		}
 		// A missing .git is tracker only; any other stat error is an error.
 		if _, err := os.Stat(gitDir); errors.Is(err, os.ErrNotExist) {
 			r.NoGit = true

@@ -283,7 +283,8 @@ func TestRootsGitDirUnreadableIsAnError(t *testing.T) {
 }
 
 // An extra repo with no .git is tracker only (NoGit); a rig and a repo with
-// .git are not, and a .git that cannot be checked is an error naming the repo.
+// .git are not, and a path that is missing or whose .git cannot be checked is
+// an error naming the repo.
 func TestRootsNoGit(t *testing.T) {
 	town := t.TempDir()
 	os.WriteFile(filepath.Join(town, "rigs.json"), []byte(`{"rigs":{"plain":{}}}`), 0o644)
@@ -300,6 +301,12 @@ func TestRootsNoGit(t *testing.T) {
 		if r.NoGit != want[r.Name] {
 			t.Fatalf("%s: NoGit %v, want %v", r.Name, r.NoGit, want[r.Name])
 		}
+	}
+
+	missing := filepath.Join(t.TempDir(), "gone")
+	c.ExtraRepos = []string{missing}
+	if roots, err := c.Roots(); err == nil || !strings.Contains(err.Error(), missing) {
+		t.Fatalf("roots %+v, err %v: want an error naming %s", roots, err, missing)
 	}
 
 	locked := t.TempDir()

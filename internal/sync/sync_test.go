@@ -238,11 +238,44 @@ func TestEmptyListingOverLiveDocsIsARigErrorNotAMassTombstone(t *testing.T) {
 	if err == nil {
 		t.Fatalf("docs failing on its only rig must be an error: %+v", r)
 	}
-	if d := report(r, "docs", "gt"); d.Err == "" || d.Tombstoned != 0 {
+	if d := report(r, "docs", "gt"); d.Err != "empty listing but 2 live documents; refusing to tombstone them all" || d.Tombstoned != 0 {
 		t.Fatalf("%+v", d)
 	}
 	if ids := live(t, e.s, model.KindDoc, "gt"); len(ids) != 2 {
 		t.Fatalf("live docs %v; want both kept", ids)
+	}
+}
+
+// explainingSource is a fixedSource that explains its last listing.
+type explainingSource struct {
+	*fixedSource
+	explain string
+}
+
+func (s *explainingSource) Explain(config.Root) string { return s.explain }
+
+// The refusal ends with what an explaining source read; a silent one keeps today's text.
+func TestEmptyListingRefusalSaysWhatTheSourceRead(t *testing.T) {
+	e := newEnv(t)
+	src := &explainingSource{fixedSource: &fixedSource{kind: model.KindBead, items: map[string]string{"b1": "one", "b2": "two"}}}
+	e.deps.Sources = []source.Source{src}
+	if _, err := e.run(t, hmsync.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	src.items = map[string]string{}
+	src.explain = "2 beads listed, 0 with notes, 0 with review blocks, 0 git-note verdicts"
+	want := "empty listing but 2 live documents; refusing to tombstone them all: " + src.explain
+	r, err := e.run(t, hmsync.Options{})
+	if d := report(r, "fixed", "gt"); err == nil || d.Err != want || d.Tombstoned != 0 {
+		t.Fatalf("err %v; %+v; want error %q", err, d, want)
+	}
+	if ids := live(t, e.s, model.KindBead, "gt"); len(ids) != 2 {
+		t.Fatalf("live beads %v; want both kept", ids)
+	}
+	src.explain = ""
+	r, err = e.run(t, hmsync.Options{})
+	if d := report(r, "fixed", "gt"); err == nil || d.Err != "empty listing but 2 live documents; refusing to tombstone them all" || d.Tombstoned != 0 {
+		t.Fatalf("err %v; %+v", err, d)
 	}
 }
 

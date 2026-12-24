@@ -164,6 +164,7 @@ func rejectionStatus(reason string) string {
 // every review it could not read.
 func (v *Verdicts) loadNotes(ctx context.Context, root config.Root) (map[string]*noteVerdict, error) {
 	byID := map[string]*noteVerdict{}
+	listed, withNotes, withReview := 0, 0, 0
 	if v.BD != "" {
 		// Every status: a work bead is hooked while a polecat respins it, and a
 		// review that a listing missed is a review sync tombstones — which drops
@@ -184,10 +185,15 @@ func (v *Verdicts) loadNotes(ctx context.Context, root config.Root) (map[string]
 			return nil, fmt.Errorf("bd list json in %s: %w", dir, err)
 		}
 		for _, r := range rows {
+			listed++
+			if strings.TrimSpace(r.Notes) != "" {
+				withNotes++
+			}
 			blocks := parseNotes(r.Notes)
 			if len(blocks) == 0 {
 				continue
 			}
+			withReview++
 			updated, _ := time.Parse(time.RFC3339Nano, r.UpdatedAt)
 			for _, b := range blocks {
 				id := b.id(r.ID)
@@ -207,6 +213,10 @@ func (v *Verdicts) loadNotes(ctx context.Context, root config.Root) (map[string]
 		v.notes = map[string]map[string]*noteVerdict{}
 	}
 	v.notes[root.GitDir] = byID
+	if v.counts == nil {
+		v.counts = map[string]listCounts{}
+	}
+	v.counts[root.GitDir] = listCounts{beadsListed: listed, beadsWithNotes: withNotes, beadsWithReview: withReview}
 	v.mu.Unlock()
 	return byID, nil
 }

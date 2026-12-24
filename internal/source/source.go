@@ -31,6 +31,11 @@ type Source interface {
 	Fetch(ctx context.Context, root config.Root, id string) (model.Document, error)
 }
 
+// Explainer is a Source that says what its last List read as one line of counts.
+type Explainer interface {
+	Explain(root config.Root) string
+}
+
 // GitReader is a Source that reads git; config.Root.NoGit marks a root with none.
 type GitReader interface {
 	Source

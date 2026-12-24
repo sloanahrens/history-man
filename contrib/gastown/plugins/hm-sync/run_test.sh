@@ -10,7 +10,11 @@ cat > "$tmp/bin/hm" <<'FAKE'
 echo "$*" >> "$FAKE_HM_LOG"
 case "$1" in
   status) echo '{"db":"ok","healthy":false}'; exit "${FAKE_STATUS_EXIT:-0}";;
-  sync)   echo '{"embedded":1}'; exit "${FAKE_SYNC_EXIT:-0}";;
+  sync)   echo '{"embedded":1}'
+          if [ -n "${HM_SUMMARY_FILE:-}" ] && [ "${FAKE_NO_SUMMARY:-0}" != "1" ]; then
+            echo "hm-sync summary: changed=2 embedded=3 embed_failed=0 old=1 reused=1 pending=0" > "$HM_SUMMARY_FILE"
+          fi
+          exit "${FAKE_SYNC_EXIT:-0}";;
   *)      exit 99;;
 esac
 FAKE
@@ -20,6 +24,8 @@ fail() { echo "FAIL: $*"; exit 1; }
 export HM_PAUSE_FILE="$tmp/paused"
 export HM_SYNC_STATE_DIR="$tmp/state" # not the script's own .state, which the deployed plugin uses
 run() { : > "$FAKE_HM_LOG"; HM_BIN="$tmp/bin/hm" "$here/run.sh" >/dev/null 2>&1; }
+run_out() { : > "$FAKE_HM_LOG"; HM_BIN="$tmp/bin/hm" "$here/run.sh" 2>&1; }
+last_line() { printf '%s\n' "$1" | tail -n 1; }
 
 # paused (services-down): no hm calls at all, exit 0
 date > "$HM_PAUSE_FILE"
@@ -58,6 +64,26 @@ run; rc=$?
 [ "$rc" -eq 0 ] || fail "a healthy status must clear the marker (got $rc)"
 FAKE_STATUS_EXIT=1 run; rc=$?
 [ "$rc" -eq 0 ] || fail "marker cleared: this unhealthy run is a first (got $rc)"
+
+# the summary file hm writes is printed as the last output line
+summary_want="hm-sync summary: changed=2 embedded=3 embed_failed=0 old=1 reused=1 pending=0"
+for sync_exit in 0 2; do
+  out=$(FAKE_SYNC_EXIT=$sync_exit run_out); rc=$?
+  [ "$rc" -eq "$sync_exit" ] || fail "sync exit $sync_exit run exit $rc"
+  [ "$(last_line "$out")" = "$summary_want" ] || fail "sync exit $sync_exit last line: $(last_line "$out")"
+done
+install -d "$HM_SYNC_STATE_DIR" && touch "$HM_SYNC_STATE_DIR/status-unhealthy"
+out=$(FAKE_STATUS_EXIT=1 run_out); rc=$?
+[ "$rc" -eq 1 ] || fail "second unhealthy summary run exit $rc"
+[ "$(last_line "$out")" = "$summary_want" ] || fail "second unhealthy last line: $(last_line "$out")"
+case "$out" in *"two consecutive runs"*) ;; *) fail "second unhealthy run must say why: $out";; esac
+
+# an older hm that writes nothing exits as before and never prints a stale line
+echo "hm-sync summary: stale=1" > "$HM_SYNC_STATE_DIR/summary"
+out=$(FAKE_NO_SUMMARY=1 run_out); rc=$?
+[ "$rc" -eq 0 ] || fail "no-summary fake exit $rc"
+case "$out" in *"hm-sync summary"*) fail "no-summary fake printed a summary: $out";; esac
+[ -f "$HM_SYNC_STATE_DIR/summary" ] && fail "stale summary file must be removed before the sync"
 
 # hm missing: exit 2
 HM_BIN="$tmp/nope" "$here/run.sh" >/dev/null 2>&1; rc=$?

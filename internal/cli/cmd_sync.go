@@ -15,7 +15,15 @@ import (
 
 func init() { Register("sync", cmdSync) }
 
-func cmdSync(ctx context.Context, args []string, out *Output) error {
+func cmdSync(ctx context.Context, args []string, out *Output) (err error) {
+	// Read the summary path first so every early return, even a usage error, writes a failed line.
+	summaryFile := os.Getenv("HM_SUMMARY_FILE")
+	wrote := false
+	defer func() {
+		if err != nil && !wrote {
+			writeSyncSummary(os.Stderr, summaryFile, syncFailedSummaryLine)
+		}
+	}()
 	fs := flag.NewFlagSet("sync", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	rig := fs.String("rig", "", "only this rig")
@@ -45,7 +53,10 @@ func cmdSync(ctx context.Context, args []string, out *Output) error {
 	if !held {
 		// Another run is doing this one's work: say so in the usual report
 		// shape and succeed.
-		return printSync(out, hmsync.Report{Rigs: []hmsync.RigReport{}, Skipped: "another hm sync or reindex is running"})
+		rep := hmsync.Report{Rigs: []hmsync.RigReport{}, Skipped: "another hm sync or reindex is running"}
+		writeSyncSummary(os.Stderr, summaryFile, "hm-sync summary: skipped")
+		wrote = true
+		return printSync(out, rep)
 	}
 	defer release()
 	deps := hmsync.Deps{Store: d.store, Embedder: d.embedder, Sources: d.sources, Roots: d.roots, Log: os.Stderr,
@@ -54,6 +65,10 @@ func cmdSync(ctx context.Context, args []string, out *Output) error {
 		deps.Deadline = start.Add(*budget)
 	}
 	rep, runErr := hmsync.Run(ctx, deps, hmsync.Options{Rig: *rig, Source: *src})
+	model := d.embedder.Model()
+	wrote = writeSyncRunSummary(ctx, os.Stderr, summaryFile, rep, func(ctx context.Context) (int, error) {
+		return d.store.StaleChunks(ctx, model)
+	})
 	// The report is printed even when the run failed, so a caller sees which
 	// rigs got through before the exit code says the run as a whole did not.
 	if err := printSync(out, rep); err != nil {
@@ -68,6 +83,46 @@ func cmdSync(ctx context.Context, args []string, out *Output) error {
 		fmt.Fprintf(os.Stderr, "hm sync: purged %d query_log rows older than 30 days\n", n)
 	}
 	return nil
+}
+
+// syncFailedSummaryLine is the record a run leaves when it fails before the
+// sync starts. Every count is unknown, never zero.
+const syncFailedSummaryLine = "hm-sync summary: failed changed=unknown embedded=unknown embed_failed=unknown old=unknown reused=unknown pending=unknown"
+
+// syncSummaryLine is the one line a run record ends with. pendingErr means
+// the pending count could not be read, which the line says as unknown.
+func syncSummaryLine(rep hmsync.Report, pending int, pendingErr error) string {
+	p := "unknown"
+	if pendingErr == nil {
+		p = fmt.Sprint(pending)
+	}
+	line := fmt.Sprintf("hm-sync summary: changed=%d embedded=%d embed_failed=%d old=%d reused=%d pending=%s",
+		rep.Changed, rep.Embedded, rep.EmbedFailed, rep.ChunksOld, rep.ChunksReused, p)
+	if rep.BudgetReached {
+		line += " budget_reached"
+	}
+	return line
+}
+
+// writeSyncRunSummary reads the pending count and writes the run's summary
+// line, reporting whether a summary path was given.
+func writeSyncRunSummary(ctx context.Context, logw io.Writer, path string, rep hmsync.Report, count func(context.Context) (int, error)) bool {
+	if path == "" {
+		return false
+	}
+	pending, pendingErr := count(ctx)
+	writeSyncSummary(logw, path, syncSummaryLine(rep, pending, pendingErr))
+	return true
+}
+
+// writeSyncSummary writes the summary line when HM_SUMMARY_FILE named a path.
+// A write that fails is logged to logw and does not change the run's exit code.
+func writeSyncSummary(logw io.Writer, path, line string) {
+	if path != "" {
+		if err := os.WriteFile(path, []byte(line+"\n"), 0o644); err != nil {
+			fmt.Fprintf(logw, "hm sync: write summary: %v\n", err)
+		}
+	}
 }
 
 func printSync(out *Output, rep hmsync.Report) error {

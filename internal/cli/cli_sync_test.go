@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -79,7 +81,11 @@ type syncOut struct {
 		Changed     int
 		Error       string `json:"error"`
 	} `json:"rigs"`
-	Embedded int `json:"embedded"`
+	Embedded     int `json:"embedded"`
+	Changed      int `json:"changed"`
+	EmbedFailed  int `json:"embed_failed"`
+	ChunksOld    int `json:"chunks_old"`
+	ChunksReused int `json:"chunks_reused"`
 }
 
 func runSync(t *testing.T, args ...string) (int, syncOut, string) {
@@ -97,12 +103,17 @@ func runSync(t *testing.T, args ...string) (int, syncOut, string) {
 
 func TestSyncCLIIngestsBeadsDocsAndCommits(t *testing.T) {
 	town(t, testdb.DSN(t))
+	summary := filepath.Join(t.TempDir(), "summary")
+	t.Setenv("HM_SUMMARY_FILE", summary)
 	code, got, stderr := runSync(t)
 	if code != 0 {
 		t.Fatalf("exit %d, stderr %s", code, stderr)
 	}
 	if len(got.Rigs) != 4 || got.Rigs[0].Changed != 1 || got.Rigs[1].Changed != 1 || got.Rigs[2].Source != "commits" || got.Rigs[2].Changed != 1 || got.Rigs[3].Source != "verdicts" || got.Rigs[3].Error != "" || got.Embedded < 3 {
 		t.Fatalf("%+v", got)
+	}
+	if line := readSummary(t, summary); line != summaryLine(got) {
+		t.Fatalf("summary = %q; want %q", line, summaryLine(got))
 	}
 	if code, got, _ := runSync(t); code != 0 || got.Embedded != 0 {
 		t.Fatalf("second sync: exit %d %+v", code, got)
@@ -111,6 +122,8 @@ func TestSyncCLIIngestsBeadsDocsAndCommits(t *testing.T) {
 
 func TestSyncCLIExit2WhenBDFailsEverywhereButReportsDocs(t *testing.T) {
 	bdDir, _ := town(t, testdb.DSN(t))
+	summary := filepath.Join(t.TempDir(), "summary")
+	t.Setenv("HM_SUMMARY_FILE", summary)
 	os.WriteFile(filepath.Join(bdDir, "list.json"), []byte("not json"), 0o644)
 	code, got, stderr := runSync(t)
 	if code != 2 {
@@ -118,6 +131,9 @@ func TestSyncCLIExit2WhenBDFailsEverywhereButReportsDocs(t *testing.T) {
 	}
 	if len(got.Rigs) != 4 || got.Rigs[0].Error == "" || got.Rigs[1].Changed != 1 || got.Rigs[2].Changed != 1 {
 		t.Fatalf("report must still be printed: %+v", got)
+	}
+	if line := readSummary(t, summary); line != summaryLine(got) {
+		t.Fatalf("failed run summary = %q; want %q", line, summaryLine(got))
 	}
 }
 
@@ -179,6 +195,8 @@ func TestSyncCLITextOutput(t *testing.T) {
 func TestSyncCLISkipsWhileAnotherRuns(t *testing.T) {
 	dsn := testdb.DSN(t)
 	town(t, dsn)
+	summary := filepath.Join(t.TempDir(), "summary")
+	t.Setenv("HM_SUMMARY_FILE", summary)
 	s, err := store.Open(context.Background(), dsn)
 	if err != nil {
 		t.Fatal(err)
@@ -191,6 +209,9 @@ func TestSyncCLISkipsWhileAnotherRuns(t *testing.T) {
 	code, got, stderr := runSync(t)
 	if code != 0 || got.Rigs == nil || len(got.Rigs) != 0 {
 		t.Fatalf("a skipped sync keeps the report shape: exit %d %+v %s", code, got, stderr)
+	}
+	if line := readSummary(t, summary); line != "hm-sync summary: skipped\n" {
+		t.Fatalf("locked run summary = %q; want the skipped line", line)
 	}
 	var out, errb bytes.Buffer
 	if code := Run([]string{"sync", "--json"}, &out, &errb); !strings.Contains(out.String(), `"skipped": "another hm sync or reindex is running"`) {
@@ -215,6 +236,90 @@ func TestSyncCLIBudget(t *testing.T) {
 	var out, errb bytes.Buffer
 	if code := Run([]string{"sync", "--json", "--budget", "1ns"}, &out, &errb); code != 0 || !strings.Contains(out.String(), `"budget_reached": true`) {
 		t.Fatalf("exit %d %s %s", code, out.String(), errb.String())
+	}
+}
+
+func summaryLine(got syncOut) string {
+	return fmt.Sprintf("hm-sync summary: changed=%d embedded=%d embed_failed=%d old=%d reused=%d pending=0\n",
+		got.Changed, got.Embedded, got.EmbedFailed, got.ChunksOld, got.ChunksReused)
+}
+
+func readSummary(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestSyncSummaryUnwritablePathLogsToWriter(t *testing.T) {
+	t.Parallel()
+	var logw bytes.Buffer
+	writeSyncSummary(&logw, filepath.Join(t.TempDir(), "missing", "summary"), "hm-sync summary: skipped")
+	if !strings.Contains(logw.String(), "hm sync: write summary") {
+		t.Fatalf("log %q; want a write-summary log", logw.String())
+	}
+}
+
+func TestSyncCLISummaryUnwritablePathSucceeds(t *testing.T) {
+	town(t, testdb.DSN(t))
+	t.Setenv("HM_SUMMARY_FILE", filepath.Join(t.TempDir(), "missing", "summary"))
+	code, _, stderr := runSync(t)
+	if code != 0 {
+		t.Fatalf("exit %d stderr %q; want 0", code, stderr)
+	}
+}
+
+func TestSyncCLISummaryFailedBeforeSync(t *testing.T) {
+	const failed = "hm-sync summary: failed changed=unknown embedded=unknown embed_failed=unknown old=unknown reused=unknown pending=unknown\n"
+	// A usage error fails before any config or database is read.
+	usageSummary := filepath.Join(t.TempDir(), "summary")
+	t.Setenv("HM_SUMMARY_FILE", usageSummary)
+	t.Setenv("HM_CONFIG", filepath.Join(t.TempDir(), "absent.json"))
+	var out, errb bytes.Buffer
+	if code := Run([]string{"sync", "extra"}, &out, &errb); code != 2 || !strings.Contains(errb.String(), "unexpected arguments") {
+		t.Fatalf("usage error: exit %d stderr %q; want 2", code, errb.String())
+	}
+	if got := readSummary(t, usageSummary); got != failed {
+		t.Fatalf("usage error summary = %q; want %q", got, failed)
+	}
+	// An unreachable database fails in loadDeps and keeps exit 2.
+	town(t, "postgres://hm:secret@127.0.0.1:1/hm?connect_timeout=2")
+	dbSummary := filepath.Join(t.TempDir(), "summary")
+	t.Setenv("HM_SUMMARY_FILE", dbSummary)
+	code, _, stderr := runSync(t)
+	if code != 2 {
+		t.Fatalf("unreachable db: exit %d stderr %q; want 2", code, stderr)
+	}
+	if got := readSummary(t, dbSummary); got != failed {
+		t.Fatalf("unreachable db summary = %q; want %q", got, failed)
+	}
+}
+
+func TestSyncRunSummaryPendingErrorWritesUnknown(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "summary")
+	var logw bytes.Buffer
+	count := func(context.Context) (int, error) { return 3, errors.New("pending read failed") }
+	if !writeSyncRunSummary(context.Background(), &logw, path, hmsync.Report{Changed: 2}, count) {
+		t.Fatal("a summary path was given; want it written")
+	}
+	if got := readSummary(t, path); !strings.HasSuffix(strings.TrimSpace(got), "pending=unknown") {
+		t.Fatalf("summary file = %q; want it to end pending=unknown", got)
+	}
+}
+
+func TestSyncSummaryLine(t *testing.T) {
+	t.Parallel()
+	rep := hmsync.Report{Changed: 2, Embedded: 3, EmbedFailed: 1, ChunksOld: 9, ChunksReused: 4}
+	base := "hm-sync summary: changed=2 embedded=3 embed_failed=1 old=9 reused=4 pending="
+	if got, want := syncSummaryLine(rep, 0, errors.New("db down")), base+"unknown"; got != want {
+		t.Fatalf("pending error: got %q; want %q", got, want)
+	}
+	rep.BudgetReached = true
+	if got, want := syncSummaryLine(rep, 5, nil), base+"5 budget_reached"; got != want {
+		t.Fatalf("budget: got %q; want %q", got, want)
 	}
 }
 

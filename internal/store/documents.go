@@ -187,6 +187,15 @@ func (s *Store) SourceIDs(ctx context.Context, kind model.Kind, rig string) (map
 	return out, rows.Err()
 }
 
+// BeadRigs lists, by name, the rigs holding a live bead document.
+func (s *Store) BeadRigs(ctx context.Context) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `select distinct rig from documents where kind='bead' and deleted_at is null order by rig`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
 // GetDocument loads one document by row id, tombstoned or not; Units are
 // not stored and come back empty.
 func (s *Store) GetDocument(ctx context.Context, id int64) (model.Document, error) {

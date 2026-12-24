@@ -5,7 +5,7 @@ version = 1
 
 [gate]
 type = "cooldown"
-duration = "15m"
+duration = "60m"
 
 [tracking]
 labels = ["plugin:hm-sync", "category:knowledge"]

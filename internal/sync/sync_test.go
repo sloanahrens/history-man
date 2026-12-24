@@ -131,6 +131,26 @@ func TestSyncIngestsThenSkipsThenTombstones(t *testing.T) {
 	}
 }
 
+// Appending a section rewrites the document; its three old units keep their text, so all three are reused.
+func TestSyncReportCountsRewrittenChunks(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	repo := t.TempDir()
+	write(t, repo, "docs/a.md", "# A\n\n## One\n\nx\n\n## Two\n\ny\n")
+	deps := hmsync.Deps{Store: testdb.New(t), Embedder: stub.Embedder{Dimension: 8, ModelName: "stub"},
+		Sources: []source.Source{docs.Docs{Globs: []string{"docs/**/*.md"}}},
+		Roots:   []config.Root{{Name: "gt", Path: repo, IsRig: true}}, Log: io.Discard}
+	first, err := hmsync.Run(ctx, deps, hmsync.Options{Source: "docs"})
+	if err != nil || first.Changed != 1 || first.ChunksOld != 0 || first.ChunksReused != 0 {
+		t.Fatalf("new document: err %v report %+v; want changed 1, no chunks counted", err, first)
+	}
+	write(t, repo, "docs/a.md", "# A\n\n## One\n\nx\n\n## Two\n\ny\n\n## Three\n\nz\n")
+	second, err := hmsync.Run(ctx, deps, hmsync.Options{Source: "docs"})
+	if err != nil || second.Changed != 1 || second.ChunksOld != 3 || second.ChunksReused != 3 {
+		t.Fatalf("edited document: err %v report %+v; want changed 1, chunks_old 3, chunks_reused 3", err, second)
+	}
+}
+
 // A document holding bytes Postgres refuses is cleaned instead of stopping
 // its source; the log names the source, rig and id without the document text.
 func TestSyncCleansNULAndInvalidUTF8(t *testing.T) {

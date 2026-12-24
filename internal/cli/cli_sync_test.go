@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -254,21 +253,60 @@ func readSummary(t *testing.T, path string) string {
 	return string(b)
 }
 
-func TestSyncCLISummaryUnwritablePathLogsAndSucceeds(t *testing.T) {
+func TestSyncSummaryUnwritablePathLogsToWriter(t *testing.T) {
+	t.Parallel()
+	var logw bytes.Buffer
+	writeSyncSummary(&logw, filepath.Join(t.TempDir(), "missing", "summary"), "hm-sync summary: skipped")
+	if !strings.Contains(logw.String(), "hm sync: write summary") {
+		t.Fatalf("log %q; want a write-summary log", logw.String())
+	}
+}
+
+func TestSyncCLISummaryUnwritablePathSucceeds(t *testing.T) {
 	town(t, testdb.DSN(t))
 	t.Setenv("HM_SUMMARY_FILE", filepath.Join(t.TempDir(), "missing", "summary"))
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
+	code, _, stderr := runSync(t)
+	if code != 0 {
+		t.Fatalf("exit %d stderr %q; want 0", code, stderr)
 	}
-	old := os.Stderr
-	os.Stderr = w
-	defer func() { os.Stderr = old; r.Close() }()
-	code, _, _ := runSync(t)
-	w.Close()
-	b, _ := io.ReadAll(r)
-	if code != 0 || !strings.Contains(string(b), "hm sync: write summary") {
-		t.Fatalf("exit %d log %q; want 0 and a write-summary log", code, string(b))
+}
+
+func TestSyncCLISummaryFailedBeforeSync(t *testing.T) {
+	const failed = "hm-sync summary: failed changed=unknown embedded=unknown embed_failed=unknown old=unknown reused=unknown pending=unknown\n"
+	// A usage error fails before any config or database is read.
+	usageSummary := filepath.Join(t.TempDir(), "summary")
+	t.Setenv("HM_SUMMARY_FILE", usageSummary)
+	t.Setenv("HM_CONFIG", filepath.Join(t.TempDir(), "absent.json"))
+	var out, errb bytes.Buffer
+	if code := Run([]string{"sync", "extra"}, &out, &errb); code != 2 || !strings.Contains(errb.String(), "unexpected arguments") {
+		t.Fatalf("usage error: exit %d stderr %q; want 2", code, errb.String())
+	}
+	if got := readSummary(t, usageSummary); got != failed {
+		t.Fatalf("usage error summary = %q; want %q", got, failed)
+	}
+	// An unreachable database fails in loadDeps and keeps exit 2.
+	town(t, "postgres://hm:secret@127.0.0.1:1/hm?connect_timeout=2")
+	dbSummary := filepath.Join(t.TempDir(), "summary")
+	t.Setenv("HM_SUMMARY_FILE", dbSummary)
+	code, _, stderr := runSync(t)
+	if code != 2 {
+		t.Fatalf("unreachable db: exit %d stderr %q; want 2", code, stderr)
+	}
+	if got := readSummary(t, dbSummary); got != failed {
+		t.Fatalf("unreachable db summary = %q; want %q", got, failed)
+	}
+}
+
+func TestSyncRunSummaryPendingErrorWritesUnknown(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "summary")
+	var logw bytes.Buffer
+	count := func(context.Context) (int, error) { return 3, errors.New("pending read failed") }
+	if !writeSyncRunSummary(context.Background(), &logw, path, hmsync.Report{Changed: 2}, count) {
+		t.Fatal("a summary path was given; want it written")
+	}
+	if got := readSummary(t, path); !strings.HasSuffix(strings.TrimSpace(got), "pending=unknown") {
+		t.Fatalf("summary file = %q; want it to end pending=unknown", got)
 	}
 }
 

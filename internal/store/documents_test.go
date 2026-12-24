@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pgvector/pgvector-go"
+
 	"github.com/sloanahrens/history-man/internal/model"
 	"github.com/sloanahrens/history-man/internal/store"
 	"github.com/sloanahrens/history-man/internal/store/testdb"
@@ -60,6 +62,178 @@ func TestSameHashUpsertRefreshesMetadataAndProvenance(t *testing.T) {
 	got, err := s.GetDocument(ctx, id)
 	if err != nil || got.Provenance.Commit != "abc" || got.Metadata.UpdatedAt != "2026-09-29T00:00:00Z" {
 		t.Fatalf("doc %+v err %v", got, err)
+	}
+}
+
+// vectorFor is the vector embedAll gives a chunk under a model: base tells the
+// models apart and the chunk's first byte tells its chunks apart. The chunks
+// in these tests are single letters.
+func vectorFor(base float32, text string) []float32 {
+	return []float32{base, float32(text[0])}
+}
+
+// embedAll gives every chunk still missing a vector under model the vector
+// vectorFor makes for it. The dimension is 2.
+func embedAll(t *testing.T, s *store.Store, model string, base float32) {
+	t.Helper()
+	ctx := context.Background()
+	missing, err := s.ChunksMissingEmbedding(ctx, model, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := make([]int64, 0, len(missing))
+	vecs := make([][]float32, 0, len(missing))
+	for _, r := range missing {
+		ids = append(ids, r.ID)
+		vecs = append(vecs, vectorFor(base, r.Text))
+	}
+	if err := s.PutEmbeddings(ctx, model, 2, ids, vecs); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// vectorCount counts the vectors under model equal to want that the chunk
+// with this text holds in document docID.
+func vectorCount(t *testing.T, s *store.Store, docID int64, text, model string, want []float32) int {
+	t.Helper()
+	return count(t, s, `select count(*) from chunk_embeddings e join chunks c on c.id = e.chunk_id
+		where c.document_id=$1 and c.text=$2 and e.model=$3 and e.embedding=$4`,
+		docID, text, model, pgvector.NewVector(want))
+}
+
+func TestAppendedChunkKeepsVectorsOfUnchangedChunks(t *testing.T) {
+	t.Parallel()
+	s := testdb.New(t)
+	ctx := context.Background()
+	id, _, err := s.UpsertDocument(ctx, doc("gt-1", "h1"), []model.Chunk{{Ordinal: 0, Text: "a"}, {Ordinal: 1, Text: "b"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	embedAll(t, s, "m1", 1)
+	if _, changed, err := s.UpsertDocument(ctx, doc("gt-1", "h2"), []model.Chunk{{Ordinal: 0, Text: "a"}, {Ordinal: 1, Text: "b"}, {Ordinal: 2, Text: "c"}}); err != nil || !changed {
+		t.Fatalf("changed=%v err=%v", changed, err)
+	}
+	for _, text := range []string{"a", "b"} {
+		if n := vectorCount(t, s, id, text, "m1", vectorFor(1, text)); n != 1 {
+			t.Fatalf("unchanged chunk %q keeps %d vectors; want its one vector", text, n)
+		}
+	}
+	missing, err := s.ChunksMissingEmbedding(ctx, "m1", 0, 10)
+	if err != nil || len(missing) != 1 || missing[0].Text != "c" {
+		t.Fatalf("missing %+v err %v; want only the appended chunk", missing, err)
+	}
+}
+
+// Swapping two chunks' ordinals puts each on the other's old ordinal, the
+// case a row-by-row update in place would trip over on the unique index.
+func TestMovedChunkKeepsVectorsForEveryModel(t *testing.T) {
+	t.Parallel()
+	s := testdb.New(t)
+	ctx := context.Background()
+	id, _, err := s.UpsertDocument(ctx, doc("gt-1", "h1"), []model.Chunk{{Ordinal: 0, Text: "a"}, {Ordinal: 1, Text: "b"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	embedAll(t, s, "m1", 1)
+	embedAll(t, s, "m2", 2)
+	if _, _, err := s.UpsertDocument(ctx, doc("gt-1", "h2"), []model.Chunk{{Ordinal: 0, Text: "b"}, {Ordinal: 1, Text: "a"}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []struct {
+		name string
+		base float32
+	}{{"m1", 1}, {"m2", 2}} {
+		for _, text := range []string{"a", "b"} {
+			if n := vectorCount(t, s, id, text, m.name, vectorFor(m.base, text)); n != 1 {
+				t.Fatalf("moved chunk %q under %s keeps %d vectors; want 1", text, m.name, n)
+			}
+		}
+		if missing, err := s.ChunksMissingEmbedding(ctx, m.name, 0, 10); err != nil || len(missing) != 0 {
+			t.Fatalf("%s missing %+v err %v; want none", m.name, missing, err)
+		}
+	}
+	if n := count(t, s, `select count(*) from chunks where document_id=$1 and text='a' and ordinal=1`, id); n != 1 {
+		t.Fatalf("chunk a is not at ordinal 1 (n=%d)", n)
+	}
+}
+
+func TestChangedTitleLeavesEveryChunkWithoutVector(t *testing.T) {
+	t.Parallel()
+	s := testdb.New(t)
+	ctx := context.Background()
+	id, _, err := s.UpsertDocument(ctx, doc("gt-1", "h1"), []model.Chunk{{Ordinal: 0, Text: "a"}, {Ordinal: 1, Text: "b"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	embedAll(t, s, "m1", 1)
+	renamed := doc("gt-1", "h2")
+	renamed.Title = "renamed"
+	if _, changed, err := s.UpsertDocument(ctx, renamed, []model.Chunk{{Ordinal: 0, Text: "a"}, {Ordinal: 1, Text: "b"}}); err != nil || !changed {
+		t.Fatalf("changed=%v err=%v", changed, err)
+	}
+	if missing, err := s.ChunksMissingEmbedding(ctx, "m1", 0, 10); err != nil || len(missing) != 2 {
+		t.Fatalf("missing %+v err %v; want both chunks", missing, err)
+	}
+	if n := count(t, s, `select count(*) from chunk_embeddings e join chunks c on c.id = e.chunk_id where c.document_id=$1`, id); n != 0 {
+		t.Fatalf("%d vectors survived a title change; want none", n)
+	}
+}
+
+func TestRemovedChunkLeavesNoRowOrVector(t *testing.T) {
+	t.Parallel()
+	s := testdb.New(t)
+	ctx := context.Background()
+	id, _, err := s.UpsertDocument(ctx, doc("gt-1", "h1"), []model.Chunk{{Ordinal: 0, Text: "a"}, {Ordinal: 1, Text: "b"}, {Ordinal: 2, Text: "c"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	embedAll(t, s, "m1", 1)
+	if _, _, err := s.UpsertDocument(ctx, doc("gt-1", "h2"), []model.Chunk{{Ordinal: 0, Text: "a"}}); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, s, `select count(*) from chunks where document_id=$1`, id); n != 1 {
+		t.Fatalf("chunk rows = %d; want 1", n)
+	}
+	if n := count(t, s, `select count(*) from chunks where text in ('b', 'c')`); n != 0 {
+		t.Fatalf("removed chunks left %d rows", n)
+	}
+	if n := count(t, s, `select count(*) from chunk_embeddings`); n != 1 {
+		t.Fatalf("vectors = %d; want only the kept chunk's", n)
+	}
+	if n := vectorCount(t, s, id, "a", "m1", vectorFor(1, "a")); n != 1 {
+		t.Fatalf("kept chunk has %d vectors; want 1", n)
+	}
+}
+
+// Two chunks at ordinal 0 break the unique index on the second insert, after
+// the first new row is in and the old rows are still there: the failure falls
+// partway through the replacement.
+func TestFailedUpsertKeepsOldChunksAndVectors(t *testing.T) {
+	t.Parallel()
+	s := testdb.New(t)
+	ctx := context.Background()
+	id, _, err := s.UpsertDocument(ctx, doc("gt-1", "h1"), []model.Chunk{{Ordinal: 0, Text: "a"}, {Ordinal: 1, Text: "b"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	embedAll(t, s, "m1", 1)
+	if _, _, err := s.UpsertDocument(ctx, doc("gt-1", "h2"), []model.Chunk{{Ordinal: 0, Text: "c"}, {Ordinal: 0, Text: "d"}}); err == nil {
+		t.Fatal("duplicate ordinals must fail the upsert")
+	}
+	var hash string
+	if err := s.Pool().QueryRow(ctx, `select content_hash from documents where id=$1`, id).Scan(&hash); err != nil || hash != "h1" {
+		t.Fatalf("content hash %q err %v; want the old h1 back", hash, err)
+	}
+	if n := count(t, s, `select count(*) from chunks where document_id=$1`, id); n != 2 {
+		t.Fatalf("chunk rows = %d; want the 2 old ones", n)
+	}
+	for _, text := range []string{"a", "b"} {
+		if n := vectorCount(t, s, id, text, "m1", vectorFor(1, text)); n != 1 {
+			t.Fatalf("old chunk %q keeps %d vectors after a failed upsert; want 1", text, n)
+		}
+	}
+	if n := count(t, s, `select count(*) from chunk_embeddings`); n != 2 {
+		t.Fatalf("vectors = %d; want the 2 old ones", n)
 	}
 }
 

@@ -17,7 +17,9 @@ var ErrNotFound = errors.New("not found")
 // UpsertDocument stores d and replaces its chunks. When the content hash is
 // unchanged and the document is live it keeps the chunks (and so their
 // embeddings) and only refreshes metadata, provenance and timestamps, which
-// can move without the body moving; changed is then false.
+// can move without the body moving; changed is then false. When the hash
+// moved, a new chunk whose text an old chunk held keeps that chunk's vectors,
+// as long as the title is unchanged: the title is part of the embedding input.
 func (s *Store) UpsertDocument(ctx context.Context, d model.Document, chunks []model.Chunk) (id int64, changed bool, err error) {
 	meta, err := json.Marshal(d.Metadata)
 	if err != nil {
@@ -32,10 +34,10 @@ func (s *Store) UpsertDocument(ctx context.Context, d model.Document, chunks []m
 		return 0, false, err
 	}
 	defer tx.Rollback(ctx)
-	var oldHash string
+	var oldHash, oldTitle string
 	var deleted bool
-	err = tx.QueryRow(ctx, `select id, content_hash, deleted_at is not null from documents where kind=$1 and rig=$2 and source_id=$3 for update`,
-		d.Kind, d.Rig, d.SourceID).Scan(&id, &oldHash, &deleted)
+	err = tx.QueryRow(ctx, `select id, content_hash, title, deleted_at is not null from documents where kind=$1 and rig=$2 and source_id=$3 for update`,
+		d.Kind, d.Rig, d.SourceID).Scan(&id, &oldHash, &oldTitle, &deleted)
 	switch {
 	case err == nil && oldHash == d.ContentHash && !deleted:
 		if _, err := tx.Exec(ctx, `update documents set title=$2, metadata=$3, provenance=$4, source_updated_at=$5, synced_at=now() where id=$1`,
@@ -46,6 +48,7 @@ func (s *Store) UpsertDocument(ctx context.Context, d model.Document, chunks []m
 	case err != nil && !errors.Is(err, pgx.ErrNoRows):
 		return 0, false, err
 	}
+	existed := err == nil
 	err = tx.QueryRow(ctx, `
 		insert into documents (kind, rig, source_id, title, body, metadata, provenance, content_hash, source_updated_at, synced_at, deleted_at)
 		values ($1,$2,$3,$4,$5,$6,$7,$8,$9,now(),null)
@@ -56,19 +59,107 @@ func (s *Store) UpsertDocument(ctx context.Context, d model.Document, chunks []m
 	if err != nil {
 		return 0, false, err
 	}
-	if _, err := tx.Exec(ctx, `delete from chunks where document_id=$1`, id); err != nil {
+	if err := replaceChunks(ctx, tx, id, existed && oldTitle == d.Title, chunks); err != nil {
 		return 0, false, err
 	}
+	return id, true, tx.Commit(ctx)
+}
+
+// heldChunk is a chunk row a document holds before it is replaced.
+type heldChunk struct {
+	id      int64
+	ordinal int
+	text    string
+}
+
+// replaceChunks makes chunks the whole of document docID's chunks, inside tx.
+// The chunks table is unique on (document, ordinal), so a new row cannot sit
+// beside an old one at its final ordinal. Each new row therefore goes in at a
+// temporary ordinal clear of every old one. Its vectors come from the old row
+// with the same text, when sameTitle, copied before the old rows are deleted
+// (the delete cascades to their vectors). Last, the new rows move to their
+// ordinals. Any failure rolls the whole transaction back.
+func replaceChunks(ctx context.Context, tx pgx.Tx, docID int64, sameTitle bool, chunks []model.Chunk) error {
+	held, err := heldChunks(ctx, tx, docID)
+	if err != nil {
+		return err
+	}
+	// Every ordinal in play lies in [-bound, bound]. A temporary ordinal is
+	// ordinal+shift, which lies in [bound+1, 3*bound+1]: above every old
+	// ordinal and above every target, so neither collides while rows move.
+	bound := 0
+	var oldIDs []int64
+	keep := map[string]int64{} // text -> id of the old row whose vectors a same-text chunk keeps
+	for _, h := range held {
+		bound = max(bound, magnitude(h.ordinal))
+		oldIDs = append(oldIDs, h.id)
+		if _, ok := keep[h.text]; !ok && sameTitle {
+			keep[h.text] = h.id
+		}
+	}
+	for _, c := range chunks {
+		bound = max(bound, magnitude(c.Ordinal))
+	}
+	shift := 2*bound + 1
+
+	var newIDs, keepFrom, keepTo []int64
 	for _, c := range chunks {
 		cp, err := json.Marshal(c.Provenance)
 		if err != nil {
-			return 0, false, err
+			return err
 		}
-		if _, err := tx.Exec(ctx, `insert into chunks (document_id, ordinal, text, provenance) values ($1,$2,$3,$4)`, id, c.Ordinal, c.Text, cp); err != nil {
-			return 0, false, fmt.Errorf("chunk %d: %w", c.Ordinal, err)
+		var nid int64
+		if err := tx.QueryRow(ctx, `insert into chunks (document_id, ordinal, text, provenance) values ($1,$2,$3,$4) returning id`,
+			docID, c.Ordinal+shift, c.Text, cp).Scan(&nid); err != nil {
+			return fmt.Errorf("chunk %d: %w", c.Ordinal, err)
+		}
+		newIDs = append(newIDs, nid)
+		if old, ok := keep[c.Text]; ok {
+			keepFrom = append(keepFrom, old)
+			keepTo = append(keepTo, nid)
 		}
 	}
-	return id, true, tx.Commit(ctx)
+	if len(keepTo) > 0 {
+		if _, err := tx.Exec(ctx, `insert into chunk_embeddings (chunk_id, model, dim, embedding)
+			select n.new_id, e.model, e.dim, e.embedding
+			from unnest($1::bigint[], $2::bigint[]) as n(new_id, old_id)
+			join chunk_embeddings e on e.chunk_id = n.old_id`, keepTo, keepFrom); err != nil {
+			return fmt.Errorf("keep vectors: %w", err)
+		}
+	}
+	if _, err := tx.Exec(ctx, `delete from chunks where id = any($1)`, oldIDs); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `update chunks set ordinal = ordinal - $2 where id = any($1)`, newIDs, shift); err != nil {
+		return err
+	}
+	return nil
+}
+
+// heldChunks lists the chunk rows document docID holds, oldest row first.
+func heldChunks(ctx context.Context, tx pgx.Tx, docID int64) ([]heldChunk, error) {
+	rows, err := tx.Query(ctx, `select id, ordinal, text from chunks where document_id=$1 order by id`, docID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []heldChunk
+	for rows.Next() {
+		var h heldChunk
+		if err := rows.Scan(&h.id, &h.ordinal, &h.text); err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
+
+// magnitude is the absolute value of an ordinal.
+func magnitude(o int) int {
+	if o < 0 {
+		return -o
+	}
+	return o
 }
 
 // Tombstone marks a live document deleted. Its chunks and embeddings stay,

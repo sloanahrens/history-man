@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -304,6 +305,17 @@ func (r Report) judge() Report {
 		if s.FetchFailed > 0 {
 			w = append(w, fmt.Sprintf("%s/%s: %d ids failed to fetch last run (retried next run)", s.Source, s.Rig, s.FetchFailed))
 		}
+	}
+	// A rig no longer configured is never judged, but live documents it still
+	// holds get a warning so a retired root does not sit frozen unnoticed.
+	unconfigured := map[string]int{}
+	for _, s := range r.Sources {
+		if !s.Configured && s.Documents > 0 {
+			unconfigured[s.Rig] += s.Documents
+		}
+	}
+	for _, rig := range slices.Sorted(maps.Keys(unconfigured)) {
+		w = append(w, fmt.Sprintf("%s: unconfigured rig still holds %d documents", rig, unconfigured[rig]))
 	}
 	if r.StaleModelChunks > 0 {
 		if r.oldestPending > PendingMaxAge {

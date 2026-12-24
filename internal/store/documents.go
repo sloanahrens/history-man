@@ -21,17 +21,25 @@ var ErrNotFound = errors.New("not found")
 // moved, a new chunk whose text an old chunk held keeps that chunk's vectors,
 // as long as the title is unchanged: the title is part of the embedding input.
 func (s *Store) UpsertDocument(ctx context.Context, d model.Document, chunks []model.Chunk) (id int64, changed bool, err error) {
+	id, changed, _, _, err = s.UpsertDocumentStats(ctx, d, chunks)
+	return id, changed, err
+}
+
+// UpsertDocumentStats is UpsertDocument, and also reports old, the chunk rows
+// a rewrite replaced, and reused, the new chunks that kept vectors. Both are
+// 0 unless a rewrite kept the title: only then can a chunk keep vectors.
+func (s *Store) UpsertDocumentStats(ctx context.Context, d model.Document, chunks []model.Chunk) (id int64, changed bool, old, reused int, err error) {
 	meta, err := json.Marshal(d.Metadata)
 	if err != nil {
-		return 0, false, err
+		return 0, false, 0, 0, err
 	}
 	prov, err := json.Marshal(d.Provenance)
 	if err != nil {
-		return 0, false, err
+		return 0, false, 0, 0, err
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return 0, false, err
+		return 0, false, 0, 0, err
 	}
 	defer tx.Rollback(ctx)
 	var oldHash, oldTitle string
@@ -42,11 +50,11 @@ func (s *Store) UpsertDocument(ctx context.Context, d model.Document, chunks []m
 	case err == nil && oldHash == d.ContentHash && !deleted:
 		if _, err := tx.Exec(ctx, `update documents set title=$2, metadata=$3, provenance=$4, source_updated_at=$5, synced_at=now() where id=$1`,
 			id, d.Title, meta, prov, d.SourceUpdatedAt); err != nil {
-			return 0, false, err
+			return 0, false, 0, 0, err
 		}
-		return id, false, tx.Commit(ctx)
+		return id, false, 0, 0, tx.Commit(ctx)
 	case err != nil && !errors.Is(err, pgx.ErrNoRows):
-		return 0, false, err
+		return 0, false, 0, 0, err
 	}
 	existed := err == nil
 	err = tx.QueryRow(ctx, `
@@ -57,12 +65,21 @@ func (s *Store) UpsertDocument(ctx context.Context, d model.Document, chunks []m
 		  content_hash=excluded.content_hash, source_updated_at=excluded.source_updated_at, synced_at=now(), deleted_at=null
 		returning id`, d.Kind, d.Rig, d.SourceID, d.Title, d.Body, meta, prov, d.ContentHash, d.SourceUpdatedAt).Scan(&id)
 	if err != nil {
-		return 0, false, err
+		return 0, false, 0, 0, err
 	}
-	if err := replaceChunks(ctx, tx, id, existed && oldTitle == d.Title, chunks); err != nil {
-		return 0, false, err
+	sameTitle := existed && oldTitle == d.Title
+	if sameTitle { // counted before replaceChunks deletes the old rows
+		if err := tx.QueryRow(ctx, `select count(*) from chunks where document_id=$1`, id).Scan(&old); err != nil {
+			return 0, false, 0, 0, err
+		}
 	}
-	return id, true, tx.Commit(ctx)
+	if reused, err = replaceChunks(ctx, tx, id, sameTitle, chunks); err != nil {
+		return 0, false, 0, 0, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, false, 0, 0, err
+	}
+	return id, true, old, reused, nil
 }
 
 // heldChunk is a chunk row a document holds before it is replaced.
@@ -78,11 +95,12 @@ type heldChunk struct {
 // temporary ordinal clear of every old one. Its vectors come from the old row
 // with the same text, when sameTitle, copied before the old rows are deleted
 // (the delete cascades to their vectors). Last, the new rows move to their
-// ordinals. Any failure rolls the whole transaction back.
-func replaceChunks(ctx context.Context, tx pgx.Tx, docID int64, sameTitle bool, chunks []model.Chunk) error {
+// ordinals. It returns how many new chunks kept vectors. Any failure rolls
+// the whole transaction back.
+func replaceChunks(ctx context.Context, tx pgx.Tx, docID int64, sameTitle bool, chunks []model.Chunk) (int, error) {
 	held, err := heldChunks(ctx, tx, docID)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	// Every ordinal in play lies in [-bound, bound]. A temporary ordinal is
 	// ordinal+shift, which lies in [bound+1, 3*bound+1]: above every old
@@ -106,12 +124,12 @@ func replaceChunks(ctx context.Context, tx pgx.Tx, docID int64, sameTitle bool, 
 	for _, c := range chunks {
 		cp, err := json.Marshal(c.Provenance)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		var nid int64
 		if err := tx.QueryRow(ctx, `insert into chunks (document_id, ordinal, text, provenance) values ($1,$2,$3,$4) returning id`,
 			docID, c.Ordinal+shift, c.Text, cp).Scan(&nid); err != nil {
-			return fmt.Errorf("chunk %d: %w", c.Ordinal, err)
+			return 0, fmt.Errorf("chunk %d: %w", c.Ordinal, err)
 		}
 		newIDs = append(newIDs, nid)
 		if old, ok := keep[c.Text]; ok {
@@ -119,21 +137,26 @@ func replaceChunks(ctx context.Context, tx pgx.Tx, docID int64, sameTitle bool, 
 			keepTo = append(keepTo, nid)
 		}
 	}
+	reused := 0
 	if len(keepTo) > 0 {
 		if _, err := tx.Exec(ctx, `insert into chunk_embeddings (chunk_id, model, dim, embedding)
 			select n.new_id, e.model, e.dim, e.embedding
 			from unnest($1::bigint[], $2::bigint[]) as n(new_id, old_id)
 			join chunk_embeddings e on e.chunk_id = n.old_id`, keepTo, keepFrom); err != nil {
-			return fmt.Errorf("keep vectors: %w", err)
+			return 0, fmt.Errorf("keep vectors: %w", err)
+		}
+		// Count chunks holding a vector: an old chunk with none keeps none.
+		if err := tx.QueryRow(ctx, `select count(distinct chunk_id) from chunk_embeddings where chunk_id = any($1)`, keepTo).Scan(&reused); err != nil {
+			return 0, err
 		}
 	}
 	if _, err := tx.Exec(ctx, `delete from chunks where id = any($1)`, oldIDs); err != nil {
-		return err
+		return 0, err
 	}
 	if _, err := tx.Exec(ctx, `update chunks set ordinal = ordinal - $2 where id = any($1)`, newIDs, shift); err != nil {
-		return err
+		return 0, err
 	}
-	return nil
+	return reused, nil
 }
 
 // heldChunks lists the chunk rows document docID holds, oldest row first.

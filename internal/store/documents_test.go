@@ -179,6 +179,59 @@ func TestChangedTitleLeavesEveryChunkWithoutVector(t *testing.T) {
 	}
 }
 
+// A new document and an unchanged hash report 0 and 0; an append reports the old rows and their reuse.
+func TestUpsertDocumentStatsCountsAppendedChunk(t *testing.T) {
+	t.Parallel()
+	s := testdb.New(t)
+	ctx := context.Background()
+	if _, _, old, reused, err := s.UpsertDocumentStats(ctx, doc("gt-1", "h1"), []model.Chunk{{Ordinal: 0, Text: "a"}, {Ordinal: 1, Text: "b"}}); err != nil || old != 0 || reused != 0 {
+		t.Fatalf("new document: old %d reused %d err %v; want 0 0", old, reused, err)
+	}
+	embedAll(t, s, "m1", 1)
+	if _, changed, old, reused, err := s.UpsertDocumentStats(ctx, doc("gt-1", "h1"), nil); err != nil || changed || old != 0 || reused != 0 {
+		t.Fatalf("unchanged hash: changed %v old %d reused %d err %v; want false 0 0", changed, old, reused, err)
+	}
+	if _, changed, old, reused, err := s.UpsertDocumentStats(ctx, doc("gt-1", "h2"), []model.Chunk{{Ordinal: 0, Text: "a"}, {Ordinal: 1, Text: "b"}, {Ordinal: 2, Text: "c"}}); err != nil || !changed || old != 2 || reused != 2 {
+		t.Fatalf("appended chunk: changed %v old %d reused %d err %v; want true 2 2", changed, old, reused, err)
+	}
+}
+
+// A pending old chunk (no vector yet) keeps nothing, so nothing is reused.
+func TestUpsertDocumentStatsCountsOnlyVectorsKept(t *testing.T) {
+	t.Parallel()
+	s := testdb.New(t)
+	ctx := context.Background()
+	if _, _, _, _, err := s.UpsertDocumentStats(ctx, doc("gt-1", "h1"), []model.Chunk{{Ordinal: 0, Text: "a"}, {Ordinal: 1, Text: "b"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, changed, old, reused, err := s.UpsertDocumentStats(ctx, doc("gt-1", "h2"), []model.Chunk{{Ordinal: 0, Text: "a"}, {Ordinal: 1, Text: "b"}, {Ordinal: 2, Text: "c"}}); err != nil || !changed || old != 2 || reused != 0 {
+		t.Fatalf("pending old chunks: changed %v old %d reused %d err %v; want true 2 0", changed, old, reused, err)
+	}
+}
+
+// A changed title and a failed upsert both report 0 and 0.
+func TestUpsertDocumentStatsZeroForChangedTitleAndFailedUpsert(t *testing.T) {
+	t.Parallel()
+	s := testdb.New(t)
+	ctx := context.Background()
+	id, _, err := s.UpsertDocument(ctx, doc("gt-1", "h1"), []model.Chunk{{Ordinal: 0, Text: "a"}, {Ordinal: 1, Text: "b"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	embedAll(t, s, "m1", 1)
+	renamed := doc("gt-1", "h2")
+	renamed.Title = "renamed"
+	if _, changed, old, reused, err := s.UpsertDocumentStats(ctx, renamed, []model.Chunk{{Ordinal: 0, Text: "a"}, {Ordinal: 1, Text: "b"}}); err != nil || !changed || old != 0 || reused != 0 {
+		t.Fatalf("changed title: changed %v old %d reused %d err %v; want true 0 0", changed, old, reused, err)
+	}
+	if _, _, old, reused, err := s.UpsertDocumentStats(ctx, doc("gt-1", "h3"), []model.Chunk{{Ordinal: 0, Text: "c"}, {Ordinal: 0, Text: "d"}}); err == nil || old != 0 || reused != 0 {
+		t.Fatalf("failed upsert: old %d reused %d err %v; want an error and 0 0", old, reused, err)
+	}
+	if n := count(t, s, `select count(*) from chunks where document_id=$1`, id); n != 2 {
+		t.Fatalf("chunk rows after a failed upsert = %d; want the 2 renamed ones", n)
+	}
+}
+
 func TestRemovedChunkLeavesNoRowOrVector(t *testing.T) {
 	t.Parallel()
 	s := testdb.New(t)

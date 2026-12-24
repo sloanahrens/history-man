@@ -55,8 +55,9 @@ type RigReport struct {
 	// storeErr marks Err as a database failure rather than a source one. A
 	// source may fail for one rig and the run carries on; the database is
 	// shared, so its failure fails the run.
-	storeErr bool
-	budget   bool // stopped fetching at the deadline
+	storeErr                bool
+	budget                  bool // stopped fetching at the deadline
+	chunksOld, chunksReused int  // the rewritten documents' chunk counts
 }
 
 type Report struct {
@@ -69,6 +70,10 @@ type Report struct {
 	BudgetReached bool `json:"budget_reached,omitempty"`
 	// Skipped says why the run did nothing (another sync held the lock).
 	Skipped string `json:"skipped,omitempty"`
+	// Changed sums the rigs; ChunksOld and ChunksReused count rewritten chunks.
+	Changed      int `json:"changed"`
+	ChunksOld    int `json:"chunks_old"`
+	ChunksReused int `json:"chunks_reused"`
 }
 
 // past reports whether the run's deadline has passed.
@@ -153,6 +158,11 @@ sources:
 		if ran > 0 && failed == ran {
 			whole = append(whole, fmt.Sprintf("%s failed on every rig (%d); first: %s", src.Name(), ran, first))
 		}
+	}
+	for _, rr := range rep.Rigs {
+		rep.Changed += rr.Changed
+		rep.ChunksOld += rr.chunksOld
+		rep.ChunksReused += rr.chunksReused
 	}
 	// A full run retires the beads of rigs that left the config; narrowed runs don't.
 	if o.Rig == "" && o.Source == "" {
@@ -277,7 +287,7 @@ func syncOne(ctx context.Context, d Deps, src source.Source, root config.Root) R
 		// version forces the re-fetch (the cursor above), and only documents
 		// whose render actually changed get new chunks and new vectors.
 		doc.ContentHash = "p" + PipelineVersion + ":" + doc.ContentHash
-		_, changed, err := d.Store.UpsertDocument(ctx, doc, chunk.Split(doc.Units))
+		_, changed, old, reused, err := d.Store.UpsertDocumentStats(ctx, doc, chunk.Split(doc.Units))
 		if err != nil {
 			// The cursor is not written, so this run's stored ids are fetched
 			// again next run; the upserts are idempotent by hash.
@@ -286,6 +296,7 @@ func syncOne(ctx context.Context, d Deps, src source.Source, root config.Root) R
 		if changed {
 			rr.Changed++
 		}
+		rr.chunksOld, rr.chunksReused = rr.chunksOld+old, rr.chunksReused+reused
 		next.IDs[l.ID] = l.UpdatedAt
 	}
 	for id := range live {

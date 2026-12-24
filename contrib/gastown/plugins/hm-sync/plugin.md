@@ -59,3 +59,11 @@ reindex exits 2 asking to retry.
 
 `run.sh` finds `hm` via `$HM_BIN`, then `PATH`, then `~/go/bin/hm` (where
 `make install` puts it; the daemon's PATH may not include it).
+
+Each run's output ends with one summary line, printed last after `hm status`
+and any messages. `run.sh` removes `$HM_SYNC_STATE_DIR/summary`, sets
+`HM_SUMMARY_FILE` to it for `hm sync`, and prints it if written:
+`hm-sync summary: changed=N embedded=N embed_failed=N old=N reused=N pending=N`
+(plus ` budget_reached`, or `pending=unknown` when the pending read fails;
+`hm-sync summary: skipped` while lock-held). Old and reused count only
+rewritten documents' chunks; an older `hm` writes no file and fails nothing.

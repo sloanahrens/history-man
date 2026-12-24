@@ -7,12 +7,14 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"strings"
 	"time"
 
 	"github.com/sloanahrens/history-man/internal/chunk"
 	"github.com/sloanahrens/history-man/internal/config"
 	"github.com/sloanahrens/history-man/internal/gate"
+	"github.com/sloanahrens/history-man/internal/model"
 	"github.com/sloanahrens/history-man/internal/provider"
 	"github.com/sloanahrens/history-man/internal/source"
 	"github.com/sloanahrens/history-man/internal/store"
@@ -58,9 +60,10 @@ type RigReport struct {
 }
 
 type Report struct {
-	Rigs        []RigReport `json:"rigs"`
-	Embedded    int         `json:"embedded"`
-	EmbedFailed int         `json:"embed_failed"`
+	Rigs              []RigReport `json:"rigs"`
+	Embedded          int         `json:"embedded"`
+	EmbedFailed       int         `json:"embed_failed"`
+	RetiredTombstoned int         `json:"retired_tombstoned"`
 	// BudgetReached says the run stopped at its Deadline with work left;
 	// the next run continues from the cursor. Not an error.
 	BudgetReached bool `json:"budget_reached,omitempty"`
@@ -149,6 +152,13 @@ sources:
 		}
 		if ran > 0 && failed == ran {
 			whole = append(whole, fmt.Sprintf("%s failed on every rig (%d); first: %s", src.Name(), ran, first))
+		}
+	}
+	// A full run retires the beads of rigs that left the config; narrowed runs don't.
+	if o.Rig == "" && o.Source == "" {
+		var err error
+		if rep.RetiredTombstoned, err = retireBeads(ctx, d); err != nil {
+			storeErrs = append(storeErrs, err.Error())
 		}
 	}
 	// Embed before judging the run: documents stored by the rigs that got
@@ -302,6 +312,44 @@ func syncOne(ctx context.Context, d Deps, src source.Source, root config.Root) R
 func (rr RigReport) failStore(what string, err error) RigReport {
 	rr.Err, rr.storeErr = what+": "+err.Error(), true
 	return rr
+}
+
+// retireBeads tombstones a retired rig's bead when a configured rig holds the
+// same id live, the configured copy being the current one. It returns the count.
+func retireBeads(ctx context.Context, d Deps) (int, error) {
+	rigs, err := d.Store.BeadRigs(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("list bead rigs: %w", err)
+	}
+	held, configured := map[string]string{}, map[string]bool{}
+	for _, root := range d.Roots {
+		configured[root.Name] = true
+		ids, err := d.Store.SourceIDs(ctx, model.KindBead, root.Name)
+		if err != nil {
+			return 0, fmt.Errorf("list bead ids of %s: %w", root.Name, err)
+		}
+		maps.Copy(held, ids)
+	}
+	n := 0
+	for _, rig := range rigs {
+		if configured[rig] {
+			continue
+		}
+		ids, err := d.Store.SourceIDs(ctx, model.KindBead, rig)
+		if err != nil {
+			return n, fmt.Errorf("list retired rig %s: %w", rig, err)
+		}
+		for id := range ids {
+			if _, ok := held[id]; !ok {
+				continue
+			}
+			if err := d.Store.Tombstone(ctx, model.KindBead, rig, id); err != nil {
+				return n, fmt.Errorf("tombstone %s under retired rig %s: %w", id, rig, err)
+			}
+			n++
+		}
+	}
+	return n, nil
 }
 
 // EmbedPending embeds every live chunk that lacks a vector for the current

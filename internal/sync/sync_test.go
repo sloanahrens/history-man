@@ -411,6 +411,76 @@ func TestDatabaseErrorOnAnyRigIsAnError(t *testing.T) {
 	}
 }
 
+// retiredRoot syncs "claude" and "gt" (gt-1 and claude-9 open, a doc under
+// claude), then "claude" leaves the config and gt lists only gt-1, closed.
+func retiredRoot(t *testing.T) *env {
+	t.Helper()
+	e := newEnv(t, "claude", "gt")
+	write(t, e.bdDir, "list.json", `[{"id":"gt-1","updated_at":"`+t1+`"},{"id":"claude-9","updated_at":"`+t1+`"}]`)
+	write(t, e.bdDir, "show_gt-1.json", show("gt-1", "Dolt hang", "push hung", t1))
+	write(t, e.bdDir, "show_claude-9.json", show("claude-9", "Other", "x", t1))
+	write(t, e.repo, "docs/a.md", "# A\n\ntext\n")
+	if _, err := e.run(t, hmsync.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	e.deps.Roots = e.deps.Roots[1:]
+	write(t, e.bdDir, "gt/list.json", `[{"id":"gt-1","updated_at":"`+t2+`"}]`)
+	write(t, e.bdDir, "gt/show_gt-1.json", strings.Replace(show("gt-1", "Dolt hang", "push hung", t2), `"status":"open"`, `"status":"closed"`, 1))
+	return e
+}
+
+func TestSyncDropsARetiredRootsBeadHeldElsewhere(t *testing.T) {
+	e := retiredRoot(t)
+	if r, err := e.run(t, hmsync.Options{}); err != nil || r.RetiredTombstoned != 1 {
+		t.Fatalf("err %v; retired tombstoned %d, want 1", err, r.RetiredTombstoned)
+	}
+	if ids := live(t, e.s, model.KindBead, "claude"); len(ids) != 1 || ids["claude-9"] == "" {
+		t.Fatalf("live beads under claude %v; want only claude-9", ids)
+	}
+}
+
+func TestSyncKeepsWhatOnlyARetiredRootHolds(t *testing.T) {
+	e := retiredRoot(t)
+	if _, err := e.run(t, hmsync.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if ids := live(t, e.s, model.KindBead, "claude"); ids["claude-9"] == "" {
+		t.Fatalf("claude-9 held only by claude is not live: %v", ids)
+	}
+	if ids := live(t, e.s, model.KindDoc, "claude"); len(ids) != 1 {
+		t.Fatalf("docs under claude %v; want the one doc kept", ids)
+	}
+}
+
+func TestNarrowedSyncLeavesRetiredRootsAlone(t *testing.T) {
+	for _, o := range []hmsync.Options{{Rig: "gt"}, {Source: "beads"}} {
+		e := retiredRoot(t)
+		if _, err := e.run(t, o); err != nil || len(live(t, e.s, model.KindBead, "claude")) != 2 {
+			t.Fatalf("%+v: err %v; want both claude beads kept", o, err)
+		}
+	}
+}
+
+// Each step of the retire pass that the database can refuse fails the run.
+func TestRetiredRootDatabaseFailuresFailTheRun(t *testing.T) {
+	for _, row := range []struct{ name, sql, step string }{
+		{"rig query", `alter table documents rename column deleted_at to gone_at`, "list bead rigs"},
+		{"listing", `alter table documents rename column content_hash to hash_x`, "list bead ids"},
+		{"tombstone", `alter table documents add constraint no_tombstone check (deleted_at is null)`, "under retired rig claude"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			e := retiredRoot(t)
+			if _, err := e.s.Pool().Exec(context.Background(), row.sql); err != nil {
+				t.Fatal(err)
+			}
+			e.deps.Sources = nil // only the retire pass touches documents
+			if _, err := e.run(t, hmsync.Options{}); err == nil || !strings.Contains(err.Error(), "database") || !strings.Contains(err.Error(), row.step) {
+				t.Fatalf("err %v; want a database error naming %q", err, row.step)
+			}
+		})
+	}
+}
+
 // Bumping PipelineVersion re-processes documents whose source did not
 // change; otherwise the second sync is a no-op.
 func TestPipelineVersionBumpReprocessesUnchangedSources(t *testing.T) {

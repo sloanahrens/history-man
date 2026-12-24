@@ -389,6 +389,45 @@ func TestOldPendingChunksAreAProblem(t *testing.T) {
 	}
 }
 
+// The pending limit follows sync_interval: a run leaves the chunks it could
+// not embed within its budget, and the next run, a sync interval later,
+// embeds them. Ages come from Collect's now, not from sleeping.
+func TestPendingAgeFollowsSyncInterval(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tests := []struct {
+		name        string
+		pending     time.Duration // how long the chunk has waited at now
+		wantProblem bool
+	}{
+		{"90 minutes is a warning under two sync intervals", 90 * time.Minute, false},
+		{"more than two sync intervals is a problem", 2*time.Hour + time.Minute, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			s := testdb.New(t)
+			base := time.Now() // read before the insert, so the chunk's age is at most pending
+			seed(t, s)         // 3 chunks, 2 embedded: 1 pending
+			in := input(s)
+			in.Config.SyncInterval = config.Duration{Duration: time.Hour}
+			r, err := Collect(ctx, in, base.Add(tt.pending))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r.Healthy == tt.wantProblem {
+				t.Fatalf("healthy=%v problems %q warnings %q; want problem=%v", r.Healthy, r.Problems, r.Warnings, tt.wantProblem)
+			}
+			if containsWarning(r.Problems, "unembedded") != tt.wantProblem {
+				t.Fatalf("problems %q; want an unembedded problem=%v", r.Problems, tt.wantProblem)
+			}
+			if containsWarning(r.Warnings, "lack a stub vector") == tt.wantProblem {
+				t.Fatalf("warnings %q; want the pending warning=%v", r.Warnings, !tt.wantProblem)
+			}
+		})
+	}
+}
+
 func containsWarning(ws []string, s string) bool {
 	for _, w := range ws {
 		if strings.Contains(w, s) {

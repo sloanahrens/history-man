@@ -263,7 +263,7 @@ older `hm` lists a dropped id again and the next sync brings the document back.
 
 ## Gastown
 
-`contrib/gastown/` holds the `hm-sync` script plugin (every 15 minutes: `hm sync`, then
+`contrib/gastown/` holds the `hm-sync` script plugin (every 60 minutes: `hm sync`, then
 `hm status` for the receipt; the run fails when the sync fails or on the second unhealthy status in a row, including one caused by a single failing rig) and `deploy.sh`,
 which installs it with a manifest and checks it for drift. See
 `contrib/gastown/README.md`.

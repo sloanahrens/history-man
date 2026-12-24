@@ -1,6 +1,6 @@
 # hm in a gastown town
 
-`plugins/hm-sync/` is a script plugin: every 15 minutes the daemon runs
+`plugins/hm-sync/` is a script plugin: every 60 minutes the daemon runs
 `run.sh`, which runs `hm sync` and then prints `hm status` for the run
 receipt. The run fails — and notifies — when the sync fails (Postgres
 unreachable, embedder down, bd failing on every rig), or on the second

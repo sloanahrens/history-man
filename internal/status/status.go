@@ -67,13 +67,26 @@ type Report struct {
 	Warnings       []string        `json:"warnings,omitempty"` // worth knowing; not unhealthy
 
 	// oldestPending is the age it took OldestUnembeddedAge from; judge turns
-	// it into a problem past PendingMaxAge.
+	// it into a problem past pendingMaxAge.
 	oldestPending time.Duration
+	// pendingMaxAge is the limit oldestPending is judged against: see
+	// pendingLimit. Collect sets it from the configured sync interval.
+	pendingMaxAge time.Duration
 }
 
-// PendingMaxAge is how long a chunk may wait for its vector before status
-// calls it a problem: the embedder is down, or sync is starved by queries.
+// PendingMaxAge is the floor on how long a chunk may wait for its vector
+// before status calls it a problem: the embedder is down, or sync is starved
+// by queries. The limit is the larger of this and twice sync_interval, since
+// a run embeds what it can within its budget and the next run finishes the
+// rest; see pendingLimit.
 const PendingMaxAge = 30 * time.Minute
+
+// pendingLimit is the age past which pending chunks are a problem: the
+// larger of PendingMaxAge and twice the sync interval, the same multiple a
+// source uses to read stale.
+func pendingLimit(syncInterval time.Duration) time.Duration {
+	return max(PendingMaxAge, 2*syncInterval)
+}
 
 // Input is what Collect reads. Store is nil when the database could not be
 // opened; DBErr then says why. Model is the current embedder's own name
@@ -94,7 +107,8 @@ type Input struct {
 // is the report's job — only for a database that answers and then errors
 // mid-report, which the CLI treats as an execution error (exit 2).
 func Collect(ctx context.Context, in Input, now time.Time) (Report, error) {
-	r := Report{CurrentModel: in.Model, Embedded: map[string]int{}}
+	r := Report{CurrentModel: in.Model, Embedded: map[string]int{},
+		pendingMaxAge: pendingLimit(in.Config.SyncInterval.Duration)}
 	r.Embed = health.Check(ctx, in.Client, in.Config.Embed)
 	r.Rerank, r.RerankFallback = health.CheckRerank(ctx, in.Client, in.Config.Rerank)
 	var err error
@@ -318,7 +332,7 @@ func (r Report) judge() Report {
 		w = append(w, fmt.Sprintf("%s: unconfigured rig still holds %d documents", rig, unconfigured[rig]))
 	}
 	if r.StaleModelChunks > 0 {
-		if r.oldestPending > PendingMaxAge {
+		if r.oldestPending > r.pendingMaxAge {
 			p = append(p, fmt.Sprintf("%d chunks unembedded for %s (embedder down, or sync starved by queries)", r.StaleModelChunks, r.OldestUnembeddedAge))
 		} else {
 			w = append(w, fmt.Sprintf("%d chunks lack a %s vector (embedded by the next sync)", r.StaleModelChunks, r.CurrentModel))

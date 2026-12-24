@@ -214,6 +214,11 @@ func syncOne(ctx context.Context, d Deps, src source.Source, root config.Root) R
 	// document was deleted; refuse rather than tombstone the rig.
 	if len(listing) == 0 && len(live) > 0 {
 		rr.Err = fmt.Sprintf("empty listing but %d live documents; refusing to tombstone them all", len(live))
+		if ex, ok := src.(source.Explainer); ok {
+			if why := ex.Explain(root); why != "" {
+				rr.Err += ": " + why
+			}
+		}
 		return rr
 	}
 

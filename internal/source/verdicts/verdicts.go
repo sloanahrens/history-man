@@ -43,9 +43,14 @@ type Verdicts struct {
 	// id a listing omits is tombstoned.
 	BD string
 
-	mu    sync.Mutex
-	cache map[string]map[string]*verdict     // git dir → source id → git-note verdict
-	notes map[string]map[string]*noteVerdict // git dir → source id → bead-note verdict
+	mu     sync.Mutex
+	cache  map[string]map[string]*verdict     // git dir → source id → git-note verdict
+	notes  map[string]map[string]*noteVerdict // git dir → source id → bead-note verdict
+	counts map[string]listCounts              // git dir → what the last listing read
+}
+
+type listCounts struct {
+	beadsListed, beadsWithNotes, beadsWithReview int
 }
 
 func (*Verdicts) Name() string     { return "verdicts" }
@@ -144,6 +149,19 @@ func (v *Verdicts) List(ctx context.Context, root config.Root) ([]source.Listing
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil
+}
+
+// Explain reports the last listing of root as counts, never note text.
+func (v *Verdicts) Explain(root config.Root) string {
+	v.mu.Lock()
+	c, ok := v.counts[root.GitDir]
+	gitNotes := len(v.cache[root.GitDir])
+	v.mu.Unlock()
+	if !ok {
+		return ""
+	}
+	return fmt.Sprintf("%d beads listed, %d with notes, %d with review blocks, %d git-note verdicts",
+		c.beadsListed, c.beadsWithNotes, c.beadsWithReview, gitNotes)
 }
 
 // notedReview is the git-note verdict holding the same review as a bead block

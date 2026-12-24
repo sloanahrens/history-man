@@ -621,3 +621,28 @@ func TestVerdictsBDUsesRigRootForARootStyleRig(t *testing.T) {
 		t.Fatalf("an unreadable listing must name %s: %v", rigRoot, err)
 	}
 }
+
+// A root whose beads carry no notes is explained with the number bd listed and
+// zero with notes, never note text.
+func TestVerdictsExplainCountsBeadsWithoutNotes(t *testing.T) {
+	r := newRepo(t)
+	r.commit("c")
+	v := &Verdicts{BD: fakeBD(t,
+		beadRow{ID: "gt-a", UpdatedAt: "2026-10-02T00:00:00Z"},
+		beadRow{ID: "gt-b", UpdatedAt: "2026-10-02T00:00:00Z"},
+	)}
+	if got := (&Verdicts{}).Explain(r.root()); got != "" {
+		t.Fatalf("Explain before a listing = %q, want empty", got)
+	}
+	ids(t, v, r.root())
+	want := "2 beads listed, 0 with notes, 0 with review blocks, 0 git-note verdicts"
+	if got := v.Explain(r.root()); got != want {
+		t.Fatalf("Explain = %q, want %q", got, want)
+	}
+	r.note(r.commit("d"), fixture(t, "single.json"))
+	v.BD = fakeBD(t, beadRow{ID: "gt-plain", Notes: "rework notes, no block"}, beadNotes(t, "gt-xiw7o", "2026-10-02T22:01:24Z"))
+	ids(t, v, r.root())
+	if got := v.Explain(r.root()); got != "2 beads listed, 2 with notes, 1 with review blocks, 1 git-note verdicts" {
+		t.Fatalf("Explain = %q", got)
+	}
+}

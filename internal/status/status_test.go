@@ -109,6 +109,53 @@ func TestUnconfiguredRigIsReportedNotJudged(t *testing.T) {
 	}
 }
 
+// A rig no longer configured still holding live documents warns with the rig
+// and the count summed over its sources; a cursor with no documents does not.
+func TestStatusNamesAnUnconfiguredRig(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	doc := func(s *store.Store, kind model.Kind, rig, id string) {
+		t.Helper()
+		d := model.Document{Kind: kind, Rig: rig, SourceID: id, Title: "t", Body: "b", ContentHash: "h"}
+		if _, _, err := s.UpsertDocument(ctx, d, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tests := []struct {
+		name  string
+		setup func(t *testing.T, s *store.Store)
+		rig   string
+		want  string // warning substring; empty means the rig must not be named
+	}{
+		{"documents warn with the rig and summed count", func(t *testing.T, s *store.Store) {
+			doc(s, model.KindBead, ".claude", "c-1")
+			doc(s, model.KindBead, ".claude", "c-2")
+			doc(s, model.KindDoc, ".claude", "d-1")
+		}, ".claude", ".claude: unconfigured rig still holds 3 documents"},
+		{"a cursor with no documents gains no warning", func(t *testing.T, s *store.Store) {
+			if err := s.PutCursor(ctx, "beads", "frozen", store.Cursor{RanAt: time.Now()}); err != nil {
+				t.Fatal(err)
+			}
+		}, "frozen", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			s := testdb.New(t)
+			tt.setup(t, s)
+			r, err := Collect(ctx, input(s), time.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := strings.Join(r.Warnings, "|")
+			if !r.Healthy || (tt.want != "" && !containsWarning(r.Warnings, tt.want)) ||
+				(tt.want == "" && strings.Contains(got, tt.rig)) {
+				t.Fatalf("healthy=%v warnings %q problems %q; want %q", r.Healthy, got, r.Problems, tt.want)
+			}
+		})
+	}
+}
+
 // A tracker-only root has no git directory: a git-reading source gets no
 // configured row there and one warning saying why, while the bead row is
 // judged. A stored row for the pair is shown unconfigured, never judged.

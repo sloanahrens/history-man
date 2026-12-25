@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -198,7 +199,69 @@ func TestEvalRecordReleasesSyncLock(t *testing.T) {
 	if code := Run(cmd, &out, &errb); code != 0 {
 		t.Fatalf("want exit 0\n%s", failure(cmd, code, &out, &errb))
 	}
+	b, err := os.ReadFile(rec)
+	lines := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+	var got evalRecord
+	if err != nil || len(lines) != 1 || json.Unmarshal([]byte(lines[0]), &got) != nil || got.Cases != 1 {
+		t.Fatalf("record %q (%v): want one line with cases 1\n%s", b, err, failure(cmd, 0, &out, &errb))
+	}
 	if s := lockState(); s != "free" {
 		t.Fatalf("hm %s exited 0 but the sync lock is %s; want free\nstderr: %s", strings.Join(cmd, " "), s, errb.String())
 	}
+}
+
+// fakeLocker stands in for *store.Store, so the lock take runs without a database.
+// It takes the lock when free, reports it held otherwise, or fails with err.
+type fakeLocker struct {
+	free     bool
+	err      error
+	key      int64
+	released int
+}
+
+func (f *fakeLocker) TryLock(_ context.Context, key int64) (func(), bool, error) {
+	f.key = key
+	if f.err != nil {
+		return nil, false, f.err
+	}
+	if !f.free {
+		return nil, false, nil
+	}
+	return func() { f.released++ }, true, nil
+}
+
+// takeRecordLock exits 2 naming the sync lock on a database error, exits 3 when the
+// lock is held, and returns a release that frees the lock when it is taken.
+func TestEvalRecordLockErrorAndHeldExit(t *testing.T) {
+	t.Parallel()
+	t.Run("database error exits 2", func(t *testing.T) {
+		t.Parallel()
+		f := &fakeLocker{err: errors.New("connection refused")}
+		release, err := takeRecordLock(context.Background(), f)
+		var ee ExitError
+		if release != nil || !errors.As(err, &ee) || ee.Code != 2 || !strings.Contains(err.Error(), "sync lock") || !strings.Contains(err.Error(), "connection refused") {
+			t.Fatalf("release %v, err %v; want exit 2 naming the sync lock and the database error", release != nil, err)
+		}
+	})
+	t.Run("held exits 3", func(t *testing.T) {
+		t.Parallel()
+		f := &fakeLocker{}
+		release, err := takeRecordLock(context.Background(), f)
+		var ee ExitError
+		if release != nil || !errors.As(err, &ee) || ee.Code != 3 || !strings.Contains(err.Error(), "sync or reindex") {
+			t.Fatalf("release %v, err %v; want exit 3 naming the running sync or reindex", release != nil, err)
+		}
+	})
+	t.Run("free takes store.SyncLock and releases it", func(t *testing.T) {
+		t.Parallel()
+		f := &fakeLocker{free: true}
+		release, err := takeRecordLock(context.Background(), f)
+		if err != nil || release == nil || f.key != store.SyncLock {
+			t.Fatalf("release %v, err %v, key %#x; want a release for store.SyncLock", release != nil, err, f.key)
+		}
+		release()
+		if f.released != 1 {
+			t.Fatalf("released %d times; want 1", f.released)
+		}
+	})
 }

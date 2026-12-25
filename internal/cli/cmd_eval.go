@@ -88,6 +88,7 @@ func cmdEval(ctx context.Context, args []string, out *Output) error {
 		}
 	}
 	var res eval.Result
+	// A --record run with a baseline was refused above with exit 2, so this switch never sees --record.
 	switch *baseline {
 	case "":
 		if res, err = runEval(ctx, cases, *k, *record); err != nil {
@@ -131,6 +132,24 @@ func cmdEval(ctx context.Context, args []string, out *Output) error {
 	return err
 }
 
+// recordLocker is the part of *store.Store that takes the sync lock.
+type recordLocker interface {
+	TryLock(ctx context.Context, key int64) (release func(), ok bool, err error)
+}
+
+// takeRecordLock takes store.SyncLock for a --record run and returns its
+// release. A database error exits 2; a held lock exits 3, and the run writes nothing.
+func takeRecordLock(ctx context.Context, l recordLocker) (func(), error) {
+	release, held, err := l.TryLock(ctx, store.SyncLock)
+	if err != nil {
+		return nil, ExitError{2, fmt.Errorf("sync lock: %w", err)}
+	}
+	if !held {
+		return nil, ExitError{3, errors.New("another hm sync or reindex is running; --record wrote nothing, retry when it finishes")}
+	}
+	return release, nil
+}
+
 // runEval scores cases with hm. With record set, it holds the sync lock from
 // before the first query until the line is written, and opens the file under
 // the lock, so a run that cannot take the lock creates no file.
@@ -143,12 +162,9 @@ func runEval(ctx context.Context, cases []eval.Case, k int, record string) (eval
 	defer d.store.Close()
 	var rec *os.File
 	if record != "" {
-		release, held, err := d.store.TryLock(ctx, store.SyncLock)
+		release, err := takeRecordLock(ctx, d.store)
 		if err != nil {
-			return eval.Result{}, ExitError{2, fmt.Errorf("sync lock: %w", err)}
-		}
-		if !held {
-			return eval.Result{}, ExitError{3, errors.New("another hm sync or reindex is running; --record wrote nothing, retry when it finishes")}
+			return eval.Result{}, err
 		}
 		defer release()
 		if rec, err = os.OpenFile(record, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err != nil {

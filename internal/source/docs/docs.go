@@ -45,12 +45,17 @@ func (d Docs) match(rel string) bool {
 
 func (d Docs) List(_ context.Context, root config.Root) ([]source.Listing, error) {
 	var out []source.Listing
-	err := filepath.WalkDir(root.Path, func(p string, e fs.DirEntry, err error) error {
+	err := filepath.WalkDir(root.Path, d.walkFunc(root, &out))
+	return out, err
+}
+
+func (d Docs) walkFunc(root config.Root, out *[]source.Listing) fs.WalkDirFunc {
+	return func(p string, e fs.DirEntry, err error) error {
 		if err != nil {
 			if p == root.Path {
 				return err // no root means no listing, not an empty one
 			}
-			return nil // unreadable subtree: skip, never abort the rig
+			return unreadable(p, err)
 		}
 		if e.IsDir() {
 			if e.Name() == ".git" || e.Name() == "node_modules" || e.Name() == ".worktrees" {
@@ -65,12 +70,18 @@ func (d Docs) List(_ context.Context, root config.Root) ([]source.Listing, error
 		}
 		info, err := e.Info()
 		if err != nil {
-			return nil
+			return unreadable(p, err)
 		}
-		out = append(out, source.Listing{ID: rel, UpdatedAt: info.ModTime().UTC()})
+		*out = append(*out, source.Listing{ID: rel, UpdatedAt: info.ModTime().UTC()})
 		return nil
-	})
-	return out, err
+	}
+}
+
+func unreadable(p string, err error) error {
+	if os.IsNotExist(err) {
+		return nil
+	}
+	return &fs.PathError{Op: "read", Path: p, Err: err}
 }
 
 func headCommit(dir string) string {

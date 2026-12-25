@@ -2,12 +2,16 @@ package docs
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/sloanahrens/history-man/internal/config"
+	"github.com/sloanahrens/history-man/internal/source"
 )
 
 func fixture(t *testing.T) config.Root {
@@ -104,5 +108,34 @@ func TestFetchSectionsAndProvenance(t *testing.T) {
 	}
 	if doc.Metadata.Paths[0] != "docs/specs/a.md" {
 		t.Fatalf("metadata %+v", doc.Metadata)
+	}
+}
+
+type infoFails struct {
+	fs.DirEntry
+	err error
+}
+
+func (infoFails) IsDir() bool                  { return false }
+func (e infoFails) Info() (fs.FileInfo, error) { return nil, e.err }
+
+func TestWalkFuncFailsUnreadablePathsBelowRoot(t *testing.T) {
+	t.Parallel()
+	root := config.Root{Path: t.TempDir()}
+	file := filepath.Join(root.Path, "docs", "a.md")
+	for _, r := range []struct {
+		name, path string
+		entry      fs.DirEntry
+		err, want  error // want nil: the path is skipped
+	}{
+		{"permission", file, nil, &fs.PathError{Op: "open", Path: file, Err: fs.ErrPermission}, fs.ErrPermission},
+		{"removed", file, nil, &fs.PathError{Op: "open", Path: file, Err: fs.ErrNotExist}, nil},
+		{"info", file, infoFails{err: fs.ErrPermission}, nil, fs.ErrPermission},
+	} {
+		var out []source.Listing
+		err := Docs{Globs: []string{"docs/**/*.md"}}.walkFunc(root, &out)(r.path, r.entry, r.err)
+		if r.want == nil && err != nil || r.want != nil && (!errors.Is(err, r.want) || !strings.Contains(err.Error(), r.path)) {
+			t.Fatalf("%s: got %v, want %v naming %s", r.name, err, r.want, r.path)
+		}
 	}
 }

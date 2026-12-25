@@ -2,7 +2,10 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +14,7 @@ import (
 
 	"github.com/sloanahrens/history-man/internal/eval"
 	"github.com/sloanahrens/history-man/internal/provider"
+	"github.com/sloanahrens/history-man/internal/store"
 )
 
 // Each run appends one line with the seven fields, and a second run adds a second line.
@@ -123,4 +127,141 @@ func TestEvalRecordCountsRerankerCalls(t *testing.T) {
 			t.Fatalf("%s: got %+v, want %+v", tc.name, got, want)
 		}
 	}
+}
+
+// lockState says whether store.SyncLock is free, for a failure message.
+func lockState() string {
+	d, err := loadDeps(context.Background())
+	if err != nil {
+		return "unknown: " + err.Error()
+	}
+	defer d.store.Close()
+	release, ok, err := d.store.TryLock(context.Background(), store.SyncLock)
+	switch {
+	case err != nil:
+		return "unknown: " + err.Error()
+	case !ok:
+		return "held"
+	}
+	release()
+	return "free"
+}
+
+// failure words a lock test's failed command with its exit, stderr and the lock state.
+func failure(cmd []string, code int, out, errb *bytes.Buffer) string {
+	return fmt.Sprintf("hm %s: exit %d\nstderr: %s\nstdout: %s\nsync lock: %s", strings.Join(cmd, " "), code, errb, out, lockState())
+}
+
+// With another session holding the sync lock, --record exits 3 and names the
+// running sync or reindex, and the record file is not created: no run starts.
+// A sync started meanwhile reports skipped, as it does beside another sync.
+func TestEvalRecordLockHeldExits3(t *testing.T) {
+	seeded(t)
+	d, err := loadDeps(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.store.Close()
+	release, ok, err := d.store.TryLock(context.Background(), store.SyncLock)
+	if err != nil || !ok {
+		t.Fatalf("take store.SyncLock for the test: held %v, error %v; want free and taken", ok, err)
+	}
+	defer release()
+	rec := filepath.Join(t.TempDir(), "rec.jsonl")
+	cmd := []string{"eval", "--builtin", "--record", rec}
+	var out, errb bytes.Buffer
+	if code := Run(cmd, &out, &errb); code != 3 || !strings.Contains(errb.String(), "sync or reindex") {
+		t.Fatalf("want exit 3 naming the sync or reindex\n%s", failure(cmd, code, &out, &errb))
+	}
+	if _, err := os.Stat(rec); !os.IsNotExist(err) {
+		t.Fatalf("record file: %v; want none created\n%s", err, failure(cmd, 3, &out, &errb))
+	}
+	cmd = []string{"sync", "--json"}
+	out.Reset()
+	errb.Reset()
+	if code := Run(cmd, &out, &errb); code != 0 || !strings.Contains(out.String(), `"skipped": "another hm sync or reindex is running"`) {
+		t.Fatalf("want exit 0 reporting skipped while the lock is held\n%s", failure(cmd, code, &out, &errb))
+	}
+}
+
+// A successful --record run releases the sync lock, so another session can take it.
+// It scores its own golden file of query cases: the built-in set has change cases
+// for rig gastown, which the test town does not have.
+func TestEvalRecordReleasesSyncLock(t *testing.T) {
+	seeded(t)
+	golden := filepath.Join(t.TempDir(), "g.jsonl")
+	if err := os.WriteFile(golden, []byte("{\"query\":\"dolt hang\",\"expected\":[\"gt-1\"]}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rec := filepath.Join(t.TempDir(), "rec.jsonl")
+	cmd := []string{"eval", "--golden", golden, "--record", rec}
+	var out, errb bytes.Buffer
+	if code := Run(cmd, &out, &errb); code != 0 {
+		t.Fatalf("want exit 0\n%s", failure(cmd, code, &out, &errb))
+	}
+	b, err := os.ReadFile(rec)
+	lines := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+	var got evalRecord
+	if err != nil || len(lines) != 1 || json.Unmarshal([]byte(lines[0]), &got) != nil || got.Cases != 1 {
+		t.Fatalf("record %q (%v): want one line with cases 1\n%s", b, err, failure(cmd, 0, &out, &errb))
+	}
+	if s := lockState(); s != "free" {
+		t.Fatalf("hm %s exited 0 but the sync lock is %s; want free\nstderr: %s", strings.Join(cmd, " "), s, errb.String())
+	}
+}
+
+// fakeLocker stands in for *store.Store, so the lock take runs without a database.
+// It takes the lock when free, reports it held otherwise, or fails with err.
+type fakeLocker struct {
+	free     bool
+	err      error
+	key      int64
+	released int
+}
+
+func (f *fakeLocker) TryLock(_ context.Context, key int64) (func(), bool, error) {
+	f.key = key
+	if f.err != nil {
+		return nil, false, f.err
+	}
+	if !f.free {
+		return nil, false, nil
+	}
+	return func() { f.released++ }, true, nil
+}
+
+// takeRecordLock exits 2 naming the sync lock on a database error, exits 3 when the
+// lock is held, and returns a release that frees the lock when it is taken.
+func TestEvalRecordLockErrorAndHeldExit(t *testing.T) {
+	t.Parallel()
+	t.Run("database error exits 2", func(t *testing.T) {
+		t.Parallel()
+		f := &fakeLocker{err: errors.New("connection refused")}
+		release, err := takeRecordLock(context.Background(), f)
+		var ee ExitError
+		if release != nil || !errors.As(err, &ee) || ee.Code != 2 || !strings.Contains(err.Error(), "sync lock") || !strings.Contains(err.Error(), "connection refused") {
+			t.Fatalf("release %v, err %v; want exit 2 naming the sync lock and the database error", release != nil, err)
+		}
+	})
+	t.Run("held exits 3", func(t *testing.T) {
+		t.Parallel()
+		f := &fakeLocker{}
+		release, err := takeRecordLock(context.Background(), f)
+		var ee ExitError
+		if release != nil || !errors.As(err, &ee) || ee.Code != 3 || !strings.Contains(err.Error(), "sync or reindex") {
+			t.Fatalf("release %v, err %v; want exit 3 naming the running sync or reindex", release != nil, err)
+		}
+	})
+	t.Run("free takes store.SyncLock and releases it", func(t *testing.T) {
+		t.Parallel()
+		f := &fakeLocker{free: true}
+		release, err := takeRecordLock(context.Background(), f)
+		if err != nil || release == nil || f.key != store.SyncLock {
+			t.Fatalf("release %v, err %v, key %#x; want a release for store.SyncLock", release != nil, err, f.key)
+		}
+		release()
+		if f.released != 1 {
+			t.Fatalf("released %d times; want 1", f.released)
+		}
+	})
 }

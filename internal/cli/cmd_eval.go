@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/sloanahrens/history-man/internal/eval"
 	"github.com/sloanahrens/history-man/internal/provider"
 	"github.com/sloanahrens/history-man/internal/source/beads"
+	"github.com/sloanahrens/history-man/internal/store"
 )
 
 func init() { Register("eval", cmdEval) }
@@ -27,7 +29,8 @@ func init() { Register("eval", cmdEval) }
 // unreadable or malformed, or a query fails. --builtin scores the golden cases
 // embedded in the binary. --baseline bd scores the query cases through keyword
 // `bd search` instead of hm (see eval.Baseline). --record appends one JSON line
-// about the run to the file (see evalRecord).
+// about the run to the file (see evalRecord), and holds the sync lock for the
+// run: exit 3 when a sync or reindex is running.
 func cmdEval(ctx context.Context, args []string, out *Output) error {
 	fs := flag.NewFlagSet("eval", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -79,20 +82,16 @@ func cmdEval(ctx context.Context, args []string, out *Output) error {
 		}
 		return runScrubCompare(ctx, cases, *k, out)
 	}
-	// Opened first, so an unwritable path fails before the run. A failed run leaves it empty.
-	var rec *os.File
 	if *record != "" {
-		if rec, err = os.OpenFile(*record, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err != nil {
+		if err := checkRecordPath(*record); err != nil {
 			return ExitError{2, fmt.Errorf("--record: %w", err)}
 		}
-		defer rec.Close() // writeRecord closes it on success; this covers the failed runs
 	}
-	start := time.Now()
 	var res eval.Result
-	var rr provider.Reranker
+	// A --record run with a baseline was refused above with exit 2, so this switch never sees --record.
 	switch *baseline {
 	case "":
-		if res, rr, err = runEval(ctx, cases, *k); err != nil {
+		if res, err = runEval(ctx, cases, *k, *record); err != nil {
 			return err
 		}
 	case "bd":
@@ -109,11 +108,6 @@ func cmdEval(ctx context.Context, args []string, out *Output) error {
 		}
 	default:
 		return ExitError{2, fmt.Errorf("--baseline %q: the only baseline is bd", *baseline)}
-	}
-	if rec != nil {
-		if err := writeRecord(rec, newEvalRecord(start, time.Now(), res, rr)); err != nil {
-			return ExitError{2, fmt.Errorf("--record: %w", err)}
-		}
 	}
 	if out.JSON {
 		return out.Print(res)
@@ -138,23 +132,72 @@ func cmdEval(ctx context.Context, args []string, out *Output) error {
 	return err
 }
 
-// runEval scores cases with hm and returns the reranker it used, so the record
-// can read the calls it answered.
-func runEval(ctx context.Context, cases []eval.Case, k int) (eval.Result, provider.Reranker, error) {
+// recordLocker is the part of *store.Store that takes the sync lock.
+type recordLocker interface {
+	TryLock(ctx context.Context, key int64) (release func(), ok bool, err error)
+}
+
+// takeRecordLock takes store.SyncLock for a --record run and returns its
+// release. A database error exits 2; a held lock exits 3, and the run writes nothing.
+func takeRecordLock(ctx context.Context, l recordLocker) (func(), error) {
+	release, held, err := l.TryLock(ctx, store.SyncLock)
+	if err != nil {
+		return nil, ExitError{2, fmt.Errorf("sync lock: %w", err)}
+	}
+	if !held {
+		return nil, ExitError{3, errors.New("another hm sync or reindex is running; --record wrote nothing, retry when it finishes")}
+	}
+	return release, nil
+}
+
+// runEval scores cases with hm. With record set, it holds the sync lock from
+// before the first query until the line is written, and opens the file under
+// the lock, so a run that cannot take the lock creates no file.
+func runEval(ctx context.Context, cases []eval.Case, k int, record string) (eval.Result, error) {
+	start := time.Now()
 	d, err := loadDeps(ctx)
 	if err != nil {
-		return eval.Result{}, nil, err
+		return eval.Result{}, err
 	}
 	defer d.store.Close()
+	var rec *os.File
+	if record != "" {
+		release, err := takeRecordLock(ctx, d.store)
+		if err != nil {
+			return eval.Result{}, err
+		}
+		defer release()
+		if rec, err = os.OpenFile(record, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err != nil {
+			return eval.Result{}, ExitError{2, fmt.Errorf("--record: %w", err)}
+		}
+		defer rec.Close() // writeRecord closes it on success; this covers the failed runs
+	}
 	rr, err := d.reranker()
 	if err != nil {
-		return eval.Result{}, nil, err
+		return eval.Result{}, err
 	}
 	res, err := eval.Run(ctx, d.queryDeps(rr), cases, k, readChange(d.roots))
 	if err != nil {
-		return eval.Result{}, nil, ExitError{2, err}
+		return eval.Result{}, ExitError{2, err}
 	}
-	return res, rr, nil
+	if rec != nil {
+		if err := writeRecord(rec, newEvalRecord(start, time.Now(), res, rr)); err != nil {
+			return eval.Result{}, ExitError{2, fmt.Errorf("--record: %w", err)}
+		}
+	}
+	return res, nil
+}
+
+// checkRecordPath refuses a --record path a run could not append to, without
+// creating it: the file is made only once the sync lock is held.
+func checkRecordPath(path string) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+	if os.IsNotExist(err) {
+		_, err = os.Stat(filepath.Dir(path))
+	} else if err == nil {
+		err = f.Close()
+	}
+	return err
 }
 
 // evalRecord is one line of the --record file: a run's figures, for a job that

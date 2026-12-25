@@ -62,6 +62,11 @@ e >/dev/null || fail "hm-eval deploy from a clean checkout on origin/main"
 grep -q "\"plugin.md\": \"$(shasum -a 256 "$edst/plugin.md" | cut -d' ' -f1)\"" "$edst/.hm-manifest.json" || fail "hm-eval manifest must record plugin.md"
 ! grep -q run.sh "$edst/.hm-manifest.json" || fail "hm-eval manifest must not list run.sh"
 [ "$(d --check | grep -c '^in-sync')" -eq 2 ] || fail "hm-eval deploy must leave hm-sync in sync"
+# a fresh town, named directly: hm-eval lands at <dir>/plugins/hm-eval/, never elsewhere
+t2="$tmp/town2"; mkdir -p "$t2"
+"$repo/contrib/gastown/deploy.sh" --plugin hm-eval --town "$t2" >/dev/null || fail "hm-eval --town <dir> deploy"
+[ -f "$t2/plugins/hm-eval/plugin.md" ] || fail "--plugin hm-eval --town <dir> must write <dir>/plugins/hm-eval/plugin.md"
+[ ! -e "$t2/plugins/hm-sync" ] || fail "--plugin hm-eval must not install hm-sync"
 snap() { find "$town" -type f | sort | xargs shasum -a 256; }
 before=$(snap)
 for bad in hm-bogus ../hm-sync ""; do d --plugin "$bad" >/dev/null 2>&1; [ $? -eq 2 ] || fail "--plugin '$bad' must exit 2"; done

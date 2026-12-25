@@ -3,6 +3,7 @@ package eval
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"testing"
@@ -50,17 +51,48 @@ func unreachable(cases []internaleval.Case) []string {
 	return msgs
 }
 
+// goldenRigMessages parses golden JSONL from r and returns the rig-rule
+// messages for its cases. A parse that yields no case is an error, so an
+// empty file cannot pass as clean.
+func goldenRigMessages(r io.Reader, name string) ([]string, error) {
+	cases, err := internaleval.Parse(r, name)
+	if err != nil {
+		return nil, err
+	}
+	if len(cases) == 0 {
+		return nil, fmt.Errorf("%s holds no cases", name)
+	}
+	return unreachable(cases), nil
+}
+
 func TestBuiltinGoldenNamesReachableRigs(t *testing.T) {
 	t.Parallel()
-	cases, err := internaleval.Parse(bytes.NewReader(Golden()), "builtin golden.jsonl")
+	msgs, err := goldenRigMessages(bytes.NewReader(Golden()), "builtin golden.jsonl")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cases) == 0 {
-		t.Fatal("embedded golden.jsonl holds no cases")
-	}
-	for _, msg := range unreachable(cases) {
+	for _, msg := range msgs {
 		t.Error(msg)
+	}
+}
+
+func TestGoldenRigCheckRejectsEmptyParse(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"no cases", "# only a comment\n", "empty.jsonl holds no cases"},
+		{"bad json", "{not json}\n", "empty.jsonl:1:"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := goldenRigMessages(strings.NewReader(tc.in), "empty.jsonl")
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want %q", err, tc.want)
+			}
+		})
 	}
 }
 

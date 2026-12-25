@@ -1,7 +1,7 @@
 # hm eval golden file — one JSON object per line: {"query": "...", "expected": ["rig:id", ...], "filters": {...}}
-# Authored 2026-09-29 against the first full-town sync (2011 beads, 367 docs). Queries are
-# phrased as a person would ask, not copied from titles. Ids are rig-qualified; ~/.claude's
-# rig name is ".claude"; a .claude doc needs the case's rig filter and .claude beads are in claude-beads. Filters: rig, kind, status, label, path, type, priority.
+# Authored 2026-09-29 against the first full-town sync (2011 beads, 367 docs). Queries are phrased as a person would
+# ask, not copied from titles. Ids are rig-qualified; ~/.claude's rig name is ".claude". Filters: rig, kind, status,
+# label, path, type, priority. A .claude doc needs the case's rig filter and .claude beads are in claude-beads.
 {"query": "nudge interrupts an agent that is in the middle of a tool call", "expected": ["gastown:gt-cyyg"]}
 {"query": "local ollama polecats run with no hooks or guards at all", "expected": ["gastown:gt-be0z"]}
 {"query": "dog reaper closed a hundred durable agent beads", "expected": ["gastown:gt-2qzr"]}

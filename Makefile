@@ -26,7 +26,7 @@ test-contrib:
 	bash scripts/eval_compare_test.sh
 lint:
 	go vet ./...
-	@test -z "$$(gofmt -l . | tee /dev/stderr)"
+	@out="$$(gofmt -l . 2>&1)" && test -z "$$out" || { echo "$$out"; exit 1; }
 	shellcheck -S warning $$(git ls-files '*.sh')
 # The landing gate's command, kept in step with gate.yml by internal/ci.
 gate: lint test

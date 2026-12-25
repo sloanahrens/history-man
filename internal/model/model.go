@@ -70,6 +70,7 @@ type Chunk struct {
 
 type Filter struct {
 	Rigs, Kinds, Statuses, Labels, Paths, Types []string
+	DocRigs                                     []string // when non-empty, keeps only docs whose rig is listed
 	Priority                                    *int
 	Since, Until                                *time.Time
 	IncludeDeleted                              bool

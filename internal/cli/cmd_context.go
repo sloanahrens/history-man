@@ -101,7 +101,7 @@ func cmdContext(ctx context.Context, args []string, out *Output) error {
 	}
 	tr := &query.Trace{}
 	res, err := query.Context(ctx, query.Deps{Store: d.store, Embedder: d.embedder, Reranker: rr, MinScore: d.cfg.MinScore,
-		QueryPrefix: d.cfg.Embed.QueryPrefix, Trace: tr, Gate: d.gate(), Deadline: start.Add(*deadline), RerankEstimate: d.rerankEstimate(ctx)}, in, *limit)
+		QueryPrefix: d.cfg.Embed.QueryPrefix, Trace: tr, Gate: d.gate(), Deadline: start.Add(*deadline), RerankEstimate: d.rerankEstimate(ctx), DocRigs: d.docRigs()}, in, *limit)
 	logQuery(ctx, d.store, "context", *caller, res.Query.Text, tr, start, len(res.Hits), err)
 	if err != nil {
 		if errors.Is(err, query.ErrBusy) {

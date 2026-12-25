@@ -46,7 +46,7 @@ func cmdRelated(ctx context.Context, args []string, out *Output) error {
 	}
 	tr := &query.Trace{}
 	hits, err := query.Related(ctx, query.Deps{Store: d.store, Embedder: d.embedder, Reranker: rr, MinScore: d.cfg.MinScore, QueryPrefix: d.cfg.Embed.QueryPrefix,
-		Trace: tr, Gate: d.gate(), Deadline: start.Add(*deadline), RerankEstimate: d.rerankEstimate(ctx)},
+		Trace: tr, Gate: d.gate(), Deadline: start.Add(*deadline), RerankEstimate: d.rerankEstimate(ctx), DocRigs: d.docRigs()},
 		fs.Arg(0), *rig, *limit)
 	logQuery(ctx, d.store, "related", *caller, fs.Arg(0), tr, start, len(hits), err)
 	if err != nil {

@@ -105,12 +105,20 @@ func (d *deps) rerankerScrub(scrub bool) (provider.Reranker, error) {
 	return r, nil
 }
 
+func (d *deps) docRigs() []string {
+	out := make([]string, 0, len(d.roots))
+	for _, r := range d.roots {
+		out = append(out, r.Name)
+	}
+	return out
+}
+
 // queryDeps is one query path over this store with rr as the reranker.
 func (d *deps) queryDeps(rr provider.Reranker) query.Deps {
 	return query.Deps{
 		Store: d.store, Embedder: d.embedder, Reranker: rr,
 		MinScore: d.cfg.MinScore, QueryPrefix: d.cfg.Embed.QueryPrefix,
-		BodyChars: query.DefaultMaxChars,
+		BodyChars: query.DefaultMaxChars, DocRigs: d.docRigs(),
 	}
 }
 

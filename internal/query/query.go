@@ -65,6 +65,8 @@ type Deps struct {
 	// BodyChars caps each hit's body window in bytes, centred on the matched
 	// passage; 0 keeps the full chunk.MaxParent window.
 	BodyChars int
+	// DocRigs, when Rigs is empty, keeps docs to these rigs; nil restricts nothing.
+	DocRigs []string
 	// Trace collects where the call's time went; nil records nothing.
 	Trace *Trace
 	// Gate bounds GPU work; nil reranks without waiting (eval, tests).
@@ -92,6 +94,9 @@ type Deps struct {
 // rejects it outright), and the passage is the more precise signal. The
 // returned body is still the parent window around that passage.
 func Query(ctx context.Context, d Deps, text string, f model.Filter, limit int) ([]model.Hit, error) {
+	if len(f.Rigs) == 0 {
+		f.DocRigs = d.DocRigs
+	}
 	start := time.Now()
 	ectx := ctx
 	if !d.Deadline.IsZero() {

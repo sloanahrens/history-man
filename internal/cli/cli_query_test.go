@@ -645,3 +645,32 @@ func TestEvalCLIBaselineBDUsesRigRootForARootStyleRig(t *testing.T) {
 		t.Fatalf("bd ran in mayor/rig:\n%s", b)
 	}
 }
+
+// TestQueryRelatedContextCLIDocRigs: every CLI query path sets DocRigs to the configured roots.
+func TestQueryRelatedContextCLIDocRigs(t *testing.T) {
+	seeded(t)
+	dsn := map[string]any{}
+	b, _ := os.ReadFile(os.Getenv("HM_CONFIG"))
+	json.Unmarshal(b, &dsn)
+	s, err := store.Open(context.Background(), dsn["database_url"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, rig := range []string{"gt", "gone"} {
+		doc := model.Document{Kind: model.KindDoc, Rig: rig, SourceID: rig + "-doc", Title: "Dolt push hang", Body: "dolt push hang " + rig, ContentHash: rig, Provenance: model.Provenance{Rig: rig, ID: rig + "-doc", Path: rig + "/d.md"}}
+		if _, _, err := s.UpsertDocument(context.Background(), doc, []model.Chunk{{Ordinal: 0, Text: "dolt push hang " + rig}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, args := range [][]string{{"query", "dolt push hang"}, {"related", "gt-1"}} {
+		var out, errb bytes.Buffer
+		if code := Run(append(args, "--json"), &out, &errb); code != 0 || strings.Contains(out.String(), `"id":"gone-doc"`) || !strings.Contains(out.String(), `"id":"gt-doc"`) {
+			t.Fatalf("%v: exit %d %s%s", args, code, out.String(), errb.String())
+		}
+	}
+	code, res, stderr := runContext(t, ctxPatch, "--diff", "-", "--bead", "gt-1", "--limit", "10")
+	if bj, _ := json.Marshal(res.Hits); code != 0 || strings.Contains(string(bj), `"id":"gone-doc"`) || !strings.Contains(string(bj), `"id":"gt-doc"`) {
+		t.Fatalf("context: exit %d %s %s", code, bj, stderr)
+	}
+}

@@ -37,7 +37,7 @@ func TestEvalBuiltinRejectsGolden(t *testing.T) {
 // query case is scored here.
 func TestEvalBuiltinScoresEmbeddedCases(t *testing.T) {
 	town := t.TempDir()
-	rigs := `{"rigs":{".claude":{},"beads":{},"gastown":{},"hm":{},"om":{}}}`
+	rigs := `{"rigs":{".claude":{},"beads":{},"claude-beads":{},"devops":{},"gastown":{},"hm":{},"om":{}}}`
 	if err := os.WriteFile(filepath.Join(town, "rigs.json"), []byte(rigs), 0o644); err != nil {
 		t.Fatal(err)
 	}

@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"strings"
 
+	builtin "github.com/sloanahrens/history-man/eval"
 	"github.com/sloanahrens/history-man/internal/config"
 	"github.com/sloanahrens/history-man/internal/eval"
 	"github.com/sloanahrens/history-man/internal/provider"
@@ -19,19 +20,26 @@ import (
 
 func init() { Register("eval", cmdEval) }
 
-// cmdEval: hm eval [--golden eval/golden.jsonl] [--k 6] [--baseline bd].
+// cmdEval: hm eval [--golden eval/golden.jsonl | --builtin] [--k 6] [--baseline bd].
 // Exit 0 whatever the recall (there is no threshold); 2 when the file is
-// unreadable or malformed, or a query fails. --baseline bd scores the query
-// cases through keyword `bd search` instead of hm (see eval.Baseline).
+// unreadable or malformed, or a query fails. --builtin scores the golden cases
+// embedded in the binary. --baseline bd scores the query cases through keyword
+// `bd search` instead of hm (see eval.Baseline).
 func cmdEval(ctx context.Context, args []string, out *Output) error {
 	fs := flag.NewFlagSet("eval", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	golden := fs.String("golden", "eval/golden.jsonl", "golden JSONL file")
+	builtinFlag := fs.Bool("builtin", false, "score the golden cases embedded in the binary")
 	k := fs.Int("k", 6, "recall at this many hits")
 	baseline := fs.String("baseline", "", `score a baseline instead of hm: "bd" (keyword bd search)`)
 	scrubCompare := fs.Bool("scrub-compare", false, "run the cases twice, unscrubbed and scrubbed, and report both")
 	if err := fs.Parse(args); err != nil {
 		return ExitError{2, err}
+	}
+	goldenSet := false
+	fs.Visit(func(f *flag.Flag) { goldenSet = goldenSet || f.Name == "golden" })
+	if *builtinFlag && goldenSet {
+		return ExitError{2, fmt.Errorf("--builtin already carries the golden cases, so it takes no --golden")}
 	}
 	if fs.NArg() > 0 {
 		return ExitError{2, fmt.Errorf("unexpected arguments %q", fs.Args())}
@@ -39,13 +47,21 @@ func cmdEval(ctx context.Context, args []string, out *Output) error {
 	if *k < 1 {
 		return ExitError{2, fmt.Errorf("--k must be at least 1")}
 	}
-	cases, err := eval.Load(*golden)
+	name := *golden
+	var cases []eval.Case
+	var err error
+	if *builtinFlag {
+		name = "builtin golden.jsonl"
+		cases, err = eval.Parse(bytes.NewReader(builtin.Golden()), name)
+	} else {
+		cases, err = eval.Load(name)
+	}
 	if err != nil {
 		return ExitError{2, err}
 	}
 	if len(cases) == 0 {
 		// A mean over nothing would read as a real 0.00.
-		return ExitError{2, fmt.Errorf("%s holds no cases", *golden)}
+		return ExitError{2, fmt.Errorf("%s holds no cases", name)}
 	}
 	if *scrubCompare {
 		if *baseline != "" {

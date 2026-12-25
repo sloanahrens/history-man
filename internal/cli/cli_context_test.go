@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sloanahrens/history-man/internal/config"
+	"github.com/sloanahrens/history-man/internal/eval"
 	"github.com/sloanahrens/history-man/internal/query"
 )
 
@@ -74,7 +76,7 @@ func TestContextCLIRangeReadsCommitMessages(t *testing.T) {
 		t.Fatalf("exit %d %+v %s", code, res.Query, stderr)
 	}
 	head := strings.TrimSpace(gitOut(t, repo, "rev-parse", "HEAD"))
-	msgs, shas, err := rangeMessages(context.Background(), repo, "HEAD~1..HEAD")
+	msgs, shas, err := rangeMessages(context.Background(), []string{"-C", repo}, "HEAD~1..HEAD")
 	if err != nil || len(msgs) != 1 || len(shas) != 1 || shas[0] != head {
 		t.Fatalf("range: messages %q shas %v (want [%s]) %v", msgs, shas, head, err)
 	}
@@ -160,5 +162,60 @@ func TestContextCLIRangeMustNotLookLikeAnOption(t *testing.T) {
 	seeded(t)
 	if code, _, stderr := runContext(t, ctxPatch, "--diff", "-", "--range", "--output=/tmp/x..HEAD"); code != 2 || !strings.Contains(stderr, "not a range") {
 		t.Fatalf("exit %d %s", code, stderr)
+	}
+}
+
+// readChange reads a root's GitDir when set (the rig's bare repository, even
+// when Path is a plain directory with no .git, as in the daemon pod), else
+// its clone at Path.
+func TestReadChangeReadsGitDirOrClone(t *testing.T) {
+	work := t.TempDir()
+	if err := os.WriteFile(filepath.Join(work, "x"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitCommit(t, work, "base")
+	base := strings.TrimSpace(gitOut(t, work, "rev-parse", "HEAD"))
+	if err := os.WriteFile(filepath.Join(work, "x"), []byte("y\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitCommit(t, work, "change x")
+	head := strings.TrimSpace(gitOut(t, work, "rev-parse", "HEAD"))
+	bare := filepath.Join(t.TempDir(), ".repo.git")
+	gitOut(t, work, "clone", "--bare", "-q", work, bare)
+	// A root without a GitDir reads its clone at Path as before.
+	for _, tc := range []struct {
+		name string
+		root config.Root
+	}{
+		{"bare GitDir", config.Root{Name: "gt", Path: t.TempDir(), GitDir: bare}},
+		{"empty GitDir", config.Root{Name: "gt", Path: work}},
+	} {
+		patch, msgs, shas, err := readChange([]config.Root{tc.root})(context.Background(), eval.Change{Rig: "gt", Range: base + ".." + head})
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if !strings.Contains(string(patch), "+y") {
+			t.Fatalf("%s: patch %q lacks the change", tc.name, patch)
+		}
+		if len(msgs) != 1 || msgs[0] != "change x" || len(shas) != 1 || shas[0] != head {
+			t.Fatalf("%s: messages %q shas %v; want change x [%s]", tc.name, msgs, shas, head)
+		}
+	}
+}
+
+// A root with no repository at its GitDir fails before git runs, naming the
+// rig and the path, with none of git's usage text.
+func TestReadChangeMissingGitDir(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), ".repo.git")
+	roots := []config.Root{{Name: "gt", Path: t.TempDir(), GitDir: missing}}
+	_, _, _, err := readChange(roots)(context.Background(), eval.Change{Rig: "gt", Range: "HEAD~1..HEAD"})
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	if !strings.Contains(err.Error(), "gt") || !strings.Contains(err.Error(), missing) {
+		t.Fatalf("error %q does not name the rig and %s", err, missing)
+	}
+	if strings.Contains(err.Error(), "usage:") {
+		t.Fatalf("error carries git usage text: %q", err)
 	}
 }

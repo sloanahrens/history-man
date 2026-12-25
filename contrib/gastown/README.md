@@ -17,6 +17,12 @@ contrib/gastown/deploy.sh --town ~/gt  # from a clean checkout on main
 contrib/gastown/deploy.sh --town ~/gt --check
 ```
 
+`--town` names the town the daemon runs from. Where the daemon runs in a pod,
+the copy of the town on the workstation is not that town: deploy to a staging
+folder from a clean checkout (`contrib/gastown/deploy.sh --town <staging folder>`),
+then copy `<staging folder>/plugins/<name>/` into the pod's
+`<town>/plugins/<name>/`.
+
 `deploy.sh` writes `<town>/plugins/hm-sync/.hm-manifest.json` (source commit,
 sha256 per file); `--check` reports each file in-sync, drifted, hand-edited
 or missing and exits 1 unless all are in sync. A hand-edited file blocks a

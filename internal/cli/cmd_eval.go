@@ -24,13 +24,14 @@ import (
 
 func init() { Register("eval", cmdEval) }
 
-// cmdEval: hm eval [--golden eval/golden.jsonl | --builtin] [--k 6] [--baseline bd] [--record file].
+// cmdEval: hm eval [--golden eval/golden.jsonl | --builtin] [--k 6] [--baseline bd] [--record file] [--margin 0.03].
 // Exit 0 whatever the recall (there is no threshold); 2 when the file is
 // unreadable or malformed, or a query fails. --builtin scores the golden cases
 // embedded in the binary. --baseline bd scores the query cases through keyword
 // `bd search` instead of hm (see eval.Baseline). --record appends one JSON line
 // about the run to the file (see evalRecord), and holds the sync lock for the
 // run: exit 3 when a sync or reindex is running.
+// A --record run below the last baseline by more than --margin exits 1.
 func cmdEval(ctx context.Context, args []string, out *Output) error {
 	fs := flag.NewFlagSet("eval", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -40,6 +41,7 @@ func cmdEval(ctx context.Context, args []string, out *Output) error {
 	baseline := fs.String("baseline", "", `score a baseline instead of hm: "bd" (keyword bd search)`)
 	scrubCompare := fs.Bool("scrub-compare", false, "run the cases twice, unscrubbed and scrubbed, and report both")
 	record := fs.String("record", "", "append one JSON line about this run to the file; scores the built-in cases unless --golden is given")
+	margin := fs.Float64("margin", 0.03, "with --record, exit 1 when mean recall drops below the last baseline by more than this")
 	if err := fs.Parse(args); err != nil {
 		return ExitError{2, err}
 	}
@@ -91,7 +93,7 @@ func cmdEval(ctx context.Context, args []string, out *Output) error {
 	// A --record run with a baseline was refused above with exit 2, so this switch never sees --record.
 	switch *baseline {
 	case "":
-		if res, err = runEval(ctx, cases, *k, *record); err != nil {
+		if res, err = runEval(ctx, cases, *k, *record, *margin); err != nil {
 			return err
 		}
 	case "bd":
@@ -153,7 +155,9 @@ func takeRecordLock(ctx context.Context, l recordLocker) (func(), error) {
 // runEval scores cases with hm. With record set, it holds the sync lock from
 // before the first query until the line is written, and opens the file under
 // the lock, so a run that cannot take the lock creates no file.
-func runEval(ctx context.Context, cases []eval.Case, k int, record string) (eval.Result, error) {
+// A run below the last non-dropped baseline minus margin is recorded dropped
+// and returns exit 1.
+func runEval(ctx context.Context, cases []eval.Case, k int, record string, margin float64) (eval.Result, error) {
 	start := time.Now()
 	d, err := loadDeps(ctx)
 	if err != nil {
@@ -161,12 +165,18 @@ func runEval(ctx context.Context, cases []eval.Case, k int, record string) (eval
 	}
 	defer d.store.Close()
 	var rec *os.File
+	var lines []string
 	if record != "" {
 		release, err := takeRecordLock(ctx, d.store)
 		if err != nil {
 			return eval.Result{}, err
 		}
 		defer release()
+		b, err := os.ReadFile(record)
+		if err != nil && !os.IsNotExist(err) {
+			return eval.Result{}, ExitError{2, fmt.Errorf("--record: %w", err)}
+		}
+		lines = strings.Split(string(b), "\n")
 		if rec, err = os.OpenFile(record, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err != nil {
 			return eval.Result{}, ExitError{2, fmt.Errorf("--record: %w", err)}
 		}
@@ -181,8 +191,17 @@ func runEval(ctx context.Context, cases []eval.Case, k int, record string) (eval
 		return eval.Result{}, ExitError{2, err}
 	}
 	if rec != nil {
-		if err := writeRecord(rec, newEvalRecord(start, time.Now(), res, rr)); err != nil {
+		line := newEvalRecord(start, time.Now(), res, rr)
+		dropped, baseline, err := eval.JudgeRecord(lines, line.MeanRecall, margin)
+		if err != nil {
 			return eval.Result{}, ExitError{2, fmt.Errorf("--record: %w", err)}
+		}
+		line.Dropped = dropped
+		if err := writeRecord(rec, line); err != nil {
+			return eval.Result{}, ExitError{2, fmt.Errorf("--record: %w", err)}
+		}
+		if dropped {
+			return eval.Result{}, ExitError{1, fmt.Errorf("mean recall %.4f on %s dropped below baseline %.4f on %s minus margin %.2f", line.MeanRecall, line.Date, baseline.MeanRecall, baseline.Date, margin)}
 		}
 	}
 	return res, nil
@@ -202,15 +221,7 @@ func checkRecordPath(path string) error {
 
 // evalRecord is one line of the --record file: a run's figures, for a job that
 // follows retrieval quality over time. Date is the run's start, in UTC.
-type evalRecord struct {
-	Date           string  `json:"date"`
-	Cases          int     `json:"cases"`
-	K              int     `json:"k"`
-	MeanRecall     float64 `json:"mean_recall"`
-	Seconds        float64 `json:"seconds"`
-	RerankPrimary  int     `json:"rerank_primary"`
-	RerankFallback int     `json:"rerank_fallback"`
-}
+type evalRecord = eval.Record
 
 // newEvalRecord is the line for a run from start to end. The rerank counts are
 // the reranker's Counts() when it has them, else 0.

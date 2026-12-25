@@ -210,6 +210,50 @@ func TestEvalRecordReleasesSyncLock(t *testing.T) {
 	}
 }
 
+// Below baseline minus --margin records dropped and exits 1 with both scores
+// and dates; at exactly that margin it exits 0.
+func TestEvalRecordDropExits1AtMarginExits0(t *testing.T) {
+	seeded(t)
+	golden := filepath.Join(t.TempDir(), "g.jsonl")
+	if err := os.WriteFile(golden, []byte("{\"query\":\"dolt hang\",\"expected\":[\"gt-1\"]}\n{\"query\":\"witness\",\"expected\":[\"gt-2\",\"gt-9\"]}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const baseline = `{"date":"2026-12-24T00:00:00Z","cases":2,"k":6,"mean_recall":1.0,"seconds":1,"rerank_primary":0,"rerank_fallback":0}` + "\n"
+	for _, tc := range []struct {
+		name, margin string
+		code         int
+		drop         bool
+	}{
+		{"at exactly baseline minus margin is not dropped", "0.25", 0, false},
+		{"below baseline minus margin is dropped", "0.20", 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := filepath.Join(t.TempDir(), "rec.jsonl")
+			if err := os.WriteFile(rec, []byte(baseline), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			cmd := []string{"eval", "--golden", golden, "--record", rec, "--margin", tc.margin}
+			var out, errb bytes.Buffer
+			if code := Run(cmd, &out, &errb); code != tc.code {
+				t.Fatalf("want exit %d\n%s", tc.code, failure(cmd, code, &out, &errb))
+			}
+			b, err := os.ReadFile(rec)
+			lines := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+			var got evalRecord
+			if err != nil || len(lines) != 2 || json.Unmarshal([]byte(lines[1]), &got) != nil || got.Dropped != tc.drop {
+				t.Fatalf("record %q (%v), dropped %v; want two lines, dropped %v\n%s", b, err, got.Dropped, tc.drop, failure(cmd, tc.code, &out, &errb))
+			}
+			if tc.drop {
+				for _, want := range []string{"0.7500", "1.0000", "2026-12-24T00:00:00Z", got.Date} {
+					if !strings.Contains(errb.String(), want) {
+						t.Fatalf("stderr %q lacks %q\n%s", errb.String(), want, failure(cmd, tc.code, &out, &errb))
+					}
+				}
+			}
+		})
+	}
+}
+
 // fakeLocker stands in for *store.Store, so the lock take runs without a database.
 // It takes the lock when free, reports it held otherwise, or fails with err.
 type fakeLocker struct {

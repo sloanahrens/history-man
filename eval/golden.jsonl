@@ -1,7 +1,7 @@
 # hm eval golden file — one JSON object per line: {"query": "...", "expected": ["rig:id", ...], "filters": {...}}
-# Authored 2026-09-29 against the first full-town sync (2011 beads, 367 docs). Queries are
-# phrased as a person would ask, not copied from titles. Ids are rig-qualified; ~/.claude's
-# rig name is ".claude". Filters: rig, kind, status, label, path, type, priority.
+# Authored 2026-09-29 against the first full-town sync (2011 beads, 367 docs). Queries are phrased as a person would
+# ask, not copied from titles. Ids are rig-qualified; ~/.claude's rig name is ".claude". Filters: rig, kind, status,
+# label, path, type, priority. A .claude doc needs the case's rig filter and .claude beads are in claude-beads.
 {"query": "nudge interrupts an agent that is in the middle of a tool call", "expected": ["gastown:gt-cyyg"]}
 {"query": "local ollama polecats run with no hooks or guards at all", "expected": ["gastown:gt-be0z"]}
 {"query": "dog reaper closed a hundred durable agent beads", "expected": ["gastown:gt-2qzr"]}
@@ -15,8 +15,8 @@
 {"query": "bd create with a relative repo path writes into a brand new database", "expected": ["beads:be-6mk"], "filters": {"rig": ["beads"]}}
 {"query": "deploy script tells old shipped content from a hand edit using git history", "expected": ["om:om-i5f"]}
 {"query": "uncommitted changes guard is skipped when there is no origin main", "expected": ["om:om-648"], "filters": {"kind": ["bead"]}}
-{"query": "tests are slow because macOS scans every new executable", "expected": [".claude:claude-quq", ".claude:docs/research/refinery-redesign/exec-tax-research.md"]}
-{"query": "beads test suite takes hours and leaves orphan dolt servers behind", "expected": [".claude:claude-z0g"]}
+{"query": "tests are slow because macOS scans every new executable", "expected": ["claude-beads:claude-quq", ".claude:docs/research/refinery-redesign/exec-tax-research.md"], "filters": {"rig": [".claude", "claude-beads"]}}
+{"query": "beads test suite takes hours and leaves orphan dolt servers behind", "expected": ["claude-beads:claude-z0g"]}
 {"query": "why keep embeddings in postgres rather than sqlite", "expected": ["hm:docs/adr/0001-pgvector-over-sqlite.md"]}
 {"query": "the reranker server never starts listening on the mac", "expected": ["hm:hm-0ax", "hm:docs/spikes/2026-09-rerank-runtime.md"]}
 {"query": "gastown database grows to a gigabyte before garbage collection runs", "expected": ["gastown:gt-kfzqa"]}
@@ -27,11 +27,11 @@
 {"query": "gt ready shows an empty queue when one of its sources errors", "expected": ["gastown:gt-b3zk"]}
 {"query": "a dog ran grep recursively over the whole town and nothing blocked it", "expected": ["gastown:gt-6e2l"]}
 {"query": "gt done test verification can never pass for the huge cmd package", "expected": ["gastown:gt-xpko"]}
-{"query": "screening deepseek flash and pro with the polecat harness and its preamble cost", "expected": [".claude:claude-cfv.5"]}
+{"query": "screening deepseek flash and pro with the polecat harness and its preamble cost", "expected": ["claude-beads:claude-cfv.5"]}
 {"query": "patrol scan nukes a dead polecat instead of restarting it and reassigned polecats look like zombies forever", "expected": ["gastown:gt-skwt"]}
 {"query": "sling leaves an orphaned worktree when it returns early after spawning a polecat", "expected": ["gastown:gt-7evi4"]}
 {"query": "cleanliness check ignores staged changes so a reused polecat inherits a revert", "expected": ["gastown:gt-ycvx"]}
-{"query": "which step dominates sling dispatch latency", "expected": [".claude:claude-742.6"]}
+{"query": "which step dominates sling dispatch latency", "expected": ["claude-beads:claude-742.6"]}
 {"query": "copy an om review note onto a landed commit by patch id", "expected": ["gastown:gt-aivi"]}
 {"query": "make test does not cover the embedded dolt packages", "expected": ["beads:be-z7s"], "filters": {"rig": ["beads"]}}
 {"query": "a config file that fails to parse gets silently replaced with defaults", "expected": ["gastown:gt-fcxe9.10"], "filters": {"status": ["closed"]}}
@@ -45,8 +45,8 @@
 {"query": "merge queue says ready for an MR that om asked to change", "expected": ["gastown:gt-jxgu"]}
 {"query": "share one dolt server across the whole test run instead of one per package", "expected": ["gastown:gt-4xfy"]}
 {"query": "polecat step wisps pile up and are never garbage collected", "expected": ["gastown:gt-vee"]}
-{"query": "catalogue of every way the refinery has failed", "expected": [".claude:docs/research/refinery-redesign/failure-inventory.md"]}
-{"query": "what has to be true before the parked rigs come back", "expected": [".claude:claude-cfv.9"]}
+{"query": "catalogue of every way the refinery has failed", "expected": [".claude:docs/research/refinery-redesign/failure-inventory.md"], "filters": {"rig": [".claude"]}}
+{"query": "what has to be true before the parked rigs come back", "expected": ["claude-beads:claude-cfv.9"]}
 {"query": "patrol scan hangs forever discovering completions", "expected": ["gastown:gt-ftt"]}
 {"query": "convoy ignores blockers that live in another rig", "expected": ["gastown:gt-j02xy"]}
 {"query": "the installed om gate script is older than what merged to main", "expected": ["om:om-rym"], "filters": {"rig": ["om"]}}
@@ -85,10 +85,10 @@
 {"query": "the automated reviewer ran out of allotted seconds because the change touched installer scripts", "expected": ["om:om-cwy"]}
 {"query": "a headless review launched from the terminal multiplexer stalls about two minutes with no network activity", "expected": ["om:om-xij"]}
 {"query": "after more source types joined the index, the second-stage scorer gives nearly identical top marks so the head ordering is arbitrary", "expected": ["hm:hm-1g5.12"], "filters": {"kind": ["bead"]}}
-{"query": "stop installing our tools from the package manager and compile them out of our own source copies", "expected": [".claude:claude-5hf"]}
-{"query": "why does the supervisor agent keep doing nothing while its session looks alive, even after we swapped vendors", "expected": [".claude:claude-9jq"]}
-{"query": "a way to notice a patch didn't hold because later tickets point back at it, with a held-rate metric", "expected": [".claude:claude-hab"]}
-{"query": "a new conversation on the local inference engine steals the saved attention state of a paused one", "expected": [".claude:claude-qe5"]}
+{"query": "stop installing our tools from the package manager and compile them out of our own source copies", "expected": ["claude-beads:claude-5hf"]}
+{"query": "why does the supervisor agent keep doing nothing while its session looks alive, even after we swapped vendors", "expected": ["claude-beads:claude-9jq"]}
+{"query": "a way to notice a patch didn't hold because later tickets point back at it, with a held-rate metric", "expected": ["claude-beads:claude-hab"]}
+{"query": "a new conversation on the local inference engine steals the saved attention state of a paused one", "expected": ["claude-beads:claude-qe5"]}
 {"query": "a worker overwrote the issue-tracker executable in the home bin directory with a placeholder and broke everyone", "expected": ["gastown:gt-tnts5"]}
 {"query": "nightly off-machine backup refused by the code host because one exported log grew too large", "expected": ["gastown:gt-kjo19"]}
 {"query": "ignore rules the tool appended to worker checkouts show up as uncommitted changes that stop rebasing", "expected": ["gastown:gt-cqy8"]}
@@ -97,10 +97,10 @@
 {"query": "too many code paths could kill or restart a worker and they contradicted each other", "expected": ["gastown:docs/adr/0003-one-supervisor-no-idle-llm.md"]}
 {"query": "who pushes to main and why the agent typing the push command was a problem across 303 landings", "expected": ["gastown:docs/adr/0004-daemon-lands-work.md"]}
 {"query": "which of the two liveness records does the periodic scan actually read to decide on supervision", "expected": ["gastown:docs/concepts/heartbeats.md"]}
-{"query": "does re-reading a long conversation from cache eat into my subscription allowance", "expected": [".claude:docs/research/claude-limit-weighting.md"]}
-{"query": "is there one referee deciding who gets the container slot or the test suite run", "expected": [".claude:docs/research/gastown-resource-arbitration.md"]}
-{"query": "which retrieval ideas from a cloud vendor's agent platform carry over to a single-user notebook with local qwen models", "expected": [".claude:docs/research/agentcore-kb.md"]}
-{"query": "mathematical analogy where each commit's diff is a rate of change of the codebase state", "expected": [".claude:docs/git-as-discrete-derivative.md"]}
+{"query": "does re-reading a long conversation from cache eat into my subscription allowance", "expected": [".claude:docs/research/claude-limit-weighting.md"], "filters": {"rig": [".claude"]}}
+{"query": "is there one referee deciding who gets the container slot or the test suite run", "expected": [".claude:docs/research/gastown-resource-arbitration.md"], "filters": {"rig": [".claude"]}}
+{"query": "which retrieval ideas from a cloud vendor's agent platform carry over to a single-user notebook with local qwen models", "expected": [".claude:docs/research/agentcore-kb.md"], "filters": {"rig": [".claude"]}}
+{"query": "mathematical analogy where each commit's diff is a rate of change of the codebase state", "expected": [".claude:docs/git-as-discrete-derivative.md"], "filters": {"rig": [".claude"]}}
 {"query": "what stands between a worker's self-check and main, and why a reviewer that scores but never loops", "expected": ["om:docs/spec.md"]}
 {"query": "who gets to choose the model that judges a branch: the checked-in settings of the repo under review or the machine owner", "expected": ["om:5f813f7e6f1c5b96afd113f9f4088d95f06d0967"], "filters": {"kind": ["commit"]}}
 {"query": "files named by the supplementary-reading setting can no longer be pulled from outside the checkout", "expected": ["om:6e76abfd0dc48ce865af81371ba7df9ae9904968", "om:om-7ae"]}
@@ -114,7 +114,7 @@
 {"query": "rebuilding unchanged source yields a different hash, which shouldn't count as drift", "expected": ["om:8fca605f3ac0629ecd1706721de6c83923ae2ea2"], "filters": {"kind": ["commit"]}}
 {"query": "a stopgap script blocks workers from touching files beyond their own checkout", "expected": [".claude:6b24e29872e3b86c2b062e1f4b101d713496bc8b"], "filters": {"kind": ["commit"]}}
 {"query": "script that records remaining API credit and warns when burning too fast", "expected": [".claude:a248939c6f1cf18375672edecfb8fb6af9aa3bac"], "filters": {"kind": ["commit"]}}
-{"query": "devops tests take 13 minutes and gt done times out on a docs-only branch", "expected": [".claude:docs/lessons/slow-tests-recur-across-rigs.md", "gastown:gt-z862q"]}
-{"query": "what is the standard for keeping go tests fast: unit tier versus integration tier and a policy test", "expected": ["gastown:docs/testing.md", ".claude:claude-a3e.2"]}
-{"query": "package test timed out so raise the timeout or split the package or cap parallelism", "expected": [".claude:docs/lessons/slow-tests-recur-across-rigs.md"]}
-{"query": "why do the host-rehearsal auth broker tests take so long", "expected": [".claude:docs/research/host-load-and-mango-2026-10-21.md", "devops:dv-h30u"]}
+{"query": "devops tests take 13 minutes and gt done times out on a docs-only branch", "expected": [".claude:docs/lessons/slow-tests-recur-across-rigs.md", "gastown:gt-z862q"], "filters": {"rig": [".claude", "gastown"]}}
+{"query": "what is the standard for keeping go tests fast: unit tier versus integration tier and a policy test", "expected": ["gastown:docs/testing.md", "claude-beads:claude-a3e.2"]}
+{"query": "package test timed out so raise the timeout or split the package or cap parallelism", "expected": [".claude:docs/lessons/slow-tests-recur-across-rigs.md"], "filters": {"rig": [".claude"]}}
+{"query": "why do the host-rehearsal auth broker tests take so long", "expected": [".claude:docs/research/host-load-and-mango-2026-10-21.md", "devops:dv-h30u"], "filters": {"rig": [".claude", "devops"]}}

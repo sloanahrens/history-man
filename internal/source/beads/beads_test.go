@@ -23,6 +23,47 @@ func fake(t *testing.T) (Beads, config.Root, string) {
 	return Beads{BD: filepath.Join(wd, "testdata", "fakebd")}, config.Root{Name: "gastown", Path: "/town/gastown/mayor/rig", IsRig: true}, log
 }
 
+func TestListKeepsRows(t *testing.T) {
+	b, root := fakeAt(t, map[string]string{"list.json": `[{"id":"gt-1","updated_at":"2026-09-10T10:00:00Z","notes":"n1"},` +
+		`{"id":"gt-2","updated_at":"2026-09-11T10:00:00Z","notes":"n2"}]`})
+	b.Listings = &Listings{}
+	ls, err := b.List(context.Background(), root)
+	if err != nil || len(ls) != 2 || ls[0].ID != "gt-1" || ls[1].ID != "gt-2" ||
+		ls[0].UpdatedAt.Format(time.RFC3339) != "2026-09-10T10:00:00Z" ||
+		ls[1].UpdatedAt.Format(time.RFC3339) != "2026-09-11T10:00:00Z" {
+		t.Fatalf("listing %v err %v", ls, err)
+	}
+	rows, ok := b.Listings.Rows(root.BeadsWorkDir())
+	if !ok || len(rows) != 2 || rows[0].ID != "gt-1" || rows[0].Notes != "n1" || rows[0].UpdatedAt.Format(time.RFC3339) != "2026-09-10T10:00:00Z" ||
+		rows[1].ID != "gt-2" || rows[1].Notes != "n2" || rows[1].UpdatedAt.Format(time.RFC3339) != "2026-09-11T10:00:00Z" {
+		t.Fatalf("rows %v ok=%v", rows, ok)
+	}
+}
+
+func TestFailedListingStoresNothing(t *testing.T) {
+	for name, files := range map[string]map[string]string{
+		"bd failure": nil, "bad JSON": {"list.json": `[{"id":`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b, root := fakeAt(t, files)
+			b.Listings = &Listings{}
+			if _, err := b.List(context.Background(), root); err == nil {
+				t.Fatal("List must fail")
+			}
+			if rows, ok := b.Listings.Rows(root.BeadsWorkDir()); ok {
+				t.Fatalf("stored %v after a failed listing", rows)
+			}
+		})
+	}
+}
+
+func TestNilListingsListsAsBefore(t *testing.T) {
+	b, root := fakeAt(t, map[string]string{"list.json": `[{"id":"gt-1","updated_at":"2026-09-10T10:00:00Z"}]`})
+	if ls, err := b.List(context.Background(), root); err != nil || len(ls) != 1 || ls[0].ID != "gt-1" {
+		t.Fatalf("%v %v", ls, err)
+	}
+}
+
 func TestListUsesLimitZeroAndAllStatuses(t *testing.T) {
 	b, root, log := fake(t)
 	ls, err := b.List(context.Background(), root)

@@ -8,14 +8,16 @@ import (
 	"encoding/json"
 	"fmt"
 	"os/exec"
-	"time"
 
 	"github.com/sloanahrens/history-man/internal/config"
 	"github.com/sloanahrens/history-man/internal/model"
 	"github.com/sloanahrens/history-man/internal/source"
 )
 
-type Beads struct{ BD string }
+type Beads struct {
+	BD       string
+	Listings *Listings
+}
 
 func (b Beads) Name() string   { return "beads" }
 func (Beads) Kind() model.Kind { return model.KindBead }
@@ -55,16 +57,16 @@ func (b Beads) List(ctx context.Context, root config.Root) ([]source.Listing, er
 	if err != nil {
 		return nil, err
 	}
-	var rows []struct {
-		ID        string    `json:"id"`
-		UpdatedAt time.Time `json:"updated_at"`
-	}
+	var rows []Row
 	if err := json.Unmarshal(UnwrapEnvelope(raw), &rows); err != nil {
 		return nil, fmt.Errorf("bd list json: %w", err)
 	}
 	out := make([]source.Listing, len(rows))
 	for i, r := range rows {
 		out[i] = source.Listing{ID: r.ID, UpdatedAt: r.UpdatedAt}
+	}
+	if b.Listings != nil {
+		b.Listings.Store(root.BeadsWorkDir(), rows)
 	}
 	return out, nil
 }

@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
-# deploy.sh — install, update, or check the hm-sync gastown plugin.
+# deploy.sh — install, update, or check a gastown plugin: hm-sync or hm-eval.
 #
-# Copies contrib/gastown/plugins/hm-sync/{plugin.md,run.sh} to
-# <town>/plugins/hm-sync/ and writes .hm-manifest.json there: the source
-# commit and each file's sha256. --check compares the installed plugin with
-# this checkout and prints one line per file:
+# Copies contrib/gastown/plugins/<name>/ to <town>/plugins/<name>/ and writes
+# .hm-manifest.json there: the source commit and each file's sha256. --check
+# compares the installed plugin with this checkout and prints one line per file:
 #
 #   in-sync      installed == source
 #   drifted      installed != source, and == what the last deploy wrote
@@ -24,19 +23,19 @@
 # A plugin installed before this script (no manifest) reads as hand-edited:
 # adopting it is a deliberate --force.
 #
-# Usage: deploy.sh [--town <path>] [--check] [--force]
+# Usage: deploy.sh [--plugin hm-sync|hm-eval] [--town <path>] [--check] [--force]
 # Exit:  0 in sync / deployed; 1 drift (--check) or a hand-edit blocked the
 #        deploy; 2 usage error or a guard refused.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
-src="$here/plugins/hm-sync"
-files=(plugin.md run.sh)
+plugin=hm-sync
 town=${GT_TOWN_ROOT:-$HOME/gt}
 check=0
 force=0
 while [ $# -gt 0 ]; do
   case "$1" in
+    --plugin) [ $# -ge 2 ] || { echo "deploy.sh: --plugin needs a name" >&2; exit 2; }; plugin=$2; shift 2;;
     --town) town=${2:?--town needs a path}; shift 2;;
     --check) check=1; shift;;
     --force) force=1; shift;;
@@ -44,11 +43,23 @@ while [ $# -gt 0 ]; do
     *) echo "deploy.sh: unknown argument $1" >&2; exit 2;;
   esac
 done
+case "$plugin" in
+  hm-sync) files=(plugin.md run.sh);;
+  hm-eval) files=(plugin.md);;
+  *) echo "deploy.sh: unknown plugin '$plugin' (hm-sync or hm-eval)" >&2; exit 2;;
+esac
+src="$here/plugins/$plugin"
 [ -d "$town" ] || { echo "deploy.sh: town $town is not a directory" >&2; exit 2; }
-dst="$town/plugins/hm-sync"
+dst="$town/plugins/$plugin"
 manifest="$dst/.hm-manifest.json"
 
 sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
+# manifest_files: the "files" entries for every file in files=, comma-separated.
+manifest_files() {
+  local f sep=
+  for f in "${files[@]}"; do printf '%s    "%s": "%s"' "$sep" "$f" "$(sha "$dst/$f")"; sep=$',\n'; done
+  echo
+}
 # recorded <file>: the sha256 the last deploy wrote for it, or empty.
 recorded() {
   [ -f "$manifest" ] || return 0
@@ -110,15 +121,14 @@ for f in "${files[@]}"; do
   [ "$(sha "$dst/$f")" = "$(sha "$src/$f")" ] || { echo "deploy.sh: $f does not match source after copy" >&2; exit 2; }
   echo "$s -> deployed $f"
 done
-chmod +x "$dst/run.sh" || exit 2
+for f in "${files[@]}"; do case $f in *.sh) chmod +x "$dst/$f" || exit 2;; esac; done
 {
   echo "{"
   echo "  \"source_commit\": \"$commit\","
   echo "  \"deployed_at\": \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\","
   echo "  \"files\": {"
-  echo "    \"plugin.md\": \"$(sha "$dst/plugin.md")\","
-  echo "    \"run.sh\": \"$(sha "$dst/run.sh")\""
+  manifest_files
   echo "  }"
   echo "}"
 } > "$manifest.tmp.$$" && mv "$manifest.tmp.$$" "$manifest"
-echo "deployed hm-sync @ ${commit:0:7} to $dst"
+echo "deployed $plugin @ ${commit:0:7} to $dst"

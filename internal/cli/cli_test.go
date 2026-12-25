@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/sloanahrens/history-man/internal/config"
+	"github.com/sloanahrens/history-man/internal/source/beads"
+	"github.com/sloanahrens/history-man/internal/source/verdicts"
 )
 
 func TestRunNoArgsPrintsUsageExit2(t *testing.T) {
@@ -64,5 +66,23 @@ func TestBeadPrefixesComeFromRigsJSONPlusHQAndClaude(t *testing.T) {
 	cfg.TownRoot = t.TempDir() // no rigs.json
 	if got, want := beadPrefixes(cfg), []string{"claude", "hq"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("%v; want %v", got, want)
+	}
+}
+
+// sourcesFor hands the beads and verdicts sources one Listings, so a sync
+// reads each rig's bead listing once.
+func TestSourcesForSharesListings(t *testing.T) {
+	var b beads.Beads
+	var v *verdicts.Verdicts
+	for _, src := range sourcesFor(config.Default()) {
+		switch s := src.(type) {
+		case beads.Beads:
+			b = s
+		case *verdicts.Verdicts:
+			v = s
+		}
+	}
+	if b.Listings == nil || v == nil || v.Listings != b.Listings {
+		t.Fatalf("beads listings %p, verdicts listings %p; want one shared", b.Listings, v.Listings)
 	}
 }

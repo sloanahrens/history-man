@@ -156,8 +156,10 @@ func rejectionStatus(reason string) string {
 }
 
 // loadNotes reads every work bead's notes through bd and replaces the cached
-// bead-note verdicts. It reads the whole listing in one call, as the beads
-// source does — bd list carries each bead's notes already.
+// bead-note verdicts. It takes the rows the beads source already read when a
+// shared Listings holds them; run alone, or after a failed beads listing, it
+// reads the whole listing itself with the beads source's call, --all not a
+// status list. bd list carries each bead's notes already.
 //
 // A bd that fails fails the rig. Sync tombstones the ids a listing omits, so
 // a run that answered with the git notes alone while bd was down would delete
@@ -166,23 +168,31 @@ func (v *Verdicts) loadNotes(ctx context.Context, root config.Root) (map[string]
 	byID := map[string]*noteVerdict{}
 	listed, withNotes, withReview := 0, 0, 0
 	if v.BD != "" {
-		// Every status: a work bead is hooked while a polecat respins it, and a
-		// review that a listing missed is a review sync tombstones — which drops
-		// its chunks and embeddings and pays for them again when the bead comes
-		// back.
 		dir := root.BeadsWorkDir()
-		raw, err := v.bd(ctx, dir, "list", "--json", "--limit", "0", "--status", "open,in_progress,blocked,deferred,closed,pinned,hooked")
-		if err != nil {
-			return nil, err
-		}
-		// The installed bd may print the payload bare or wrap it in a
-		// schema_version envelope; the beads source reads both through the same
-		// unwrap, and so must this reader (hm-y0u). A page that carries a
-		// pagination block is refused there, so a truncated listing never reads
-		// as the whole and tombstones the reviews it omits.
 		var rows []beadRow
-		if err := json.Unmarshal(beads.UnwrapEnvelope(raw), &rows); err != nil {
-			return nil, fmt.Errorf("bd list json in %s: %w", dir, err)
+		shared := false
+		if v.Listings != nil {
+			if taken, ok := v.Listings.Take(dir); ok {
+				shared = true
+				for _, r := range taken {
+					rows = append(rows, beadRow{ID: r.ID, UpdatedAt: r.UpdatedAt.Format(time.RFC3339Nano), Notes: r.Notes})
+				}
+			}
+		}
+		if !shared {
+			// Every status: a work bead is hooked while a polecat respins it,
+			// and a review that a listing missed is a review sync tombstones.
+			raw, err := v.bd(ctx, dir, "list", "--json", "--limit", "0", "--all")
+			if err != nil {
+				return nil, err
+			}
+			// The installed bd may print the payload bare or wrap it in a
+			// schema_version envelope; the beads source reads both through the
+			// same unwrap, and so must this reader (hm-y0u). A page is refused
+			// there, so a truncated listing never reads as the whole.
+			if err := json.Unmarshal(beads.UnwrapEnvelope(raw), &rows); err != nil {
+				return nil, fmt.Errorf("bd list json in %s: %w", dir, err)
+			}
 		}
 		for _, r := range rows {
 			listed++

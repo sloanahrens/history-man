@@ -26,6 +26,7 @@ import (
 	"github.com/sloanahrens/history-man/internal/model"
 	"github.com/sloanahrens/history-man/internal/source"
 	"github.com/sloanahrens/history-man/internal/source/beadref"
+	"github.com/sloanahrens/history-man/internal/source/beads"
 )
 
 // Verdicts is the verdict source. One value serves one run: List reads every
@@ -42,6 +43,9 @@ type Verdicts struct {
 	// deployed source never quietly stops seeing the reviews land records: an
 	// id a listing omits is tombstoned.
 	BD string
+	// Listings is the bead listing the beads source already read for this run;
+	// nil reads each rig's listing itself.
+	Listings *beads.Listings
 
 	mu     sync.Mutex
 	cache  map[string]map[string]*verdict     // git dir → source id → git-note verdict

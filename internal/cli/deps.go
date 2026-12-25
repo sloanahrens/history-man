@@ -54,11 +54,12 @@ func loadDeps(ctx context.Context) (*deps, error) {
 
 // sourcesFor is the set of sources every command syncs and reports on.
 func sourcesFor(cfg config.Config) []source.Source {
+	listings := &beads.Listings{}
 	return []source.Source{
-		beads.Beads{BD: bdBinary()},
+		beads.Beads{BD: bdBinary(), Listings: listings},
 		docs.Docs{Globs: cfg.DocGlobs},
 		&commits.Commits{Prefixes: beadPrefixes(cfg)},
-		&verdicts.Verdicts{BD: bdBinary(), Log: os.Stderr, Prefixes: beadPrefixes(cfg)},
+		&verdicts.Verdicts{BD: bdBinary(), Log: os.Stderr, Prefixes: beadPrefixes(cfg), Listings: listings},
 	}
 }
 

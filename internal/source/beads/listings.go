@@ -29,3 +29,13 @@ func (l *Listings) Rows(dir string) ([]Row, bool) {
 	}
 	return append([]Row{}, v.([]Row)...), true
 }
+
+// Take returns dir's rows and forgets them, so only one reader gets the
+// listing.
+func (l *Listings) Take(dir string) ([]Row, bool) {
+	v, ok := l.rows.LoadAndDelete(dir)
+	if !ok {
+		return nil, false
+	}
+	return append([]Row{}, v.([]Row)...), true
+}

@@ -18,9 +18,12 @@ type Record struct {
 	Dropped        bool    `json:"dropped,omitempty"`
 }
 
-// JudgeRecord compares meanRecall with the last line in lines not marked
-// dropped: below that baseline minus margin means dropped, and no such line
-// makes this the first baseline. It returns the baseline and refuses bad JSON.
+// Mixed reports whether the fallback reranker answered any call of the run.
+func (r Record) Mixed() bool { return r.RerankFallback > 0 }
+
+// JudgeRecord compares meanRecall with the last line in lines that is neither
+// dropped nor mixed: below that baseline minus margin means dropped, and no such
+// line makes this the first baseline. It returns the baseline and refuses bad JSON.
 func JudgeRecord(lines []string, meanRecall, margin float64) (dropped bool, baseline *Record, err error) {
 	for i, line := range lines {
 		if strings.TrimSpace(line) == "" {
@@ -30,7 +33,7 @@ func JudgeRecord(lines []string, meanRecall, margin float64) (dropped bool, base
 		if err := json.Unmarshal([]byte(line), &rec); err != nil {
 			return false, nil, fmt.Errorf("record line %d: %w", i+1, err)
 		}
-		if !rec.Dropped {
+		if !rec.Dropped && !rec.Mixed() {
 			b := rec
 			baseline = &b
 		}

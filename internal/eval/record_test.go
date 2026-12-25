@@ -22,6 +22,10 @@ func TestEvalRecordJudge(t *testing.T) {
 			`{"date":"2026-12-23T00:00:00Z","mean_recall":0.5}`,
 			`{"date":"2026-12-24T00:00:00Z","mean_recall":0.9,"dropped":true}`,
 		}, 0.75, 0.25, false, "2026-12-23T00:00:00Z", ""},
+		{"mixed line is never the baseline", []string{
+			`{"date":"2026-12-23T00:00:00Z","mean_recall":1.0}`,
+			`{"date":"2026-12-24T00:00:00Z","mean_recall":0.5,"rerank_fallback":2}`,
+		}, 0.8, 0.03, true, "2026-12-23T00:00:00Z", ""},
 		{"malformed line is refused", []string{"{not json"}, 0.75, 0.25, false, "", "record line 1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

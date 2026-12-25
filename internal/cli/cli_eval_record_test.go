@@ -129,6 +129,22 @@ func TestEvalRecordCountsRerankerCalls(t *testing.T) {
 	}
 }
 
+// A run the fallback reranker answered in part exits 1 naming its calls; a run the
+// primary answered alone is not mixed.
+func TestEvalRecordFallbackRunExits1(t *testing.T) {
+	t.Parallel()
+	start := time.Date(2026, 12, 25, 8, 3, 0, 0, time.UTC)
+	res := eval.Result{K: 6, MeanRecall: 0.5, Cases: []eval.CaseResult{{}, {}}}
+	line := newEvalRecord(start, start, res, countingReranker{primary: 3, secondary: 1})
+	var ee ExitError
+	if err := mixedRecordErr(line); !line.Mixed() || !errors.As(err, &ee) || ee.Code != 1 || !strings.Contains(err.Error(), "1 of 4 rerank calls") {
+		t.Fatalf("mixed %v, err %v; want mixed, exit 1 naming 1 of 4 rerank calls", line.Mixed(), err)
+	}
+	if newEvalRecord(start, start, res, countingReranker{primary: 4}).Mixed() {
+		t.Fatal("a run the primary answered alone is mixed; want not mixed")
+	}
+}
+
 // lockState says whether store.SyncLock is free, for a failure message.
 func lockState() string {
 	d, err := loadDeps(context.Background())

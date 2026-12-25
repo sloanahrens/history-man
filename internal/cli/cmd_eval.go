@@ -30,10 +30,11 @@ func init() { Register("eval", cmdEval) }
 // eval.Baseline). --record appends one JSON line about the run to the file
 // (see evalRecord), and holds the sync lock for the run.
 //
-// Exit codes: 0 scored (with --record, not dropped); 1 a --record run dropped
-// below its baseline minus --margin, its result still printed; 2 usage (a
-// --margin outside 0 through 1 too), a service down, a failed query, a lock
-// error, or an unreadable or malformed --record file; 3 deferred behind a
+// Exit codes: 0 scored (with --record, not dropped or mixed); 1 a --record run
+// dropped below its baseline minus --margin or mixed by the fallback reranker,
+// its result still printed; 2 usage (a --margin outside 0 through 1 too), a
+// service down, a failed query, a lock error, or an unreadable or malformed
+// --record file; 3 deferred behind a
 // running sync or reindex, nothing written.
 func cmdEval(ctx context.Context, args []string, out *Output) error {
 	fs := flag.NewFlagSet("eval", flag.ContinueOnError)
@@ -97,7 +98,7 @@ func cmdEval(ctx context.Context, args []string, out *Output) error {
 		}
 	}
 	var res eval.Result
-	// dropped is the exit 1 of a --record run below its baseline. Its result still prints.
+	// dropped is the exit 1 of a --record run below its baseline or mixed. Its result still prints.
 	var dropped error
 	// A --record run with a baseline was refused above with exit 2, so this switch never sees --record.
 	switch *baseline {
@@ -174,7 +175,8 @@ func takeRecordLock(ctx context.Context, l recordLocker) (func(), error) {
 // before the first query until the line is written, and opens the file under
 // the lock, so a run that cannot take the lock creates no file.
 // A run below the last non-dropped baseline minus margin is recorded dropped
-// and returns exit 1.
+// and returns exit 1. A run the fallback reranker answered in part is recorded
+// unjudged and returns exit 1.
 func runEval(ctx context.Context, cases []eval.Case, k int, record string, margin float64) (eval.Result, error) {
 	start := time.Now()
 	d, err := loadDeps(ctx)
@@ -214,9 +216,12 @@ func runEval(ctx context.Context, cases []eval.Case, k int, record string, margi
 		if err != nil {
 			return eval.Result{}, ExitError{2, fmt.Errorf("--record %s: %w", record, err)}
 		}
-		line.Dropped = dropped
+		line.Dropped = dropped && !line.Mixed()
 		if err := writeRecord(rec, line); err != nil {
 			return eval.Result{}, ExitError{2, fmt.Errorf("--record: %w", err)}
+		}
+		if line.Mixed() {
+			return res, mixedRecordErr(line)
 		}
 		if dropped {
 			// cmdEval prints res before it exits 1.
@@ -224,6 +229,11 @@ func runEval(ctx context.Context, cases []eval.Case, k int, record string, margi
 		}
 	}
 	return res, nil
+}
+
+// mixedRecordErr is the exit 1 of a --record run the fallback reranker answered in part.
+func mixedRecordErr(line evalRecord) error {
+	return ExitError{1, fmt.Errorf("--record: %d of %d rerank calls were answered by the fallback reranker, so the run mixes two rerankers: appended, not compared, not a baseline", line.RerankFallback, line.RerankPrimary+line.RerankFallback)}
 }
 
 // checkRecordPath refuses a --record path a run could not append to, without

@@ -2,10 +2,16 @@ package eval
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 )
+
+// ErrNoTracker marks a rig with no tracker to search; Baseline skips and lists it.
+var ErrNoTracker = errors.New("rig has no tracker")
 
 // BDSearch runs one `bd search <args>` in a rig and returns the ids it
 // printed, best first as bd ordered them, and how many bytes it printed.
@@ -22,6 +28,7 @@ type BDSearch func(ctx context.Context, rig string, args ...string) (ids []strin
 // skipped.
 func Baseline(ctx context.Context, cases []Case, k int, search BDSearch) (Result, error) {
 	var out []CaseResult
+	notSearched := map[string]bool{}
 	for _, c := range cases {
 		if c.Change != nil {
 			continue
@@ -39,9 +46,14 @@ func Baseline(ctx context.Context, cases []Case, k int, search BDSearch) (Result
 		matched := map[string]int{}
 		var order []string
 		for _, rig := range rigs {
+		nextRig:
 			for _, w := range Keywords(c.Query) {
 				for _, args := range [][]string{{w}, {"--desc-contains", w}} {
 					ids, n, err := search(ctx, rig, args...)
+					if errors.Is(err, ErrNoTracker) {
+						notSearched[rig] = true
+						break nextRig
+					}
 					if err != nil {
 						return Result{}, fmt.Errorf("line %d: bd search %v in %s: %w", c.Line, args, rig, err)
 					}
@@ -63,7 +75,9 @@ func Baseline(ctx context.Context, cases []Case, k int, search BDSearch) (Result
 		sort.SliceStable(order, func(i, j int) bool { return matched[order[i]] > matched[order[j]] })
 		out = append(out, score(cr, order[:min(k, len(order))]))
 	}
-	return summarize(k, out, func(CaseResult) string { return "query" }), nil
+	res := summarize(k, out, func(CaseResult) string { return "query" })
+	res.NotSearched = slices.Sorted(maps.Keys(notSearched))
+	return res, nil
 }
 
 // stopwords are the question words a keyword search would drop.

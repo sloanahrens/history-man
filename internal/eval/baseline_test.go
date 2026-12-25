@@ -3,6 +3,7 @@ package eval
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -91,5 +92,28 @@ func TestBaselineStopsOnSearchError(t *testing.T) {
 	boom := func(context.Context, string, ...string) ([]string, int, error) { return nil, 0, errors.New("bd down") }
 	if _, err := Baseline(context.Background(), []Case{{Line: 1, Query: "dolt", Expected: []string{"gt:gt-1"}}}, 6, boom); err == nil {
 		t.Fatal("a failed search is not a miss")
+	}
+}
+
+// A rig with no tracker is skipped and listed once; a case with none scores 0.
+func TestBaselineSkipsRigWithNoTracker(t *testing.T) {
+	search := func(_ context.Context, rig string, _ ...string) ([]string, int, error) {
+		if rig == ".claude" {
+			return nil, 0, fmt.Errorf("unknown rig %q: %w", rig, ErrNoTracker)
+		}
+		return []string{"gt-1"}, 10, nil
+	}
+	r, err := Baseline(context.Background(), []Case{
+		{Line: 1, Query: "dolt", Expected: []string{"gt:gt-1"}, Filters: model.Filter{Rigs: []string{".claude", "gt"}}},
+		{Line: 2, Query: "hang", Expected: []string{".claude:doc.md"}},
+	}, 2, search)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(r.NotSearched, []string{".claude"}) || len(r.Cases) != 2 {
+		t.Fatalf("NotSearched = %q, cases = %+v", r.NotSearched, r.Cases)
+	}
+	if r.Cases[0].Recall != 1 || r.Cases[1].Recall != 0 || r.Cases[0].Calls != 2 {
+		t.Fatalf("recalls = %v, %v, calls = %d; want 1, 0, 2", r.Cases[0].Recall, r.Cases[1].Recall, r.Cases[0].Calls)
 	}
 }

@@ -146,6 +146,9 @@ func cmdEval(ctx context.Context, args []string, out *Output) error {
 			fmt.Fprintf(out.W, "%s: mean recall@%d = %.2f (n=%d; %.1f calls, %.0f bytes read per case)\n", typ, res.K, tr.MeanRecall, tr.N, tr.MeanCalls, tr.MeanReadBytes)
 		}
 	}
+	if len(res.NotSearched) > 0 {
+		fmt.Fprintf(out.W, "not searched (no tracker): %s\n", strings.Join(res.NotSearched, ", "))
+	}
 	if _, err = fmt.Fprintf(out.W, "mean recall@%d = %.2f (n=%d)\n", res.K, res.MeanRecall, len(res.Cases)); err != nil {
 		return err
 	}
@@ -390,6 +393,12 @@ func bdSearch(roots []config.Root) eval.BDSearch {
 			}
 			return ids, len(raw), nil
 		}
+		if retiredRig(rig) {
+			return nil, 0, fmt.Errorf("unknown rig %q: %w", rig, eval.ErrNoTracker)
+		}
 		return nil, 0, fmt.Errorf("unknown rig %q", rig)
 	}
 }
+
+// retiredRig reports whether rig names a retired rig with no tracker left to search.
+func retiredRig(rig string) bool { return rig == ".claude" }

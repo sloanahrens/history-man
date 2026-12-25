@@ -84,7 +84,11 @@ func cmdContext(ctx context.Context, args []string, out *Output) error {
 		}
 	}
 	if *rng != "" {
-		if in.Messages, in.Commits, err = rangeMessages(ctx, *dir, *rng); err != nil {
+		var loc []string
+		if *dir != "" {
+			loc = []string{"-C", *dir}
+		}
+		if in.Messages, in.Commits, err = rangeMessages(ctx, loc, *rng); err != nil {
 			return ExitError{2, err}
 		}
 	}
@@ -145,15 +149,12 @@ func readPatch(name string) ([]byte, error) {
 }
 
 // rangeMessages is the full message and sha of every commit in rng, read
-// in dir (the current directory when empty).
-func rangeMessages(ctx context.Context, dir, rng string) (msgs, shas []string, err error) {
+// with the git location arguments loc (-C dir or --git-dir dir).
+func rangeMessages(ctx context.Context, loc []string, rng string) (msgs, shas []string, err error) {
 	if strings.HasPrefix(rng, "-") {
 		return nil, nil, fmt.Errorf("--range %q: not a range", rng)
 	}
-	args := []string{"log", "--format=%H%x1f%B%x00", rng, "--"}
-	if dir != "" {
-		args = append([]string{"-C", dir}, args...)
-	}
+	args := append(append([]string{}, loc...), "log", "--format=%H%x1f%B%x00", rng, "--")
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
 	var errb bytes.Buffer
@@ -181,7 +182,8 @@ func rangeMessages(ctx context.Context, dir, rng string) (msgs, shas []string, e
 }
 
 // readChange is eval's ChangeReader: the diff, messages and shas of a range
-// in a configured root's clone, read without writing to it.
+// in a configured root's repository, read without writing to it. A root with
+// a GitDir reads that bare repository; one without reads its clone at Path.
 func readChange(roots []config.Root) eval.ChangeReader {
 	return func(ctx context.Context, c eval.Change) ([]byte, []string, []string, error) {
 		for _, r := range roots {
@@ -191,15 +193,25 @@ func readChange(roots []config.Root) eval.ChangeReader {
 			if strings.HasPrefix(c.Range, "-") {
 				return nil, nil, nil, fmt.Errorf("range %q: not a range", c.Range)
 			}
-			cmd := exec.CommandContext(ctx, "git", "-C", r.Path, "diff", c.Range, "--")
+			var loc []string
+			where := r.Path
+			if r.GitDir != "" {
+				if _, err := os.Stat(r.GitDir); err != nil {
+					return nil, nil, nil, fmt.Errorf("rig %s: git dir %s: %w", r.Name, r.GitDir, err)
+				}
+				loc, where = []string{"--git-dir", r.GitDir}, r.GitDir
+			} else {
+				loc = []string{"-C", r.Path}
+			}
+			cmd := exec.CommandContext(ctx, "git", append(append([]string{}, loc...), "diff", c.Range, "--")...)
 			cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
 			var errb bytes.Buffer
 			cmd.Stderr = &errb
 			patch, err := cmd.Output()
 			if err != nil {
-				return nil, nil, nil, fmt.Errorf("git diff %s in %s: %w: %s", c.Range, r.Path, err, strings.TrimSpace(errb.String()))
+				return nil, nil, nil, fmt.Errorf("git diff %s in %s: %w: %s", c.Range, where, err, strings.TrimSpace(errb.String()))
 			}
-			msgs, shas, err := rangeMessages(ctx, r.Path, c.Range)
+			msgs, shas, err := rangeMessages(ctx, loc, c.Range)
 			return patch, msgs, shas, err
 		}
 		return nil, nil, nil, fmt.Errorf("unknown rig %q", c.Rig)

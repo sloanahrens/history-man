@@ -34,8 +34,7 @@ func init() { Register("eval", cmdEval) }
 // dropped below its baseline minus --margin or mixed by the fallback reranker,
 // its result still printed; 2 usage (a --margin outside 0 through 1 too), a
 // service down, a failed query, a lock error, or an unreadable or malformed
-// --record file; 3 deferred behind a
-// running sync or reindex, nothing written.
+// --record file; 3 deferred behind a running sync or reindex, nothing written.
 func cmdEval(ctx context.Context, args []string, out *Output) error {
 	fs := flag.NewFlagSet("eval", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -103,7 +102,7 @@ func cmdEval(ctx context.Context, args []string, out *Output) error {
 	// A --record run with a baseline was refused above with exit 2, so this switch never sees --record.
 	switch *baseline {
 	case "":
-		if res, err = runEval(ctx, cases, *k, *record, *margin); err != nil {
+		if res, err = runEval(ctx, cases, *k, *record, *margin, (*deps).reranker); err != nil {
 			var ee ExitError
 			if !errors.As(err, &ee) || ee.Code != 1 {
 				return err
@@ -176,8 +175,8 @@ func takeRecordLock(ctx context.Context, l recordLocker) (func(), error) {
 // the lock, so a run that cannot take the lock creates no file.
 // A run below the last non-dropped baseline minus margin is recorded dropped
 // and returns exit 1. A run the fallback reranker answered in part is recorded
-// unjudged and returns exit 1.
-func runEval(ctx context.Context, cases []eval.Case, k int, record string, margin float64) (eval.Result, error) {
+// unjudged and returns exit 1. newReranker builds the reranker from the deps.
+func runEval(ctx context.Context, cases []eval.Case, k int, record string, margin float64, newReranker func(*deps) (provider.Reranker, error)) (eval.Result, error) {
 	start := time.Now()
 	d, err := loadDeps(ctx)
 	if err != nil {
@@ -202,7 +201,7 @@ func runEval(ctx context.Context, cases []eval.Case, k int, record string, margi
 		}
 		defer rec.Close() // writeRecord closes it on success; this covers the failed runs
 	}
-	rr, err := d.reranker()
+	rr, err := newReranker(d)
 	if err != nil {
 		return eval.Result{}, err
 	}
@@ -212,11 +211,11 @@ func runEval(ctx context.Context, cases []eval.Case, k int, record string, margi
 	}
 	if rec != nil {
 		line := newEvalRecord(start, time.Now(), res, rr)
-		dropped, baseline, err := eval.JudgeRecord(lines, line.MeanRecall, margin)
+		dropped, baseline, err := eval.JudgeRecord(lines, line, margin)
 		if err != nil {
 			return eval.Result{}, ExitError{2, fmt.Errorf("--record %s: %w", record, err)}
 		}
-		line.Dropped = dropped && !line.Mixed()
+		line.Dropped = dropped
 		if err := writeRecord(rec, line); err != nil {
 			return eval.Result{}, ExitError{2, fmt.Errorf("--record: %w", err)}
 		}

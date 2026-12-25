@@ -145,6 +145,69 @@ func TestEvalRecordFallbackRunExits1(t *testing.T) {
 	}
 }
 
+// scoredReranker scores every candidate 1 and reports the given counts, as a
+// composite reranker does for the calls each provider answered.
+type scoredReranker struct{ primary, secondary int }
+
+func (scoredReranker) Model() string { return "scored" }
+
+func (scoredReranker) Rerank(_ context.Context, _ string, docs []string) ([]float64, error) {
+	scores := make([]float64, len(docs))
+	for i := range scores {
+		scores[i] = 1
+	}
+	return scores, nil
+}
+
+func (c scoredReranker) Counts() (int, int) { return c.primary, c.secondary }
+
+// Through runEval: a run the fallback answered in no call or in some calls is
+// judged as usual, and a run it answered in part or in full exits 1 naming its
+// calls and returns its result. Each appends one line that is not dropped, even
+// where the seeded baseline (1.0) would drop it if it were compared.
+func TestEvalRecordRunEvalMixed(t *testing.T) {
+	seeded(t)
+	cases, err := eval.Load(twoCaseGolden(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const baseline = `{"date":"2026-12-24T00:00:00Z","mean_recall":1.0}` + "\n"
+	for _, tc := range []struct {
+		name   string
+		rr     scoredReranker
+		before string // the record file before the run
+		naming string // in the exit 1 message; empty for no error
+	}{
+		{"no fallback call", scoredReranker{primary: 4}, "", ""},
+		{"one of N calls fallback", scoredReranker{primary: 3, secondary: 1}, baseline, "1 of 4 rerank calls"},
+		{"all N calls fallback", scoredReranker{secondary: 4}, baseline, "4 of 4 rerank calls"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := filepath.Join(t.TempDir(), "rec.jsonl")
+			if err := os.WriteFile(rec, []byte(tc.before), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			res, err := runEval(context.Background(), cases, 6, rec, 0.03, func(*deps) (provider.Reranker, error) { return tc.rr, nil })
+			var ee ExitError
+			if tc.naming == "" && err != nil || tc.naming != "" && (!errors.As(err, &ee) || ee.Code != 1 || !strings.Contains(err.Error(), tc.naming)) {
+				t.Fatalf("err %v; want no error, or exit 1 naming %q", err, tc.naming)
+			}
+			if len(res.Cases) != 2 {
+				t.Fatalf("result has %d cases; want the run's 2 returned", len(res.Cases))
+			}
+			b, err := os.ReadFile(rec)
+			lines := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+			var got evalRecord
+			if err != nil || len(lines) != strings.Count(tc.before, "\n")+1 || json.Unmarshal([]byte(lines[len(lines)-1]), &got) != nil {
+				t.Fatalf("record %q (%v); want one line appended", b, err)
+			}
+			if got.Dropped || got.RerankPrimary != tc.rr.primary || got.RerankFallback != tc.rr.secondary {
+				t.Fatalf("line %+v; want not dropped, counts %d and %d", got, tc.rr.primary, tc.rr.secondary)
+			}
+		})
+	}
+}
+
 // lockState says whether store.SyncLock is free, for a failure message.
 func lockState() string {
 	d, err := loadDeps(context.Background())

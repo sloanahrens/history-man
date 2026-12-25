@@ -25,13 +25,16 @@ import (
 func init() { Register("eval", cmdEval) }
 
 // cmdEval: hm eval [--golden eval/golden.jsonl | --builtin] [--k 6] [--baseline bd] [--record file] [--margin 0.03].
-// Exit 0 whatever the recall (there is no threshold); 2 when the file is
-// unreadable or malformed, or a query fails. --builtin scores the golden cases
-// embedded in the binary. --baseline bd scores the query cases through keyword
-// `bd search` instead of hm (see eval.Baseline). --record appends one JSON line
-// about the run to the file (see evalRecord), and holds the sync lock for the
-// run: exit 3 when a sync or reindex is running.
-// A --record run below the last baseline by more than --margin exits 1.
+// --builtin scores the golden cases embedded in the binary. --baseline bd
+// scores the query cases through keyword `bd search` instead of hm (see
+// eval.Baseline). --record appends one JSON line about the run to the file
+// (see evalRecord), and holds the sync lock for the run.
+//
+// Exit codes: 0 scored (with --record, not dropped); 1 a --record run dropped
+// below its baseline minus --margin, its result still printed; 2 usage (a
+// --margin outside 0 through 1 too), a service down, a failed query, a lock
+// error, or an unreadable or malformed --record file; 3 deferred behind a
+// running sync or reindex, nothing written.
 func cmdEval(ctx context.Context, args []string, out *Output) error {
 	fs := flag.NewFlagSet("eval", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -44,6 +47,10 @@ func cmdEval(ctx context.Context, args []string, out *Output) error {
 	margin := fs.Float64("margin", 0.03, "with --record, exit 1 when mean recall drops below the last baseline by more than this")
 	if err := fs.Parse(args); err != nil {
 		return ExitError{2, err}
+	}
+	// NaN fails both comparisons, so a NaN margin is refused rather than passing every run.
+	if !(*margin >= 0 && *margin <= 1) {
+		return ExitError{2, fmt.Errorf("--margin %v: want a number from 0 through 1", *margin)}
 	}
 	goldenSet := false
 	fs.Visit(func(f *flag.Flag) { goldenSet = goldenSet || f.Name == "golden" })
@@ -90,11 +97,17 @@ func cmdEval(ctx context.Context, args []string, out *Output) error {
 		}
 	}
 	var res eval.Result
+	// dropped is the exit 1 of a --record run below its baseline. Its result still prints.
+	var dropped error
 	// A --record run with a baseline was refused above with exit 2, so this switch never sees --record.
 	switch *baseline {
 	case "":
 		if res, err = runEval(ctx, cases, *k, *record, *margin); err != nil {
-			return err
+			var ee ExitError
+			if !errors.As(err, &ee) || ee.Code != 1 {
+				return err
+			}
+			dropped = err
 		}
 	case "bd":
 		cfg, err := config.Load("")
@@ -112,7 +125,10 @@ func cmdEval(ctx context.Context, args []string, out *Output) error {
 		return ExitError{2, fmt.Errorf("--baseline %q: the only baseline is bd", *baseline)}
 	}
 	if out.JSON {
-		return out.Print(res)
+		if err := out.Print(res); err != nil {
+			return err
+		}
+		return dropped
 	}
 	for _, c := range res.Cases {
 		mark := "✓"
@@ -130,8 +146,10 @@ func cmdEval(ctx context.Context, args []string, out *Output) error {
 			fmt.Fprintf(out.W, "%s: mean recall@%d = %.2f (n=%d; %.1f calls, %.0f bytes read per case)\n", typ, res.K, tr.MeanRecall, tr.N, tr.MeanCalls, tr.MeanReadBytes)
 		}
 	}
-	_, err = fmt.Fprintf(out.W, "mean recall@%d = %.2f (n=%d)\n", res.K, res.MeanRecall, len(res.Cases))
-	return err
+	if _, err = fmt.Fprintf(out.W, "mean recall@%d = %.2f (n=%d)\n", res.K, res.MeanRecall, len(res.Cases)); err != nil {
+		return err
+	}
+	return dropped
 }
 
 // recordLocker is the part of *store.Store that takes the sync lock.
@@ -194,14 +212,15 @@ func runEval(ctx context.Context, cases []eval.Case, k int, record string, margi
 		line := newEvalRecord(start, time.Now(), res, rr)
 		dropped, baseline, err := eval.JudgeRecord(lines, line.MeanRecall, margin)
 		if err != nil {
-			return eval.Result{}, ExitError{2, fmt.Errorf("--record: %w", err)}
+			return eval.Result{}, ExitError{2, fmt.Errorf("--record %s: %w", record, err)}
 		}
 		line.Dropped = dropped
 		if err := writeRecord(rec, line); err != nil {
 			return eval.Result{}, ExitError{2, fmt.Errorf("--record: %w", err)}
 		}
 		if dropped {
-			return eval.Result{}, ExitError{1, fmt.Errorf("mean recall %.4f on %s dropped below baseline %.4f on %s minus margin %.2f", line.MeanRecall, line.Date, baseline.MeanRecall, baseline.Date, margin)}
+			// cmdEval prints res before it exits 1.
+			return res, ExitError{1, fmt.Errorf("mean recall %.4f on %s dropped below baseline %.4f on %s minus margin %.2f", line.MeanRecall, line.Date, baseline.MeanRecall, baseline.Date, margin)}
 		}
 	}
 	return res, nil

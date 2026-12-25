@@ -2,11 +2,15 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/sloanahrens/history-man/internal/eval"
 )
 
 // --builtin already carries the golden cases, so naming a file too is a usage
@@ -37,7 +41,7 @@ func TestEvalBuiltinRejectsGolden(t *testing.T) {
 // query case is scored here.
 func TestEvalBuiltinScoresEmbeddedCases(t *testing.T) {
 	town := t.TempDir()
-	rigs := `{"rigs":{".claude":{},"beads":{},"claude-beads":{},"devops":{},"gastown":{},"hm":{},"om":{}}}`
+	rigs := `{"rigs":{"beads":{},"claude-beads":{},"devops":{},"gastown":{},"hm":{},"om":{}}}`
 	if err := os.WriteFile(filepath.Join(town, "rigs.json"), []byte(rigs), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -61,5 +65,20 @@ func TestEvalBuiltinScoresEmbeddedCases(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "mean recall@6 = 0.00 (n=101)") {
 		t.Fatalf("stdout = %q, want all 101 embedded query cases scored", out.String())
+	}
+	if got := out.String(); !strings.Contains(got, "not searched (no tracker): .claude\n") || strings.Index(got, "not searched") > strings.Index(got, "\nmean recall@6") {
+		t.Fatalf("stdout = %q, want .claude named not searched before the mean", got)
+	}
+}
+
+// A retired rig with no configured root matches ErrNoTracker; other unlisted
+// rigs stay plain unknown rig errors.
+func TestBDSearchUnknownRig(t *testing.T) {
+	t.Parallel()
+	if _, _, err := bdSearch(nil)(context.Background(), ".claude"); !errors.Is(err, eval.ErrNoTracker) || !strings.Contains(err.Error(), `unknown rig ".claude"`) {
+		t.Fatalf(".claude: %v, want unknown rig wrapping ErrNoTracker", err)
+	}
+	if _, _, err := bdSearch(nil)(context.Background(), "nosuch"); err == nil || errors.Is(err, eval.ErrNoTracker) {
+		t.Fatalf("nosuch: %v, want a plain unknown rig error", err)
 	}
 }

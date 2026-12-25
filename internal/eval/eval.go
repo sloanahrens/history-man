@@ -162,6 +162,8 @@ type Result struct {
 	Cases      []CaseResult       `json:"cases"`
 	MeanRecall float64            `json:"mean_recall"`
 	ByType     map[string]TypeRun `json:"by_type"` // "query", "change"
+
+	NotSearched []string `json:"not_searched,omitempty"`
 }
 
 // TypeRun is the mean over one type of case.

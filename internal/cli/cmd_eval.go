@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 
 	builtin "github.com/sloanahrens/history-man/eval"
 	"github.com/sloanahrens/history-man/internal/config"
@@ -20,11 +22,12 @@ import (
 
 func init() { Register("eval", cmdEval) }
 
-// cmdEval: hm eval [--golden eval/golden.jsonl | --builtin] [--k 6] [--baseline bd].
+// cmdEval: hm eval [--golden eval/golden.jsonl | --builtin] [--k 6] [--baseline bd] [--record file].
 // Exit 0 whatever the recall (there is no threshold); 2 when the file is
 // unreadable or malformed, or a query fails. --builtin scores the golden cases
 // embedded in the binary. --baseline bd scores the query cases through keyword
-// `bd search` instead of hm (see eval.Baseline).
+// `bd search` instead of hm (see eval.Baseline). --record appends one JSON line
+// about the run to the file (see evalRecord).
 func cmdEval(ctx context.Context, args []string, out *Output) error {
 	fs := flag.NewFlagSet("eval", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -33,6 +36,7 @@ func cmdEval(ctx context.Context, args []string, out *Output) error {
 	k := fs.Int("k", 6, "recall at this many hits")
 	baseline := fs.String("baseline", "", `score a baseline instead of hm: "bd" (keyword bd search)`)
 	scrubCompare := fs.Bool("scrub-compare", false, "run the cases twice, unscrubbed and scrubbed, and report both")
+	record := fs.String("record", "", "append one JSON line about this run to the file; scores the built-in cases unless --golden is given")
 	if err := fs.Parse(args); err != nil {
 		return ExitError{2, err}
 	}
@@ -40,6 +44,12 @@ func cmdEval(ctx context.Context, args []string, out *Output) error {
 	fs.Visit(func(f *flag.Flag) { goldenSet = goldenSet || f.Name == "golden" })
 	if *builtinFlag && goldenSet {
 		return ExitError{2, fmt.Errorf("--builtin already carries the golden cases, so it takes no --golden")}
+	}
+	if *record != "" && (*baseline != "" || *scrubCompare) {
+		return ExitError{2, fmt.Errorf("--record writes hm's recall, so it takes no --baseline or --scrub-compare")}
+	}
+	if *record != "" && !goldenSet {
+		*builtinFlag = true
 	}
 	if fs.NArg() > 0 {
 		return ExitError{2, fmt.Errorf("unexpected arguments %q", fs.Args())}
@@ -69,10 +79,20 @@ func cmdEval(ctx context.Context, args []string, out *Output) error {
 		}
 		return runScrubCompare(ctx, cases, *k, out)
 	}
+	// Opened first, so an unwritable path fails before the run. A failed run leaves it empty.
+	var rec *os.File
+	if *record != "" {
+		if rec, err = os.OpenFile(*record, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err != nil {
+			return ExitError{2, fmt.Errorf("--record: %w", err)}
+		}
+		defer rec.Close() // writeRecord closes it on success; this covers the failed runs
+	}
+	start := time.Now()
 	var res eval.Result
+	var rr provider.Reranker
 	switch *baseline {
 	case "":
-		if res, err = runEval(ctx, cases, *k); err != nil {
+		if res, rr, err = runEval(ctx, cases, *k); err != nil {
 			return err
 		}
 	case "bd":
@@ -89,6 +109,11 @@ func cmdEval(ctx context.Context, args []string, out *Output) error {
 		}
 	default:
 		return ExitError{2, fmt.Errorf("--baseline %q: the only baseline is bd", *baseline)}
+	}
+	if rec != nil {
+		if err := writeRecord(rec, newEvalRecord(start, time.Now(), res, rr)); err != nil {
+			return ExitError{2, fmt.Errorf("--record: %w", err)}
+		}
 	}
 	if out.JSON {
 		return out.Print(res)
@@ -113,21 +138,54 @@ func cmdEval(ctx context.Context, args []string, out *Output) error {
 	return err
 }
 
-func runEval(ctx context.Context, cases []eval.Case, k int) (eval.Result, error) {
+// runEval scores cases with hm and returns the reranker it used, so the record
+// can read the calls it answered.
+func runEval(ctx context.Context, cases []eval.Case, k int) (eval.Result, provider.Reranker, error) {
 	d, err := loadDeps(ctx)
 	if err != nil {
-		return eval.Result{}, err
+		return eval.Result{}, nil, err
 	}
 	defer d.store.Close()
 	rr, err := d.reranker()
 	if err != nil {
-		return eval.Result{}, err
+		return eval.Result{}, nil, err
 	}
 	res, err := eval.Run(ctx, d.queryDeps(rr), cases, k, readChange(d.roots))
 	if err != nil {
-		return eval.Result{}, ExitError{2, err}
+		return eval.Result{}, nil, ExitError{2, err}
 	}
-	return res, nil
+	return res, rr, nil
+}
+
+// evalRecord is one line of the --record file: a run's figures, for a job that
+// follows retrieval quality over time. Date is the run's start, in UTC.
+type evalRecord struct {
+	Date           string  `json:"date"`
+	Cases          int     `json:"cases"`
+	K              int     `json:"k"`
+	MeanRecall     float64 `json:"mean_recall"`
+	Seconds        float64 `json:"seconds"`
+	RerankPrimary  int     `json:"rerank_primary"`
+	RerankFallback int     `json:"rerank_fallback"`
+}
+
+// newEvalRecord is the line for a run from start to end. The rerank counts are
+// the reranker's Counts() when it has them, else 0.
+func newEvalRecord(start, end time.Time, res eval.Result, rr provider.Reranker) evalRecord {
+	rec := evalRecord{Date: start.UTC().Format(time.RFC3339), Cases: len(res.Cases), K: res.K, MeanRecall: res.MeanRecall, Seconds: end.Sub(start).Seconds()}
+	if c, ok := rr.(interface{ Counts() (int, int) }); ok {
+		rec.RerankPrimary, rec.RerankFallback = c.Counts()
+	}
+	return rec
+}
+
+// writeRecord appends rec to f as one line and closes f, returning the first failure.
+func writeRecord(f *os.File, rec evalRecord) error {
+	b, err := json.Marshal(rec)
+	if err == nil {
+		_, err = f.Write(append(b, '\n'))
+	}
+	return errors.Join(err, f.Close())
 }
 
 // runScrubCompare scores the cases on the same index twice, with the rerank

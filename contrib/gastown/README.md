@@ -23,3 +23,8 @@ or missing and exits 1 unless all are in sync. A hand-edited file blocks a
 deploy until `--force`. `gt plugin sync` leaves this plugin alone: it lives
 only in the town's runtime copy, which `gt` reports as an extra plugin, not
 drift.
+
+`plugins/hm-eval/` is one file, `plugin.md`, which names the daily
+`hm eval --record` command line; there is no `run.sh`. `deploy.sh --plugin hm-eval`
+installs and checks it with its own manifest. Do not deploy it to a live town
+until gastown bead gt-5l7ybx has landed and rolled.

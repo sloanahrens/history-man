@@ -51,6 +51,23 @@ out=$(d --check); echo "$out" | grep -q '^drifted plugin.md' || fail "want drift
 d >/dev/null || fail "drift must deploy without --force"
 d --check >/dev/null || fail "in sync after redeploy"
 
+# --plugin hm-eval is plugin.md alone; an unknown name exits 2 and writes nothing
+e() { d --plugin hm-eval "$@"; }
+edst="$town/plugins/hm-eval"
+[ "$(e --check)" = "missing plugin.md" ] || fail "hm-eval fresh: want missing plugin.md"
+e --check >/dev/null; [ $? -eq 1 ] || fail "hm-eval fresh: --check must exit 1"
+e >/dev/null || fail "hm-eval deploy from a clean checkout on origin/main"
+[ "$(e --check)" = "in-sync plugin.md" ] || fail "hm-eval after deploy: want in-sync plugin.md"
+[ ! -e "$edst/run.sh" ] || fail "hm-eval must not install run.sh"
+grep -q "\"plugin.md\": \"$(shasum -a 256 "$edst/plugin.md" | cut -d' ' -f1)\"" "$edst/.hm-manifest.json" || fail "hm-eval manifest must record plugin.md"
+! grep -q run.sh "$edst/.hm-manifest.json" || fail "hm-eval manifest must not list run.sh"
+[ "$(d --check | grep -c '^in-sync')" -eq 2 ] || fail "hm-eval deploy must leave hm-sync in sync"
+snap() { find "$town" -type f | sort | xargs shasum -a 256; }
+before=$(snap)
+for bad in hm-bogus ../hm-sync ""; do d --plugin "$bad" >/dev/null 2>&1; [ $? -eq 2 ] || fail "--plugin '$bad' must exit 2"; done
+d --plugin >/dev/null 2>&1; [ $? -eq 2 ] || fail "--plugin with no name must exit 2"
+[ "$(snap)" = "$before" ] || fail "an unknown --plugin wrote to the town"
+
 # a failed copy is an error and leaves no manifest claiming success
 rm -rf "$dst"; mkdir -p "$dst"; chmod 500 "$dst"
 d >/dev/null 2>&1; rc=$?; chmod 700 "$dst"

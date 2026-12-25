@@ -205,7 +205,7 @@ landing worker records on work beads, which is the current source. Commits come 
 same store's `origin/HEAD` (`mayor/rig` only fetches main), not from each rig clone's. A
 rig with no `.repo.git` falls back to its clone's own `.git`. hm reads these and never
 fetches. Commit history is as fresh as the town's last fetch of `.repo.git`, not as old as
-any clone; `hm status` still warns when a clone has gone a day unfetched.
+any clone; `hm status` still warns when a clone has gone a day unfetched. Documents of a rig no longer in the config stay in the store but are answered only when `hm query --rig <rig>` names it (`hm related --rig` picks the bead's rig and does not unlock them).
 
 | Command | What it does |
 |---|---|

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -643,5 +644,46 @@ func TestEvalCLIBaselineBDUsesRigRootForARootStyleRig(t *testing.T) {
 	}
 	if strings.Contains(string(b), "mayor/rig") {
 		t.Fatalf("bd ran in mayor/rig:\n%s", b)
+	}
+}
+
+// TestQueryRelatedContextCLIDocRigs: every CLI query path sets DocRigs to the configured roots.
+func TestQueryRelatedContextCLIDocRigs(t *testing.T) {
+	seeded(t)
+	dsn := map[string]any{}
+	b, _ := os.ReadFile(os.Getenv("HM_CONFIG"))
+	json.Unmarshal(b, &dsn)
+	s, err := store.Open(context.Background(), dsn["database_url"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, rig := range []string{"gt", "gone"} {
+		doc := model.Document{Kind: model.KindDoc, Rig: rig, SourceID: rig + "-doc", Title: "Dolt push hang", Body: "dolt push hang " + rig, ContentHash: rig, Provenance: model.Provenance{Rig: rig, ID: rig + "-doc", Path: rig + "/d.md"}}
+		if _, _, err := s.UpsertDocument(context.Background(), doc, []model.Chunk{{Ordinal: 0, Text: "dolt push hang " + rig}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hasID := func(hits []model.Hit, id string) bool {
+		return slices.ContainsFunc(hits, func(h model.Hit) bool { return h.ID == id })
+	}
+	for _, tc := range []struct {
+		args       []string
+		has, lacks string
+	}{
+		{[]string{"query", "dolt push hang"}, "gt-doc", "gone-doc"},
+		{[]string{"related", "gt-1"}, "gt-doc", "gone-doc"},
+		{[]string{"query", "--rig", "gone", "dolt push hang"}, "gone-doc", "gt-doc"},
+	} {
+		var out, errb bytes.Buffer
+		code := Run(append(tc.args, "--json"), &out, &errb)
+		var hits []model.Hit
+		if err := json.Unmarshal(out.Bytes(), &hits); code != 0 || err != nil || !hasID(hits, tc.has) || hasID(hits, tc.lacks) {
+			t.Fatalf("%v: exit %d decode %v\n%s%s", tc.args, code, err, out.String(), errb.String())
+		}
+	}
+	code, res, stderr := runContext(t, ctxPatch, "--diff", "-", "--bead", "gt-1", "--limit", "10")
+	if code != 0 || !hasID(res.Hits, "gt-doc") || hasID(res.Hits, "gone-doc") {
+		t.Fatalf("context: exit %d %s", code, stderr)
 	}
 }

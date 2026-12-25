@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/sloanahrens/history-man/internal/provider/stub"
 	"github.com/sloanahrens/history-man/internal/store"
 	"github.com/sloanahrens/history-man/internal/store/testdb"
+	hmsync "github.com/sloanahrens/history-man/internal/sync"
 )
 
 func deps(t *testing.T) Deps {
@@ -482,5 +484,42 @@ func TestEmbedErrorUnderDeadlineIsNotBusy(t *testing.T) {
 				t.Fatalf("trace outcome %q for an embedder fault", d.Trace.Outcome)
 			}
 		})
+	}
+}
+
+// TestQueryDocRigs: DocRigs keeps a gone rig's docs out unless Rigs names it; its other kinds still answer.
+func TestQueryDocRigs(t *testing.T) {
+	t.Parallel()
+	d := deps(t)
+	for id, k := range map[string]model.Kind{"gt-doc": model.KindDoc, "gone-doc": model.KindDoc, "gone-bead": model.KindBead, "gone-verdict": model.KindVerdict, "gone-commit": model.KindCommit} {
+		rig := strings.SplitN(id, "-", 2)[0]
+		doc := model.Document{Kind: k, Rig: rig, SourceID: id, Title: "overseer check cron", Body: "overseer check cron " + rig, ContentHash: id, Provenance: model.Provenance{Rig: rig, ID: id, Path: id}}
+		if _, _, err := d.Store.UpsertDocument(context.Background(), doc, []model.Chunk{{Ordinal: 0, Text: "overseer check cron " + rig}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := hmsync.EmbedPending(context.Background(), hmsync.Deps{Store: d.Store, Embedder: d.Embedder, Log: &discard{}}); err != nil {
+		t.Fatal(err)
+	}
+	d.DocRigs = []string{"gt"}
+	for name, tc := range map[string]struct {
+		f    model.Filter
+		want string
+	}{
+		"DocRigs gt": {model.Filter{}, "gone-bead,gone-commit,gone-verdict,gt-doc"},
+		"Rigs gone":  {model.Filter{Rigs: []string{"gone"}}, "gone-bead,gone-commit,gone-doc,gone-verdict"},
+	} {
+		hits, err := Query(context.Background(), d, "overseer check cron", tc.f, 20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, h := range hits {
+			ids = append(ids, h.ID)
+		}
+		slices.Sort(ids)
+		if got := strings.Join(ids, ","); got != tc.want {
+			t.Fatalf("%s: got %s, want %s", name, got, tc.want)
+		}
 	}
 }

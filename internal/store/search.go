@@ -34,6 +34,9 @@ func where(f model.Filter, n int) (string, []any) {
 	if len(f.Rigs) > 0 {
 		add("d.rig = any($%d)", f.Rigs)
 	}
+	if len(f.DocRigs) > 0 {
+		add("(d.kind <> 'doc' or d.rig = any($%d))", f.DocRigs)
+	}
 	if len(f.Kinds) > 0 {
 		add("d.kind = any($%d)", f.Kinds)
 	}

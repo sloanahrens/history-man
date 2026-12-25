@@ -206,7 +206,7 @@ func (c *queryCommand) run(ctx context.Context, args []string, out *Output) erro
 	}
 	tr := &query.Trace{}
 	qd := query.Deps{Store: d.store, Embedder: d.embedder, Reranker: rr, MinScore: d.cfg.MinScore, QueryPrefix: d.cfg.Embed.QueryPrefix,
-		BodyChars: *maxChars, Trace: tr, Gate: d.gate(), Deadline: start.Add(*deadline), RerankEstimate: d.rerankEstimate(ctx)}
+		BodyChars: *maxChars, Trace: tr, Gate: d.gate(), Deadline: start.Add(*deadline), RerankEstimate: d.rerankEstimate(ctx), DocRigs: d.docRigs()}
 	if minScore.v != nil {
 		qd.MinScore = *minScore.v
 	}

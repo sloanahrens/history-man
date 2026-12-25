@@ -274,6 +274,17 @@ func rows(in Input, stats map[string]*store.SourceStat, now time.Time) []SourceR
 	return out
 }
 
+// Behind returns the configured (source, rig) rows that are stale or failing.
+func Behind(in Input, stats map[string]*store.SourceStat, now time.Time) []SourceRow {
+	var out []SourceRow
+	for _, r := range rows(in, stats, now) {
+		if r.Configured && (r.Stale || r.Failing) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 // judge sets Healthy and says why not. A (source, rig) never attempted is
 // not a problem — a fresh install before its first sync is healthy. One
 // whose latest attempt failed, or whose last success is stale, is.

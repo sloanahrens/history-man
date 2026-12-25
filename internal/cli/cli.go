@@ -27,6 +27,14 @@ var Version = "dev"
 type Output struct {
 	JSON bool
 	W    io.Writer
+	ErrW io.Writer // advisory stderr lines; nil writes nothing
+}
+
+// warn writes one advisory line to stderr; a nil ErrW writes nothing.
+func (o *Output) warn(line string) {
+	if o.ErrW != nil {
+		fmt.Fprintln(o.ErrW, line)
+	}
 }
 
 // interactiveDeadline is how long query and related wait before they degrade
@@ -112,7 +120,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	rest, jsonOut := stripJSON(rest)
-	out := &Output{JSON: jsonOut, W: stdout}
+	out := &Output{JSON: jsonOut, W: stdout, ErrW: stderr}
 	err := fn(context.Background(), rest, out)
 	if err == nil {
 		return 0

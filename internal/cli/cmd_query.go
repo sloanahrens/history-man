@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -13,6 +14,8 @@ import (
 	"github.com/sloanahrens/history-man/internal/model"
 	"github.com/sloanahrens/history-man/internal/provider"
 	"github.com/sloanahrens/history-man/internal/query"
+	"github.com/sloanahrens/history-man/internal/source"
+	"github.com/sloanahrens/history-man/internal/status"
 	"github.com/sloanahrens/history-man/internal/store"
 )
 
@@ -89,22 +92,20 @@ type rigStats interface {
 	SourceStats(ctx context.Context) (map[string]*store.SourceStat, error)
 }
 
-// queryEnv is what hm query runs on: its deps, the closer for them, the
-// reranker it will build, and the rigs a --rig value may name. rigs and
-// reranker are functions, not values, so a query that names no rig never reads
-// the store's stats and a refused query never builds a reranker.
+// queryEnv is what hm query runs on: its deps, closer, reranker, rig names
+// and store stats. They are functions, not values, so a refused query never
+// reads stats or builds a reranker.
 type queryEnv struct {
 	deps     *deps
 	close    func()
 	reranker func() (provider.Reranker, error)
 	rigs     func(context.Context) ([]string, error)
+	stats    func(context.Context) (map[string]*store.SourceStat, error)
 }
 
-// newQueryEnv assembles an environment from resolved deps and the stats reader
-// the rig check consults. The lookup is a closure over both, so it runs only
-// when a --rig value has to be checked.
+// newQueryEnv assembles an environment from resolved deps and the stats reader.
 func newQueryEnv(d *deps, close func(), stats rigStats) queryEnv {
-	return queryEnv{deps: d, close: close, reranker: d.reranker, rigs: func(ctx context.Context) ([]string, error) {
+	return queryEnv{deps: d, close: close, reranker: d.reranker, stats: stats.SourceStats, rigs: func(ctx context.Context) ([]string, error) {
 		s, err := stats.SourceStats(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("read the rigs the store holds: %w", err)
@@ -193,6 +194,12 @@ func (c *queryCommand) run(ctx context.Context, args []string, out *Output) erro
 	if err := validateFilter(f, rigNames); err != nil {
 		return ExitError{2, err}
 	}
+	stats, err := env.stats(ctx)
+	if err != nil {
+		out.warn("hm: cannot tell whether the index is current: " + err.Error())
+	} else {
+		warnBehind(out, d, stats, f.Rigs, time.Now())
+	}
 	rr, err := env.reranker()
 	if err != nil {
 		return err
@@ -246,6 +253,37 @@ func printHits(w io.Writer, hits []model.Hit, tr *query.Trace) error {
 		fmt.Fprintf(w, "   %s\n\n", body)
 	}
 	return nil
+}
+
+// warnBehind writes one stderr line for the stale or failing sources, filtered by --rig.
+func warnBehind(out *Output, d *deps, stats map[string]*store.SourceStat, rigs []string, now time.Time) {
+	in := status.Input{Config: d.cfg, Roots: d.roots}
+	for _, src := range d.sources {
+		in.Sources = append(in.Sources, src.Name())
+		if gr, ok := src.(source.GitReader); ok && gr.ReadsGit() {
+			in.GitSources = append(in.GitSources, src.Name())
+		}
+	}
+	behind := status.Behind(in, stats, now)
+	if len(rigs) > 0 {
+		behind = slices.DeleteFunc(behind, func(r status.SourceRow) bool { return !slices.Contains(rigs, r.Rig) })
+	}
+	if len(behind) == 0 {
+		return
+	}
+	shown := behind[:min(len(behind), 5)]
+	parts := make([]string, 0, len(shown)+1)
+	for _, r := range shown {
+		why := "last synced " + r.Age + " ago"
+		if r.Failing {
+			why = "latest sync failed"
+		}
+		parts = append(parts, r.Source+"/"+r.Rig+" ("+why+")")
+	}
+	if n := len(behind) - len(shown); n > 0 {
+		parts = append(parts, fmt.Sprintf("and %d more", n))
+	}
+	out.warn("hm: index behind: " + strings.Join(parts, ", "))
 }
 
 // where renders a hit's provenance as one line: the field of a bead, the

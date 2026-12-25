@@ -13,6 +13,7 @@ import (
 
 	"github.com/sloanahrens/history-man/internal/config"
 	"github.com/sloanahrens/history-man/internal/model"
+	"github.com/sloanahrens/history-man/internal/source/beads"
 )
 
 // beadNotes is a `bd list --json` row carrying one testdata note, verbatim
@@ -491,7 +492,7 @@ func TestOneBdListPerRootAndNoProcessPerID(t *testing.T) {
 	if len(lines) != 1 {
 		t.Fatalf("bd invocations:\n%s", raw)
 	}
-	if !strings.Contains(lines[0], "-C "+r.root().Path+" list --json --limit 0 --status open,in_progress,blocked,deferred,closed,pinned,hooked") {
+	if !strings.Contains(lines[0], "-C "+r.root().Path+" list --json --limit 0 --all") {
 		t.Fatalf("bd was called as %q", lines[0])
 	}
 }
@@ -644,5 +645,89 @@ func TestVerdictsExplainCountsBeadsWithoutNotes(t *testing.T) {
 	ids(t, v, r.root())
 	if got := v.Explain(r.root()); got != "2 beads listed, 2 with notes, 1 with review blocks, 1 git-note verdicts" {
 		t.Fatalf("Explain = %q", got)
+	}
+}
+
+func bdCalls(t *testing.T, log string) []string {
+	t.Helper()
+	raw, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Split(strings.TrimSpace(string(raw)), "\n")
+}
+
+// A listing the beads source read serves the verdicts source too: one bd list,
+// the same note verdicts, and Take forgets what it hands over.
+func TestSharedListingIsReadOnce(t *testing.T) {
+	r := newRepo(t)
+	r.commit("c")
+	log := filepath.Join(t.TempDir(), "argv.log")
+	t.Setenv("FAKEBD_LOG", log)
+	shared := &beads.Listings{}
+	bin := fakeBD(t, beadNotes(t, "gt-xiw7o", "2026-10-02T22:01:24Z"))
+	if _, err := (beads.Beads{BD: bin, Listings: shared}).List(context.Background(), r.root()); err != nil {
+		t.Fatal(err)
+	}
+	want := time.Date(2026, 10, 2, 22, 1, 24, 0, time.UTC)
+	got := ids(t, &Verdicts{BD: bin, Listings: shared}, r.root())
+	if len(got) != 2 || !got[xiwRejection].Equal(want) || !got[xiwLanding].Equal(want) {
+		t.Fatalf("listing %v; want the bead's two note verdicts", got)
+	}
+	if _, ok := shared.Take(r.root().BeadsWorkDir()); ok {
+		t.Fatal("Take must forget the rows it returns")
+	}
+	if calls := bdCalls(t, log); len(calls) != 1 || !strings.Contains(calls[0], "list --json --limit 0 --all") {
+		t.Fatalf("bd calls %q; want one --all list", calls)
+	}
+}
+
+// With nothing shared, or after the beads listing failed, the verdicts source
+// reads the rows itself with the beads source's call, --all and no --status,
+// and a bd that fails is its own error.
+func TestVerdictsAloneListsWithAll(t *testing.T) {
+	row := beadNotes(t, "gt-xiw7o", "2026-10-02T22:01:24Z")
+	for _, tc := range []struct {
+		name      string
+		share     bool
+		wantCalls int
+	}{
+		{"nothing shared", false, 1},
+		{"after a failed beads listing", true, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRepo(t)
+			r.commit("c")
+			log := filepath.Join(t.TempDir(), "argv.log")
+			t.Setenv("FAKEBD_LOG", log)
+			shared := &beads.Listings{}
+			if tc.share {
+				t.Setenv("FAKEBD_DIR", filepath.Join(t.TempDir(), "gone"))
+				if _, err := (beads.Beads{BD: fakeBDBin(t), Listings: shared}).List(context.Background(), r.root()); err == nil {
+					t.Fatal("the beads listing must fail")
+				}
+			}
+			v := &Verdicts{BD: fakeBD(t, row)}
+			if tc.share {
+				v.Listings = shared
+			}
+			if got := ids(t, v, r.root()); len(got) != 2 {
+				t.Fatalf("listing %v; want the bead's two note verdicts", got)
+			}
+			calls := bdCalls(t, log)
+			last := calls[len(calls)-1]
+			if len(calls) != tc.wantCalls || !strings.Contains(last, "list --json --limit 0 --all") || strings.Contains(last, "--status") {
+				t.Fatalf("bd calls %q; want %d, last --all and no --status", calls, tc.wantCalls)
+			}
+			if tc.share {
+				// The rows are spent: the next listing is the verdicts
+				// source's own, and its failure is its own error.
+				v.BD = fakeBDBin(t)
+				t.Setenv("FAKEBD_DIR", filepath.Join(t.TempDir(), "gone"))
+				if _, err := v.List(context.Background(), r.root()); err == nil || !strings.Contains(err.Error(), "bd [list --json --limit 0 --all]") {
+					t.Fatalf("err = %v; want its own bd list error", err)
+				}
+			}
+		})
 	}
 }

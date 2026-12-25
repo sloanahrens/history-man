@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/sloanahrens/history-man/internal/eval"
 	"github.com/sloanahrens/history-man/internal/provider"
+	"github.com/sloanahrens/history-man/internal/store"
 )
 
 // Each run appends one line with the seven fields, and a second run adds a second line.
@@ -123,4 +125,48 @@ func TestEvalRecordCountsRerankerCalls(t *testing.T) {
 			t.Fatalf("%s: got %+v, want %+v", tc.name, got, want)
 		}
 	}
+}
+
+// With another session holding the sync lock, --record exits 3 and names the
+// running sync or reindex, and the record file is not created: no run starts.
+func TestEvalRecordLockHeldExits3(t *testing.T) {
+	seeded(t)
+	d, err := loadDeps(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.store.Close()
+	release, ok, err := d.store.TryLock(context.Background(), store.SyncLock)
+	if err != nil || !ok {
+		t.Fatalf("%v %v", ok, err)
+	}
+	defer release()
+	rec := filepath.Join(t.TempDir(), "rec.jsonl")
+	var out, errb bytes.Buffer
+	if code := Run([]string{"eval", "--builtin", "--record", rec}, &out, &errb); code != 3 || !strings.Contains(errb.String(), "sync or reindex") {
+		t.Fatalf("exit %d; want 3 naming the sync or reindex\n%s%s", code, out.String(), errb.String())
+	}
+	if _, err := os.Stat(rec); !os.IsNotExist(err) {
+		t.Fatalf("record file: %v; want none created", err)
+	}
+}
+
+// A successful --record run releases the sync lock, so another session can take it.
+func TestEvalRecordReleasesSyncLock(t *testing.T) {
+	seeded(t)
+	rec := filepath.Join(t.TempDir(), "rec.jsonl")
+	var out, errb bytes.Buffer
+	if code := Run([]string{"eval", "--builtin", "--record", rec}, &out, &errb); code != 0 {
+		t.Fatalf("exit %d\n%s%s", code, out.String(), errb.String())
+	}
+	d, err := loadDeps(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.store.Close()
+	release, ok, err := d.store.TryLock(context.Background(), store.SyncLock)
+	if err != nil || !ok {
+		t.Fatalf("lock after the run: %v %v; want free", ok, err)
+	}
+	release()
 }

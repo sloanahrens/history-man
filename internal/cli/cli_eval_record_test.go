@@ -1,0 +1,126 @@
+package cli
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/sloanahrens/history-man/internal/eval"
+	"github.com/sloanahrens/history-man/internal/provider"
+)
+
+// Each run appends one line with the seven fields, and a second run adds a second line.
+func TestEvalRecordAppendsOneLinePerRun(t *testing.T) {
+	seeded(t)
+	golden := filepath.Join(t.TempDir(), "g.jsonl")
+	if err := os.WriteFile(golden, []byte("{\"query\":\"dolt hang\",\"expected\":[\"gt-1\"]}\n{\"query\":\"witness\",\"expected\":[\"gt-2\",\"gt-9\"]}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rec := filepath.Join(t.TempDir(), "rec.jsonl")
+	before := time.Now().UTC().Truncate(time.Second) // RFC 3339 keeps whole seconds
+	for run := 1; run <= 2; run++ {
+		var out, errb bytes.Buffer
+		if code := Run([]string{"eval", "--golden", golden, "--record", rec}, &out, &errb); code != 0 {
+			t.Fatalf("run %d: exit %d\n%s%s", run, code, out.String(), errb.String())
+		}
+	}
+	b, err := os.ReadFile(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("record has %d lines, want 2:\n%s", len(lines), b)
+	}
+	for _, line := range lines {
+		var fields map[string]json.RawMessage
+		var got evalRecord
+		if err := json.Unmarshal([]byte(line), &fields); err != nil || len(fields) != 7 {
+			t.Fatalf("line %q: want 7 fields (%v)", line, err)
+		}
+		if err := json.Unmarshal([]byte(line), &got); err != nil {
+			t.Fatal(err)
+		}
+		if date, err := time.Parse(time.RFC3339, got.Date); err != nil || !strings.HasSuffix(got.Date, "Z") || date.Before(before) {
+			t.Fatalf("date %q: want UTC RFC 3339 at or after %s (%v)", got.Date, before, err)
+		}
+		if got.Cases != 2 || got.K != 6 || got.MeanRecall != 0.75 || got.Seconds <= 0 || got.RerankPrimary != 0 || got.RerankFallback != 0 {
+			t.Fatalf("line %+v: want 2 cases at k 6, mean 0.75, timed, no rerank counts from the stub", got)
+		}
+	}
+}
+
+// A change case whose commits are gone fails the run: exit 2, and the record file,
+// created first, holds no line.
+func TestEvalRecordQueryErrorAddsNoLine(t *testing.T) {
+	seeded(t)
+	gone := strings.Repeat("0", 40)
+	golden := filepath.Join(t.TempDir(), "g.jsonl")
+	if err := os.WriteFile(golden, []byte(`{"change":"gt:`+gone+`..`+gone+`","expected":["gt:gt-2"]}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rec := filepath.Join(t.TempDir(), "rec.jsonl")
+	var out, errb bytes.Buffer
+	if code := Run([]string{"eval", "--golden", golden, "--record", rec}, &out, &errb); code != 2 {
+		t.Fatalf("exit %d; want 2\n%s%s", code, out.String(), errb.String())
+	}
+	if b, err := os.ReadFile(rec); err != nil || len(b) != 0 {
+		t.Fatalf("record = %q (%v); want no line", b, err)
+	}
+}
+
+// A record path that cannot be opened, and a flag the record cannot honor, exit 2
+// before any case is scored: no file is created and nothing is written. These need
+// no database, since they stop before the store opens.
+func TestEvalRecordRefusalsExit2AndWriteNothing(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"missing directory", []string{"--record", filepath.Join(dir, "missing", "rec.jsonl")}},
+		{"directory path", []string{"--record", dir}},
+		{"with baseline", []string{"--record", filepath.Join(dir, "rec.jsonl"), "--baseline", "bd"}},
+		{"with scrub-compare", []string{"--record", filepath.Join(dir, "rec.jsonl"), "--scrub-compare"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var out, errb bytes.Buffer
+			code := Run(append([]string{"eval", "--builtin"}, tc.args...), &out, &errb)
+			if code != 2 || out.Len() != 0 || !strings.Contains(errb.String(), "--record") {
+				t.Fatalf("exit %d stdout %q stderr %q; want exit 2 naming --record", code, out.String(), errb.String())
+			}
+			if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+				t.Fatalf("%d entries in %s (%v); want none created", len(entries), dir, err)
+			}
+		})
+	}
+}
+
+// The line takes the reranker's counts when it reports them, and 0 when it does
+// not. The times are fixed, so the seconds and the date are exact.
+func TestEvalRecordCountsRerankerCalls(t *testing.T) {
+	t.Parallel()
+	start := time.Date(2026, 12, 25, 8, 3, 0, 0, time.UTC)
+	res := eval.Result{K: 6, MeanRecall: 0.5, Cases: []eval.CaseResult{{}, {}}}
+	for _, tc := range []struct {
+		name      string
+		rr        provider.Reranker
+		primary   int
+		secondary int
+	}{
+		{"fallback reranker", countingReranker{primary: 3, secondary: 1}, 3, 1},
+		{"no counts", calledReranker{n: 4}, 0, 0},
+	} {
+		got := newEvalRecord(start, start.Add(1500*time.Millisecond), res, tc.rr)
+		want := evalRecord{Date: "2026-12-25T08:03:00Z", Cases: 2, K: 6, MeanRecall: 0.5, Seconds: 1.5, RerankPrimary: tc.primary, RerankFallback: tc.secondary}
+		if got != want {
+			t.Fatalf("%s: got %+v, want %+v", tc.name, got, want)
+		}
+	}
+}

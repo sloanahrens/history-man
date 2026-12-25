@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -127,8 +128,32 @@ func TestEvalRecordCountsRerankerCalls(t *testing.T) {
 	}
 }
 
+// lockState says whether store.SyncLock is free, for a failure message.
+func lockState() string {
+	d, err := loadDeps(context.Background())
+	if err != nil {
+		return "unknown: " + err.Error()
+	}
+	defer d.store.Close()
+	release, ok, err := d.store.TryLock(context.Background(), store.SyncLock)
+	switch {
+	case err != nil:
+		return "unknown: " + err.Error()
+	case !ok:
+		return "held"
+	}
+	release()
+	return "free"
+}
+
+// failure words a lock test's failed command with its exit, stderr and the lock state.
+func failure(cmd []string, code int, out, errb *bytes.Buffer) string {
+	return fmt.Sprintf("hm %s: exit %d\nstderr: %s\nstdout: %s\nsync lock: %s", strings.Join(cmd, " "), code, errb, out, lockState())
+}
+
 // With another session holding the sync lock, --record exits 3 and names the
 // running sync or reindex, and the record file is not created: no run starts.
+// A sync started meanwhile reports skipped, as it does beside another sync.
 func TestEvalRecordLockHeldExits3(t *testing.T) {
 	seeded(t)
 	d, err := loadDeps(context.Background())
@@ -138,35 +163,42 @@ func TestEvalRecordLockHeldExits3(t *testing.T) {
 	defer d.store.Close()
 	release, ok, err := d.store.TryLock(context.Background(), store.SyncLock)
 	if err != nil || !ok {
-		t.Fatalf("%v %v", ok, err)
+		t.Fatalf("take store.SyncLock for the test: held %v, error %v; want free and taken", ok, err)
 	}
 	defer release()
 	rec := filepath.Join(t.TempDir(), "rec.jsonl")
+	cmd := []string{"eval", "--builtin", "--record", rec}
 	var out, errb bytes.Buffer
-	if code := Run([]string{"eval", "--builtin", "--record", rec}, &out, &errb); code != 3 || !strings.Contains(errb.String(), "sync or reindex") {
-		t.Fatalf("exit %d; want 3 naming the sync or reindex\n%s%s", code, out.String(), errb.String())
+	if code := Run(cmd, &out, &errb); code != 3 || !strings.Contains(errb.String(), "sync or reindex") {
+		t.Fatalf("want exit 3 naming the sync or reindex\n%s", failure(cmd, code, &out, &errb))
 	}
 	if _, err := os.Stat(rec); !os.IsNotExist(err) {
-		t.Fatalf("record file: %v; want none created", err)
+		t.Fatalf("record file: %v; want none created\n%s", err, failure(cmd, 3, &out, &errb))
+	}
+	cmd = []string{"sync", "--json"}
+	out.Reset()
+	errb.Reset()
+	if code := Run(cmd, &out, &errb); code != 0 || !strings.Contains(out.String(), `"skipped": "another hm sync or reindex is running"`) {
+		t.Fatalf("want exit 0 reporting skipped while the lock is held\n%s", failure(cmd, code, &out, &errb))
 	}
 }
 
 // A successful --record run releases the sync lock, so another session can take it.
+// It scores its own golden file of query cases: the built-in set has change cases
+// for rig gastown, which the test town does not have.
 func TestEvalRecordReleasesSyncLock(t *testing.T) {
 	seeded(t)
-	rec := filepath.Join(t.TempDir(), "rec.jsonl")
-	var out, errb bytes.Buffer
-	if code := Run([]string{"eval", "--builtin", "--record", rec}, &out, &errb); code != 0 {
-		t.Fatalf("exit %d\n%s%s", code, out.String(), errb.String())
-	}
-	d, err := loadDeps(context.Background())
-	if err != nil {
+	golden := filepath.Join(t.TempDir(), "g.jsonl")
+	if err := os.WriteFile(golden, []byte("{\"query\":\"dolt hang\",\"expected\":[\"gt-1\"]}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	defer d.store.Close()
-	release, ok, err := d.store.TryLock(context.Background(), store.SyncLock)
-	if err != nil || !ok {
-		t.Fatalf("lock after the run: %v %v; want free", ok, err)
+	rec := filepath.Join(t.TempDir(), "rec.jsonl")
+	cmd := []string{"eval", "--golden", golden, "--record", rec}
+	var out, errb bytes.Buffer
+	if code := Run(cmd, &out, &errb); code != 0 {
+		t.Fatalf("want exit 0\n%s", failure(cmd, code, &out, &errb))
 	}
-	release()
+	if s := lockState(); s != "free" {
+		t.Fatalf("hm %s exited 0 but the sync lock is %s; want free\nstderr: %s", strings.Join(cmd, " "), s, errb.String())
+	}
 }

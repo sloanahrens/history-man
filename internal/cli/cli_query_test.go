@@ -663,14 +663,41 @@ func TestQueryRelatedContextCLIDocRigs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, args := range [][]string{{"query", "dolt push hang"}, {"related", "gt-1"}} {
+	// hitIDs runs one command with --json and decodes its stdout into hits.
+	hitIDs := func(args ...string) map[string]bool {
+		t.Helper()
 		var out, errb bytes.Buffer
-		if code := Run(append(args, "--json"), &out, &errb); code != 0 || strings.Contains(out.String(), `"id":"gone-doc"`) || !strings.Contains(out.String(), `"id":"gt-doc"`) {
-			t.Fatalf("%v: exit %d %s%s", args, code, out.String(), errb.String())
+		if code := Run(append(args, "--json"), &out, &errb); code != 0 {
+			t.Fatalf("%v: exit %d\n%s%s", args, code, out.String(), errb.String())
+		}
+		var hits []model.Hit
+		if err := json.Unmarshal(out.Bytes(), &hits); err != nil {
+			t.Fatalf("%v: decode: %v\n%s", args, err, out.String())
+		}
+		ids := map[string]bool{}
+		for _, h := range hits {
+			ids[h.ID] = true
+		}
+		return ids
+	}
+	for _, tc := range []struct {
+		args       []string
+		has, lacks string
+	}{
+		{[]string{"query", "dolt push hang"}, "gt-doc", "gone-doc"},
+		{[]string{"related", "gt-1"}, "gt-doc", "gone-doc"},
+		{[]string{"query", "--rig", "gone", "dolt push hang"}, "gone-doc", "gt-doc"},
+	} {
+		if ids := hitIDs(tc.args...); !ids[tc.has] || ids[tc.lacks] {
+			t.Fatalf("%v: hits %v; want %s present and %s absent", tc.args, ids, tc.has, tc.lacks)
 		}
 	}
 	code, res, stderr := runContext(t, ctxPatch, "--diff", "-", "--bead", "gt-1", "--limit", "10")
-	if bj, _ := json.Marshal(res.Hits); code != 0 || strings.Contains(string(bj), `"id":"gone-doc"`) || !strings.Contains(string(bj), `"id":"gt-doc"`) {
-		t.Fatalf("context: exit %d %s %s", code, bj, stderr)
+	ids := map[string]bool{}
+	for _, h := range res.Hits {
+		ids[h.ID] = true
+	}
+	if code != 0 || !ids["gt-doc"] || ids["gone-doc"] {
+		t.Fatalf("context: exit %d hits %v %s", code, ids, stderr)
 	}
 }

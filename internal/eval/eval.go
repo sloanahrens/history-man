@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"regexp"
 	"slices"
@@ -80,8 +81,13 @@ func Load(path string) ([]Case, error) {
 		return nil, err
 	}
 	defer f.Close()
+	return Parse(f, path)
+}
+
+// Parse reads golden cases from r; name labels its errors.
+func Parse(r io.Reader, name string) ([]Case, error) {
 	var out []Case
-	sc := bufio.NewScanner(f)
+	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
 	for n := 1; sc.Scan(); n++ {
 		text := strings.TrimSpace(sc.Text())
@@ -92,14 +98,14 @@ func Load(path string) ([]Case, error) {
 		dec := json.NewDecoder(bytes.NewReader([]byte(text)))
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&l); err != nil {
-			return nil, fmt.Errorf("%s:%d: %w", path, n, err)
+			return nil, fmt.Errorf("%s:%d: %w", name, n, err)
 		}
 		if dec.More() {
-			return nil, fmt.Errorf("%s:%d: text after the JSON object", path, n)
+			return nil, fmt.Errorf("%s:%d: text after the JSON object", name, n)
 		}
 		q, ch := strings.TrimSpace(l.Query), strings.TrimSpace(l.Change)
 		if (q == "") == (ch == "") || len(l.Expected) == 0 {
-			return nil, fmt.Errorf("%s:%d: a case needs exactly one of query or change, and at least one expected id", path, n)
+			return nil, fmt.Errorf("%s:%d: a case needs exactly one of query or change, and at least one expected id", name, n)
 		}
 		c := Case{Query: l.Query, Expected: dedupe(l.Expected), Line: n}
 		if ch != "" {
@@ -108,11 +114,11 @@ func Load(path string) ([]Case, error) {
 			if !ok || rig == "" || !fullSHA.MatchString(base) || !fullSHA.MatchString(head) || l.Filters != nil {
 				// Full shas: a benchmark must not drift as a branch moves, and
 				// nothing from the file may reach git as an option.
-				return nil, fmt.Errorf("%s:%d: a change is \"<rig>:<base>..<head>\" with full 40-hex shas, and takes no filters", path, n)
+				return nil, fmt.Errorf("%s:%d: a change is \"<rig>:<base>..<head>\" with full 40-hex shas, and takes no filters", name, n)
 			}
 			c.Change, c.Beads = &Change{Rig: rig, Range: rng}, l.Bead
 		} else if len(l.Bead) > 0 {
-			return nil, fmt.Errorf("%s:%d: bead is for change cases", path, n)
+			return nil, fmt.Errorf("%s:%d: bead is for change cases", name, n)
 		}
 		if cf := l.Filters; cf != nil {
 			c.Filters = model.Filter{Rigs: cf.Rig, Kinds: cf.Kind, Statuses: cf.Status, Labels: cf.Label, Paths: cf.Path, Types: cf.Type, Priority: cf.Priority}

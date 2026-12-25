@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -663,22 +664,8 @@ func TestQueryRelatedContextCLIDocRigs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// hitIDs runs one command with --json and decodes its stdout into hits.
-	hitIDs := func(args ...string) map[string]bool {
-		t.Helper()
-		var out, errb bytes.Buffer
-		if code := Run(append(args, "--json"), &out, &errb); code != 0 {
-			t.Fatalf("%v: exit %d\n%s%s", args, code, out.String(), errb.String())
-		}
-		var hits []model.Hit
-		if err := json.Unmarshal(out.Bytes(), &hits); err != nil {
-			t.Fatalf("%v: decode: %v\n%s", args, err, out.String())
-		}
-		ids := map[string]bool{}
-		for _, h := range hits {
-			ids[h.ID] = true
-		}
-		return ids
+	hasID := func(hits []model.Hit, id string) bool {
+		return slices.ContainsFunc(hits, func(h model.Hit) bool { return h.ID == id })
 	}
 	for _, tc := range []struct {
 		args       []string
@@ -688,16 +675,15 @@ func TestQueryRelatedContextCLIDocRigs(t *testing.T) {
 		{[]string{"related", "gt-1"}, "gt-doc", "gone-doc"},
 		{[]string{"query", "--rig", "gone", "dolt push hang"}, "gone-doc", "gt-doc"},
 	} {
-		if ids := hitIDs(tc.args...); !ids[tc.has] || ids[tc.lacks] {
-			t.Fatalf("%v: hits %v; want %s present and %s absent", tc.args, ids, tc.has, tc.lacks)
+		var out, errb bytes.Buffer
+		code := Run(append(tc.args, "--json"), &out, &errb)
+		var hits []model.Hit
+		if err := json.Unmarshal(out.Bytes(), &hits); code != 0 || err != nil || !hasID(hits, tc.has) || hasID(hits, tc.lacks) {
+			t.Fatalf("%v: exit %d decode %v\n%s%s", tc.args, code, err, out.String(), errb.String())
 		}
 	}
 	code, res, stderr := runContext(t, ctxPatch, "--diff", "-", "--bead", "gt-1", "--limit", "10")
-	ids := map[string]bool{}
-	for _, h := range res.Hits {
-		ids[h.ID] = true
-	}
-	if code != 0 || !ids["gt-doc"] || ids["gone-doc"] {
-		t.Fatalf("context: exit %d hits %v %s", code, ids, stderr)
+	if code != 0 || !hasID(res.Hits, "gt-doc") || hasID(res.Hits, "gone-doc") {
+		t.Fatalf("context: exit %d %s", code, stderr)
 	}
 }

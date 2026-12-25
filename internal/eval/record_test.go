@@ -1,0 +1,45 @@
+package eval
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestEvalRecordJudge(t *testing.T) {
+	t.Parallel()
+	const base = `{"date":"2026-12-24T00:00:00Z","mean_recall":1.0}`
+	for _, tc := range []struct {
+		name          string
+		lines         []string
+		score, margin float64
+		dropped       bool
+		date, err     string
+	}{
+		{"first run has no baseline", nil, 0.5, 0.03, false, "", ""},
+		{"below baseline minus margin is dropped", []string{base}, 0.74, 0.25, true, "2026-12-24T00:00:00Z", ""},
+		{"at exactly baseline minus margin is not dropped", []string{base}, 0.75, 0.25, false, "2026-12-24T00:00:00Z", ""},
+		{"dropped line is never the baseline", []string{
+			`{"date":"2026-12-23T00:00:00Z","mean_recall":0.5}`,
+			`{"date":"2026-12-24T00:00:00Z","mean_recall":0.9,"dropped":true}`,
+		}, 0.75, 0.25, false, "2026-12-23T00:00:00Z", ""},
+		{"malformed line is refused", []string{"{not json"}, 0.75, 0.25, false, "", "record line 1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dropped, baseline, err := JudgeRecord(tc.lines, tc.score, tc.margin)
+			if tc.err != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.err) || dropped || baseline != nil {
+					t.Fatalf("dropped %v, baseline %v, err %v; want %q", dropped, baseline, err, tc.err)
+				}
+				return
+			}
+			date := ""
+			if baseline != nil {
+				date = baseline.Date
+			}
+			if err != nil || dropped != tc.dropped || date != tc.date {
+				t.Fatalf("dropped %v, baseline date %q, err %v; want %v, %q, nil", dropped, date, err, tc.dropped, tc.date)
+			}
+		})
+	}
+}

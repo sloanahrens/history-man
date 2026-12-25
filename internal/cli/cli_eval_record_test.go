@@ -210,6 +210,53 @@ func TestEvalRecordReleasesSyncLock(t *testing.T) {
 	}
 }
 
+// Below baseline minus --margin records dropped and exits 1 with both scores
+// and dates; at exactly that margin it exits 0.
+func TestEvalRecordDropExits1AtMarginExits0(t *testing.T) {
+	seeded(t)
+	golden := filepath.Join(t.TempDir(), "g.jsonl")
+	if err := os.WriteFile(golden, []byte("{\"query\":\"dolt hang\",\"expected\":[\"gt-1\"]}\n{\"query\":\"witness\",\"expected\":[\"gt-2\",\"gt-9\"]}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const baseline = `{"date":"2026-12-24T00:00:00Z","cases":2,"k":6,"mean_recall":1.0,"seconds":1,"rerank_primary":0,"rerank_fallback":0}` + "\n"
+	for _, tc := range []struct {
+		name, margin string
+		code         int
+		drop         bool
+	}{
+		{"at exactly baseline minus margin is not dropped", "0.25", 0, false},
+		{"below baseline minus margin is dropped", "0.20", 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := filepath.Join(t.TempDir(), "rec.jsonl")
+			if err := os.WriteFile(rec, []byte(baseline), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			cmd := []string{"eval", "--golden", golden, "--record", rec, "--margin", tc.margin}
+			var out, errb bytes.Buffer
+			if code := Run(cmd, &out, &errb); code != tc.code {
+				t.Fatalf("want exit %d\n%s", tc.code, failure(cmd, code, &out, &errb))
+			}
+			b, err := os.ReadFile(rec)
+			lines := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+			var got evalRecord
+			if err != nil || len(lines) != 2 || json.Unmarshal([]byte(lines[1]), &got) != nil || got.Dropped != tc.drop {
+				t.Fatalf("record %q (%v), dropped %v; want two lines, dropped %v\n%s", b, err, got.Dropped, tc.drop, failure(cmd, tc.code, &out, &errb))
+			}
+			if tc.drop {
+				if !strings.Contains(out.String(), "mean recall@6 = 0.75 (n=2)") {
+					t.Fatalf("stdout lacks the result\n%s", failure(cmd, tc.code, &out, &errb))
+				}
+				for _, want := range []string{"0.7500", "1.0000", "2026-12-24T00:00:00Z", got.Date} {
+					if !strings.Contains(errb.String(), want) {
+						t.Fatalf("stderr %q lacks %q\n%s", errb.String(), want, failure(cmd, tc.code, &out, &errb))
+					}
+				}
+			}
+		})
+	}
+}
+
 // fakeLocker stands in for *store.Store, so the lock take runs without a database.
 // It takes the lock when free, reports it held otherwise, or fails with err.
 type fakeLocker struct {
@@ -264,4 +311,82 @@ func TestEvalRecordLockErrorAndHeldExit(t *testing.T) {
 			t.Fatalf("released %d times; want 1", f.released)
 		}
 	})
+}
+
+// twoCaseGolden writes the two query cases the stub scores at mean recall 0.75.
+func twoCaseGolden(t *testing.T) string {
+	t.Helper()
+	golden := filepath.Join(t.TempDir(), "g.jsonl")
+	if err := os.WriteFile(golden, []byte("{\"query\":\"dolt hang\",\"expected\":[\"gt-1\"]}\n{\"query\":\"witness\",\"expected\":[\"gt-2\",\"gt-9\"]}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return golden
+}
+
+// A dropped run prints its JSON result as a passing run does, then exits 1.
+func TestEvalRecordDropPrintsJSONExits1(t *testing.T) {
+	seeded(t)
+	rec := filepath.Join(t.TempDir(), "rec.jsonl")
+	if err := os.WriteFile(rec, []byte(`{"date":"2026-12-24T00:00:00Z","mean_recall":1.0}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := []string{"eval", "--golden", twoCaseGolden(t), "--record", rec, "--margin", "0.2", "--json"}
+	var out, errb bytes.Buffer
+	var got eval.Result
+	if code := Run(cmd, &out, &errb); code != 1 || json.Unmarshal(out.Bytes(), &got) != nil || got.MeanRecall != 0.75 || len(got.Cases) != 2 {
+		t.Fatalf("want exit 1 with the result on stdout\n%s", failure(cmd, code, &out, &errb))
+	}
+}
+
+// A run after a dropped line is judged against the last line not dropped (0.75,
+// not the 0.99 that would flag it), so it exits 0 and appends a line not dropped.
+func TestEvalRecordRecoveryAfterDropExits0(t *testing.T) {
+	seeded(t)
+	rec := filepath.Join(t.TempDir(), "rec.jsonl")
+	if err := os.WriteFile(rec, []byte(`{"mean_recall":0.75}`+"\n"+`{"mean_recall":0.99,"dropped":true}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out, errb bytes.Buffer
+	if code := Run([]string{"eval", "--golden", twoCaseGolden(t), "--record", rec}, &out, &errb); code != 0 {
+		t.Fatalf("exit %d; want 0\n%s", code, errb.String())
+	}
+	b, err := os.ReadFile(rec)
+	lines := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+	if err != nil || len(lines) != 3 || strings.Contains(lines[2], "dropped") {
+		t.Fatalf("record %q (%v); want a third line that is not dropped", b, err)
+	}
+}
+
+// --margin NaN, a negative margin and one above 1 exit 2 naming --margin before
+// any case is scored, and create no record file.
+func TestEvalRecordMarginRefusalsExit2(t *testing.T) {
+	t.Parallel()
+	for _, margin := range []string{"NaN", "-0.1", "1.5"} {
+		dir := t.TempDir()
+		var out, errb bytes.Buffer
+		code := Run([]string{"eval", "--builtin", "--record", filepath.Join(dir, "rec.jsonl"), "--margin", margin}, &out, &errb)
+		entries, err := os.ReadDir(dir)
+		if code != 2 || out.Len() != 0 || !strings.Contains(errb.String(), "--margin") || err != nil || len(entries) != 0 {
+			t.Fatalf("--margin %s: exit %d, %d entries (%v); want exit 2 naming --margin and no file\n%s", margin, code, len(entries), err, errb.String())
+		}
+	}
+}
+
+// A --record file with a line that does not parse exits 2 naming the file and
+// line 1, and the run appends nothing.
+func TestEvalRecordMalformedFileExits2(t *testing.T) {
+	seeded(t)
+	rec := filepath.Join(t.TempDir(), "rec.jsonl")
+	const content = "{not json\n"
+	if err := os.WriteFile(rec, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out, errb bytes.Buffer
+	code := Run([]string{"eval", "--golden", twoCaseGolden(t), "--record", rec}, &out, &errb)
+	if code != 2 || !strings.Contains(errb.String(), rec) || !strings.Contains(errb.String(), "record line 1") {
+		t.Fatalf("exit %d; want 2 naming %s and record line 1\n%s", code, rec, errb.String())
+	}
+	if b, err := os.ReadFile(rec); err != nil || string(b) != content {
+		t.Fatalf("record %q (%v); want unchanged", b, err)
+	}
 }

@@ -20,5 +20,6 @@ or human — pushes to `main` directly.
    retried.
 6. `.forgejo/workflows/post-land.yml` runs `make gate` on every push to `main` and
    posts `post-land / check (push)`; the worker reads it as the verdict on its own
-   `main`. GitHub's `main` is fast-forwarded later, to a commit the tier sweep (gastown's
-   "The life of a piece of work") found green, never by this repository's workflows. The Forgejo repository is the origin.
+   `main`. When that status is green, the landing worker fast-forwards GitHub's
+   `main` to that commit over a deploy key. This repository's workflows never push
+   to GitHub; the Forgejo repository is the origin.

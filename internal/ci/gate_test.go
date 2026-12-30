@@ -1,5 +1,5 @@
 // Package ci pins the repository's gate definitions to each other: the
-// Makefile gate target and the landing workflow that runs it (hm-7cv).
+// Makefile gate target and the landing workflow that runs it.
 package ci
 
 import (

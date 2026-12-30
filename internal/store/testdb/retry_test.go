@@ -7,8 +7,7 @@ import (
 	"time"
 )
 
-// One stalled container start must not fail a whole package: start retries it
-// (hm-n74 — a single 62 s start failed 41 tests behind a sticky error).
+// One stalled container start must not fail a whole package: start retries it.
 func TestRetryRecoversFromEarlierFailures(t *testing.T) {
 	calls := 0
 	var slept []time.Duration

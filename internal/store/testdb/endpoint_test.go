@@ -9,8 +9,7 @@ import (
 )
 
 // Docker can publish a container's port mapping a moment after postgres logs
-// readiness, so the DSN read waits for the mapping instead of failing once
-// (hm-1td: internal/eval failed with port "5432/tcp" not found).
+// readiness, so the DSN read waits for the mapping instead of failing once.
 func TestAwaitEndpointRetriesUntilTheMappingAppears(t *testing.T) {
 	calls := 0
 	endpoint, err := awaitEndpoint(context.Background(), time.Second, time.Millisecond, func(context.Context) (string, error) {

@@ -17,13 +17,11 @@ import (
 	"github.com/sloanahrens/history-man/internal/store"
 )
 
-// Each run appends one line with the seven fields, and a second run adds a second line.
+// Each run appends one line with the eight fields, set among them, and a second run adds a second line.
 func TestEvalRecordAppendsOneLinePerRun(t *testing.T) {
 	seeded(t)
-	golden := filepath.Join(t.TempDir(), "g.jsonl")
-	if err := os.WriteFile(golden, []byte("{\"query\":\"dolt hang\",\"expected\":[\"gt-1\"]}\n{\"query\":\"witness\",\"expected\":[\"gt-2\",\"gt-9\"]}\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	golden := twoCaseGolden(t)
+	set := twoCaseSet(t)
 	rec := filepath.Join(t.TempDir(), "rec.jsonl")
 	before := time.Now().UTC().Truncate(time.Second) // RFC 3339 keeps whole seconds
 	for run := 1; run <= 2; run++ {
@@ -43,8 +41,8 @@ func TestEvalRecordAppendsOneLinePerRun(t *testing.T) {
 	for _, line := range lines {
 		var fields map[string]json.RawMessage
 		var got evalRecord
-		if err := json.Unmarshal([]byte(line), &fields); err != nil || len(fields) != 7 {
-			t.Fatalf("line %q: want 7 fields (%v)", line, err)
+		if err := json.Unmarshal([]byte(line), &fields); err != nil || len(fields) != 8 {
+			t.Fatalf("line %q: want 8 fields (%v)", line, err)
 		}
 		if err := json.Unmarshal([]byte(line), &got); err != nil {
 			t.Fatal(err)
@@ -52,8 +50,8 @@ func TestEvalRecordAppendsOneLinePerRun(t *testing.T) {
 		if date, err := time.Parse(time.RFC3339, got.Date); err != nil || !strings.HasSuffix(got.Date, "Z") || date.Before(before) {
 			t.Fatalf("date %q: want UTC RFC 3339 at or after %s (%v)", got.Date, before, err)
 		}
-		if got.Cases != 2 || got.K != 6 || got.MeanRecall != 0.75 || got.Seconds <= 0 || got.RerankPrimary != 0 || got.RerankFallback != 0 {
-			t.Fatalf("line %+v: want 2 cases at k 6, mean 0.75, timed, no rerank counts from the stub", got)
+		if got.Cases != 2 || got.K != 6 || got.MeanRecall != 0.75 || got.Seconds <= 0 || got.RerankPrimary != 0 || got.RerankFallback != 0 || got.Set != set {
+			t.Fatalf("line %+v: want 2 cases at k 6, set %s, mean 0.75, timed, no rerank counts from the stub", got, set)
 		}
 	}
 }
@@ -171,7 +169,7 @@ func TestEvalRecordRunEvalMixed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const baseline = `{"date":"2026-12-24T00:00:00Z","mean_recall":1.0}` + "\n"
+	baseline := fmt.Sprintf(`{"date":"2026-12-24T00:00:00Z","set":%q,"k":6,"mean_recall":1.0}`+"\n", eval.SetID(cases))
 	for _, tc := range []struct {
 		name   string
 		rr     scoredReranker
@@ -187,7 +185,7 @@ func TestEvalRecordRunEvalMixed(t *testing.T) {
 			if err := os.WriteFile(rec, []byte(tc.before), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			res, err := runEval(context.Background(), cases, 6, rec, 0.03, func(*deps) (provider.Reranker, error) { return tc.rr, nil })
+			res, err := runEval(context.Background(), &Output{}, cases, 6, rec, 0.03, func(*deps) (provider.Reranker, error) { return tc.rr, nil })
 			var ee ExitError
 			if tc.naming == "" && err != nil || tc.naming != "" && (!errors.As(err, &ee) || ee.Code != 1 || !strings.Contains(err.Error(), tc.naming)) {
 				t.Fatalf("err %v; want no error, or exit 1 naming %q", err, tc.naming)
@@ -289,15 +287,14 @@ func TestEvalRecordReleasesSyncLock(t *testing.T) {
 	}
 }
 
-// Below baseline minus --margin records dropped and exits 1 with both scores
-// and dates; at exactly that margin it exits 0.
+// Below the median baseline minus --margin records dropped and exits 1, naming the
+// median, its record count and dates; at exactly that margin it exits 0.
 func TestEvalRecordDropExits1AtMarginExits0(t *testing.T) {
 	seeded(t)
-	golden := filepath.Join(t.TempDir(), "g.jsonl")
-	if err := os.WriteFile(golden, []byte("{\"query\":\"dolt hang\",\"expected\":[\"gt-1\"]}\n{\"query\":\"witness\",\"expected\":[\"gt-2\",\"gt-9\"]}\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	const baseline = `{"date":"2026-12-24T00:00:00Z","cases":2,"k":6,"mean_recall":1.0,"seconds":1,"rerank_primary":0,"rerank_fallback":0}` + "\n"
+	golden := twoCaseGolden(t)
+	set := twoCaseSet(t)
+	baseline := fmt.Sprintf(`{"date":"2026-12-23T00:00:00Z","set":%q,"k":6,"mean_recall":1.0}`+"\n"+
+		`{"date":"2026-12-24T00:00:00Z","set":%q,"k":6,"mean_recall":1.0}`+"\n", set, set)
 	for _, tc := range []struct {
 		name, margin string
 		code         int
@@ -319,14 +316,14 @@ func TestEvalRecordDropExits1AtMarginExits0(t *testing.T) {
 			b, err := os.ReadFile(rec)
 			lines := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
 			var got evalRecord
-			if err != nil || len(lines) != 2 || json.Unmarshal([]byte(lines[1]), &got) != nil || got.Dropped != tc.drop {
-				t.Fatalf("record %q (%v), dropped %v; want two lines, dropped %v\n%s", b, err, got.Dropped, tc.drop, failure(cmd, tc.code, &out, &errb))
+			if err != nil || len(lines) != 3 || json.Unmarshal([]byte(lines[2]), &got) != nil || got.Dropped != tc.drop || got.Set != set {
+				t.Fatalf("record %q (%v), dropped %v; want three lines, the last set %s and dropped %v\n%s", b, err, got.Dropped, set, tc.drop, failure(cmd, tc.code, &out, &errb))
 			}
 			if tc.drop {
 				if !strings.Contains(out.String(), "mean recall@6 = 0.75 (n=2)") {
 					t.Fatalf("stdout lacks the result\n%s", failure(cmd, tc.code, &out, &errb))
 				}
-				for _, want := range []string{"0.7500", "1.0000", "2026-12-24T00:00:00Z", got.Date} {
+				for _, want := range []string{"mean recall 0.7500 on " + got.Date, "median 1.0000 over 2 comparable records", "2026-12-23T00:00:00Z to 2026-12-24T00:00:00Z", "minus margin 0.20"} {
 					if !strings.Contains(errb.String(), want) {
 						t.Fatalf("stderr %q lacks %q\n%s", errb.String(), want, failure(cmd, tc.code, &out, &errb))
 					}
@@ -402,11 +399,21 @@ func twoCaseGolden(t *testing.T) string {
 	return golden
 }
 
+// twoCaseSet is the question set of twoCaseGolden, the set a run of it records.
+func twoCaseSet(t *testing.T) string {
+	t.Helper()
+	cases, err := eval.Load(twoCaseGolden(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return eval.SetID(cases)
+}
+
 // A dropped run prints its JSON result as a passing run does, then exits 1.
 func TestEvalRecordDropPrintsJSONExits1(t *testing.T) {
 	seeded(t)
 	rec := filepath.Join(t.TempDir(), "rec.jsonl")
-	if err := os.WriteFile(rec, []byte(`{"date":"2026-12-24T00:00:00Z","mean_recall":1.0}`+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(rec, []byte(fmt.Sprintf(`{"date":"2026-12-24T00:00:00Z","set":%q,"k":6,"mean_recall":1.0}`+"\n", twoCaseSet(t))), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	cmd := []string{"eval", "--golden", twoCaseGolden(t), "--record", rec, "--margin", "0.2", "--json"}
@@ -417,12 +424,13 @@ func TestEvalRecordDropPrintsJSONExits1(t *testing.T) {
 	}
 }
 
-// A run after a dropped line is judged against the last line not dropped (0.75,
-// not the 0.99 that would flag it), so it exits 0 and appends a line not dropped.
+// A run after a dropped line is judged against the median of the undropped 0.75, not
+// the dropped 0.99 that would flag it, so it exits 0 and appends a line not dropped.
 func TestEvalRecordRecoveryAfterDropExits0(t *testing.T) {
 	seeded(t)
 	rec := filepath.Join(t.TempDir(), "rec.jsonl")
-	if err := os.WriteFile(rec, []byte(`{"mean_recall":0.75}`+"\n"+`{"mean_recall":0.99,"dropped":true}`+"\n"), 0o644); err != nil {
+	set := twoCaseSet(t)
+	if err := os.WriteFile(rec, []byte(fmt.Sprintf(`{"set":%q,"k":6,"mean_recall":0.75}`+"\n"+`{"set":%q,"k":6,"mean_recall":0.99,"dropped":true}`+"\n", set, set)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	var out, errb bytes.Buffer
@@ -433,6 +441,29 @@ func TestEvalRecordRecoveryAfterDropExits0(t *testing.T) {
 	lines := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
 	if err != nil || len(lines) != 3 || strings.Contains(lines[2], "dropped") {
 		t.Fatalf("record %q (%v); want a third line that is not dropped", b, err)
+	}
+}
+
+// A record file holding only other-set records exits 0, says on stderr that nothing
+// was compared, and gains a line that is not dropped. An empty file says nothing of the kind.
+func TestEvalRecordNoComparableRecordSaysSo(t *testing.T) {
+	seeded(t)
+	const note = "no earlier record has this question set and k 6, so nothing was compared"
+	set := twoCaseSet(t)
+	for _, before := range []string{`{"date":"2026-12-24T00:00:00Z","set":"other","k":6,"mean_recall":1.0}` + "\n", ""} {
+		rec := filepath.Join(t.TempDir(), "rec.jsonl")
+		if err := os.WriteFile(rec, []byte(before), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cmd := []string{"eval", "--golden", twoCaseGolden(t), "--record", rec}
+		var out, errb bytes.Buffer
+		code := Run(cmd, &out, &errb)
+		b, err := os.ReadFile(rec)
+		lines := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+		var got evalRecord
+		if code != 0 || strings.Contains(errb.String(), note) != (before != "") || err != nil || len(lines) != strings.Count(before, "\n")+1 || json.Unmarshal([]byte(lines[len(lines)-1]), &got) != nil || got.Dropped || got.Set != set {
+			t.Fatalf("record %q (%v), stderr %q; want exit 0, the note only when the file held records, and one line appended that is not dropped\n%s", b, err, errb.String(), failure(cmd, code, &out, &errb))
+		}
 	}
 }
 

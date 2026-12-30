@@ -44,7 +44,7 @@ func cmdEval(ctx context.Context, args []string, out *Output) error {
 	baseline := fs.String("baseline", "", `score a baseline instead of hm: "bd" (keyword bd search)`)
 	scrubCompare := fs.Bool("scrub-compare", false, "run the cases twice, unscrubbed and scrubbed, and report both")
 	record := fs.String("record", "", "append one JSON line about this run to the file; scores the built-in cases unless --golden is given")
-	margin := fs.Float64("margin", 0.03, "with --record, exit 1 when mean recall drops below the last baseline by more than this")
+	margin := fs.Float64("margin", 0.03, "with --record, exit 1 when mean recall drops below the median baseline by more than this")
 	if err := fs.Parse(args); err != nil {
 		return ExitError{2, err}
 	}
@@ -102,7 +102,7 @@ func cmdEval(ctx context.Context, args []string, out *Output) error {
 	// A --record run with a baseline was refused above with exit 2, so this switch never sees --record.
 	switch *baseline {
 	case "":
-		if res, err = runEval(ctx, cases, *k, *record, *margin, (*deps).reranker); err != nil {
+		if res, err = runEval(ctx, out, cases, *k, *record, *margin, (*deps).reranker); err != nil {
 			var ee ExitError
 			if !errors.As(err, &ee) || ee.Code != 1 {
 				return err
@@ -176,10 +176,12 @@ func takeRecordLock(ctx context.Context, l recordLocker) (func(), error) {
 // runEval scores cases with hm. With record set, it holds the sync lock from
 // before the first query until the line is written, and opens the file under
 // the lock, so a run that cannot take the lock creates no file.
-// A run below the last non-dropped baseline minus margin is recorded dropped
-// and returns exit 1. A run the fallback reranker answered in part is recorded
-// unjudged and returns exit 1. newReranker builds the reranker from the deps.
-func runEval(ctx context.Context, cases []eval.Case, k int, record string, margin float64, newReranker func(*deps) (provider.Reranker, error)) (eval.Result, error) {
+// A run below the median baseline minus margin is recorded dropped and returns
+// exit 1. A run with no comparable record is the first baseline: it is not
+// dropped, and a warning on out says so when the file holds other records. A
+// run the fallback reranker answered in part is recorded unjudged and returns
+// exit 1. newReranker builds the reranker from the deps.
+func runEval(ctx context.Context, out *Output, cases []eval.Case, k int, record string, margin float64, newReranker func(*deps) (provider.Reranker, error)) (eval.Result, error) {
 	start := time.Now()
 	d, err := loadDeps(ctx)
 	if err != nil {
@@ -214,20 +216,25 @@ func runEval(ctx context.Context, cases []eval.Case, k int, record string, margi
 	}
 	if rec != nil {
 		line := newEvalRecord(start, time.Now(), res, rr)
-		dropped, baseline, err := eval.JudgeRecord(lines, line, margin)
+		line.Set = eval.SetID(cases)
+		j, err := eval.JudgeRecord(lines, line, margin)
 		if err != nil {
 			return eval.Result{}, ExitError{2, fmt.Errorf("--record %s: %w", record, err)}
 		}
-		line.Dropped = dropped
+		line.Dropped = j.Dropped
 		if err := writeRecord(rec, line); err != nil {
 			return eval.Result{}, ExitError{2, fmt.Errorf("--record: %w", err)}
 		}
 		if line.Mixed() {
 			return res, mixedRecordErr(line)
 		}
-		if dropped {
+		if j.Baseline == nil && j.Held > 0 {
+			out.warn(fmt.Sprintf("hm: --record: no earlier record has this question set and k %d, so nothing was compared", line.K))
+		}
+		if j.Dropped {
 			// cmdEval prints res before it exits 1.
-			return res, ExitError{1, fmt.Errorf("mean recall %.4f on %s dropped below baseline %.4f on %s minus margin %.2f", line.MeanRecall, line.Date, baseline.MeanRecall, baseline.Date, margin)}
+			b := j.Baseline
+			return res, ExitError{1, fmt.Errorf("mean recall %.4f on %s dropped below the median %.4f over %d comparable records (%s to %s) minus margin %.2f", line.MeanRecall, line.Date, b.Median, b.N, b.First, b.Last, margin)}
 		}
 	}
 	return res, nil

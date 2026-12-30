@@ -151,7 +151,7 @@ func Default() Config {
 			KeepAlive: "30m"},
 		// Jev first, the local reranker when jev cannot answer. Jev is hosted:
 		// every query posts the query text and up to 30 candidate passages
-		// (800 characters each, query.RerankCandidates and query.RerankMaxChars) to
+		// (800 bytes each, query.RerankCandidates and query.RerankMaxBytes) to
 		// TypeSafe's /v1/systemone, so this default is
 		// also the one that takes text off the machine. A rerank block naming
 		// llamacpp keeps everything local. hm eval -k 6:

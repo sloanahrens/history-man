@@ -138,7 +138,7 @@ func Context(ctx context.Context, d Deps, in ContextInput, limit int) (ContextRe
 		parts = append(parts, path.Base(fp))
 	}
 	parts = append(parts, p.symbols...)
-	text := capRunes(strings.Join(nonEmpty(parts), " "), maxQueryText)
+	text := capBytes(strings.Join(nonEmpty(parts), " "), maxQueryText)
 
 	// MR ids a follow-up names ("addresses gt-wisp-sch5"): that MR's earlier
 	// verdicts are exactly the review being answered.
@@ -389,7 +389,7 @@ func capBody(body string, n int, truncated bool) (string, bool) {
 	if len(body) <= n {
 		return body, truncated
 	}
-	return capRunes(body, n) + "…", true
+	return capBytes(body, n) + "…", true
 }
 
 func firstLine(s string) string {

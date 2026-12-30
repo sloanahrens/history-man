@@ -65,7 +65,7 @@ child's (field, heading or finding id). Results are verifiable, not just ranked.
 **Query path.** Filters compile to one SQL predicate over the document metadata; the search,
 fusion and reranking steps are in [docs/architecture.md](../architecture.md). The rank
 fusion keeps the best child per document, and only the top 30 fused documents reach the
-reranker with passages capped at 800 characters: that cap held recall and cut median
+reranker with passages capped at 800 bytes: that cap held recall and cut median
 latency from 1.67 s to 1.08 s, because reranking is nearly all of a query's GPU time.
 Full-text search takes only 20 candidates because any word may match, so a longer tail is
 noise. Hits under `min_score` (default 0.05) are dropped because the reranker's 0.0 means

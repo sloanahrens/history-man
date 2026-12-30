@@ -115,12 +115,12 @@ func TestProviderFailuresAreErrors(t *testing.T) {
 	}
 }
 
-func TestCapRunesNeverSplitsARune(t *testing.T) {
+func TestCapBytesNeverSplitsARune(t *testing.T) {
 	s := strings.Repeat("é", 10) // 2 bytes each
-	if got := capRunes(s, 5); !utf8.ValidString(got) || len(got) != 4 {
+	if got := capBytes(s, 5); !utf8.ValidString(got) || len(got) != 4 {
 		t.Fatalf("%q", got)
 	}
-	if got := capRunes("short", 100); got != "short" {
+	if got := capBytes("short", 100); got != "short" {
 		t.Fatalf("%q", got)
 	}
 }
@@ -228,7 +228,7 @@ func TestCopiedDocsTakeOneSlotBeadsDoNot(t *testing.T) {
 }
 
 // The reranker reads at most RerankCandidates passages of at most
-// RerankMaxChars each: rerank time is linear in both (2026-10-01 sweep).
+// RerankMaxBytes each: rerank time is linear in both (2026-10-01 sweep).
 func TestRerankerReadsTopCandidatesOnly(t *testing.T) {
 	d := deps(t)
 	rec := &recordingReranker{}
@@ -240,12 +240,12 @@ func TestRerankerReadsTopCandidatesOnly(t *testing.T) {
 		t.Fatalf("reranked %d passages, want 1..%d", len(rec.docs), RerankCandidates)
 	}
 	for _, p := range rec.docs {
-		if n := utf8.RuneCountInString(p); n > RerankMaxChars {
-			t.Fatalf("passage of %d runes over %d", n, RerankMaxChars)
+		if n := len(p); n > RerankMaxBytes {
+			t.Fatalf("passage of %d bytes over %d", n, RerankMaxBytes)
 		}
 	}
-	if RerankCandidates != 30 || RerankMaxChars != 800 {
-		t.Fatalf("defaults %d/%d, want 30/800", RerankCandidates, RerankMaxChars)
+	if RerankCandidates != 30 || RerankMaxBytes != 800 {
+		t.Fatalf("defaults %d/%d, want 30/800", RerankCandidates, RerankMaxBytes)
 	}
 }
 
@@ -305,7 +305,7 @@ func (r *redactingReranker) Rerank(_ context.Context, _ string, docs []string) (
 	return scores, nil
 }
 
-// A secret that crosses the 800-character cut is scrubbed before the cut: cut
+// A secret that crosses the 800-byte cut is scrubbed before the cut: cut
 // first and the request carries the first characters of the secret, which no
 // rule matches, so the switch would leak exactly what it exists to remove.
 func TestScrubRunsBeforeThePassageIsCut(t *testing.T) {
@@ -316,7 +316,7 @@ func TestScrubRunsBeforeThePassageIsCut(t *testing.T) {
 	// The jwt starts 20 characters before the cut, so a cut-first order leaves
 	// its first 20 characters in the request. The space is the word boundary
 	// the jwt rule needs.
-	pad := RerankMaxChars - 20 - len(title) - len("\n\n") - 1
+	pad := RerankMaxBytes - 20 - len(title) - len("\n\n") - 1
 	child := strings.Repeat("a", pad) + " " + jwt
 
 	var h model.Hit
@@ -332,8 +332,8 @@ func TestScrubRunsBeforeThePassageIsCut(t *testing.T) {
 		t.Fatalf("%d passages posted, want 1", len(rec.posted))
 	}
 	posted := rec.posted[0]
-	if len(posted) > RerankMaxChars {
-		t.Fatalf("posted %d bytes, over the %d window", len(posted), RerankMaxChars)
+	if len(posted) > RerankMaxBytes {
+		t.Fatalf("posted %d bytes, over the %d window", len(posted), RerankMaxBytes)
 	}
 	if !strings.Contains(posted, "[redacted jwt]") {
 		tail := posted[max(0, len(posted)-40):]
@@ -343,6 +343,31 @@ func TestScrubRunsBeforeThePassageIsCut(t *testing.T) {
 		if frag := jwt[i : i+6]; strings.Contains(posted, frag) {
 			t.Fatalf("the posted passage carries %q, a fragment of the jwt", frag)
 		}
+	}
+}
+
+// The cut is a byte bound: 600 two-byte runes are 1200 bytes and only 600
+// runes, so a rune count would let the uncut passage through.
+func TestAPassageIsCutAtAByteBound(t *testing.T) {
+	t.Parallel()
+	var h model.Hit
+	h.ID, h.Rig = "gt-2", "gt"
+	h.SetIDs(10, 2, strings.Repeat("é", 600))
+	rec := &recordingReranker{}
+	d := Deps{Reranker: rec}
+	fused := []store.Scored{{ChunkID: 2, DocID: 10, Score: 0.01}}
+	if _, err := rerankAndCut(context.Background(), d, "deploy", fused, map[int64]model.Hit{2: h}, 6); err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.docs) != 1 {
+		t.Fatalf("%d passages posted, want 1", len(rec.docs))
+	}
+	p := rec.docs[0]
+	if len(p) > 800 || len(p) < 790 {
+		t.Fatalf("passage of %d bytes, want 790..800", len(p))
+	}
+	if !utf8.ValidString(p) {
+		t.Fatalf("passage is not valid UTF-8: %q", p)
 	}
 }
 

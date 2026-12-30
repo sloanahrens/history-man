@@ -73,12 +73,9 @@ func retry(attempts int, sleep func(time.Duration), fn func(attempt int) error) 
 //
 // A container is ready when its wait strategies pass, and start()'s strategy
 // watches postgres's log — but on Docker Desktop the port mapping can still be
-// unpublished at that instant. Reading it once raced Docker publishing it:
-// internal/eval's DSN read straight after readiness failed with port "5432/tcp"
-// not found, failing four tests through testdb's sticky initErr (hm-1td, main
-// 66acaec8). Polling with a deadline turns that into a short wait, and a mapping
-// that never appears into a start failure naming the cause instead of a lookup
-// error surfacing from whichever test asked first.
+// unpublished at that instant. Polling with a deadline turns that into a short
+// wait, and a mapping that never appears into a start failure naming the cause
+// instead of a lookup error surfacing from whichever test asked first.
 func awaitEndpoint(ctx context.Context, timeout, every time.Duration, read func(context.Context) (string, error)) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -191,12 +188,11 @@ func start() {
 	var c *postgres.PostgresContainer
 	var hostPort string
 	// go test runs package binaries in parallel and they share one ryuk
-	// reaper, and a container start can stall (2026-10-04: one start ran past
-	// the 60 s readiness wait while another container suite ran beside it).
-	// initErr is sticky for the whole package, so one stalled start used to
-	// fail every test behind it (41 at once, hm-n74). Any failed start is
-	// therefore retried with a fresh container; the error that survives
-	// carries each attempt's cause and the container's last log lines.
+	// reaper, and a container start can stall. initErr is sticky for the
+	// whole package, so one stalled start would fail every test behind it.
+	// Any failed start is therefore retried with a fresh container; the
+	// error that survives carries each attempt's cause and the container's
+	// last log lines.
 	err := retry(startAttempts, time.Sleep, func(int) error {
 		tail := &logTail{}
 		var runErr error
@@ -206,7 +202,7 @@ func start() {
 			testcontainers.WithWaitStrategy(wait.ForLog("database system is ready to accept connections").WithOccurrence(2).WithStartupTimeout(startTimeout)))
 		if runErr == nil {
 			// The log strategy proves postgres is up, not that Docker has
-			// published the port the host-side DSN dials (hm-1td), so a start is
+			// published the port the host-side DSN dials, so a start is
 			// finished only once the mapping is there too — a container whose port
 			// never appears is as unusable as one that never started.
 			hostPort, runErr = awaitEndpoint(ctx, portTimeout, portPoll, func(ctx context.Context) (string, error) {
@@ -231,7 +227,7 @@ func start() {
 	}
 	// Built from the same constants the container is configured with, rather than
 	// c.ConnectionString, which re-reads the mapping this step just waited for —
-	// the unchecked read that raced Docker publishing it (hm-1td).
+	// the unchecked read that raced Docker publishing it.
 	baseDSN = fmt.Sprintf("postgres://%s:%s@%s/%s?sslmode=disable", pgUser, pgPassword, hostPort, pgDB)
 	if err := exec1(ctx, baseDSN, "create database "+template); err != nil {
 		initErr = err

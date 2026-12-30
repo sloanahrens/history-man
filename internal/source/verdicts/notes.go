@@ -187,7 +187,7 @@ func (v *Verdicts) loadNotes(ctx context.Context, root config.Root) (map[string]
 			}
 			// The installed bd may print the payload bare or wrap it in a
 			// schema_version envelope; the beads source reads both through the
-			// same unwrap, and so must this reader (hm-y0u). A page is refused
+			// same unwrap, and so must this reader. A page is refused
 			// there, so a truncated listing never reads as the whole.
 			if err := json.Unmarshal(beads.UnwrapEnvelope(raw), &rows); err != nil {
 				return nil, fmt.Errorf("bd list json in %s: %w", dir, err)

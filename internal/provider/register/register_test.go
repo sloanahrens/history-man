@@ -133,7 +133,7 @@ func TestJevLlamacppCannotFallBackToItself(t *testing.T) {
 // TestJevRerankerGetsTheCap pins the rerank block's daily cap and token price
 // onto the hosted jev reranker config builds, both when it is named directly
 // and as the primary of the jev+llamacpp composite: without them the reranker
-// spends its compiled defaults and the operator's ceiling is ignored (hm-0ds).
+// spends its compiled defaults and the operator's ceiling is ignored.
 func TestJevRerankerGetsTheCap(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	load := func(json string) config.Config {

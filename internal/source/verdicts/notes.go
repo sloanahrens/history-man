@@ -1,10 +1,9 @@
 package verdicts
 
-// Bead notes are the second half of the verdict source. gastown 4d764adc
-// (gt-v4ssj.6) deleted the refinery and its editorial package, so nothing
-// writes refs/notes/om any more; the daemon landing worker (gastown
-// internal/land) records each review's outcome on the WORK BEAD instead — a
-// "MERGE REJECTION (attempt N): <class> - <reason>" block with
+// Bead notes are the current half of the verdict source; the git notes under
+// refs/notes/om are historical, since nothing writes them now. The daemon
+// landing worker (gastown internal/land) records each review's outcome on the
+// WORK BEAD: a "MERGE REJECTION (attempt N): <class> - <reason>" block with
 // Branch/Target/MR, one "- id:<id> sev:<sev> <path>:<line> — <title>" line per
 // finding, Score/Unresolved/Head, and a "LANDING RECORD" block on success
 // (gastown internal/land/note.go, FormatRejectionNote and

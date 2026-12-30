@@ -1,8 +1,8 @@
-// Package verdicts ingests om review verdicts from the two places gastown
-// records them: the git notes the refinery wrote under refs/notes/om, and the
-// MERGE REJECTION / LANDING RECORD blocks the landing worker appends to a work
-// bead's notes (see notes.go). It reads the root's git dir and the root's bd —
-// never fetches, never writes, and never reads
+// Package verdicts ingests om review verdicts from two places: the git notes
+// under refs/notes/om, which are historical, and the MERGE REJECTION /
+// LANDING RECORD blocks the landing worker appends to a work bead's notes,
+// which are current (see notes.go). It reads the root's git dir and the
+// root's bd — never fetches, never writes, and never reads
 // refs/notes/quality-review-om (the plugin's private copy).
 package verdicts
 

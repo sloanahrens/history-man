@@ -3,8 +3,8 @@ package jev
 // The defaults that stand in when a Reranker leaves its spend settings unset.
 
 // DefaultDailyCapUSD is the ceiling, in dollars, on one local day of
-// reranking: 50 cents. hm-0ds found the hosted reranker's spend unbounded, and
-// it used up the town's whole Jev cap on 2026-11-20.
+// reranking: 50 cents. The hosted reranker's spend is otherwise unbounded, so
+// one day's reranking must not be able to use up the town's whole Jev cap.
 const DefaultDailyCapUSD = 0.5
 
 // DefaultUSDPerBillionTokens is the price of a billion tokens: the value

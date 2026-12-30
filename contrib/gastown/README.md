@@ -32,5 +32,4 @@ drift.
 
 `plugins/hm-eval/` is one file, `plugin.md`, which names the daily
 `hm eval --record` command line; there is no `run.sh`. `deploy.sh --plugin hm-eval`
-installs and checks it with its own manifest. Do not deploy it to a live town
-until gastown bead gt-5l7ybx has landed and rolled.
+installs and checks it with its own manifest.

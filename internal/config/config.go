@@ -350,10 +350,10 @@ type rigsFile struct {
 	Rigs map[string]json.RawMessage `json:"rigs"`
 }
 
-// rigRegistry is the town's rigs by name. The town registry is
-// mayor/town.json (registry.rigs) since the two-file town config; the old
-// <town>/rigs.json is the fallback for a town that has not migrated. Neither
-// file is no rigs; one that exists but does not parse is an error.
+// rigRegistry is the town's rigs by name. It reads mayor/town.json
+// (registry.rigs); <town>/rigs.json is the fallback, read only when town.json
+// does not exist. With neither file the town has no rigs. A file that exists
+// but does not parse, or a town.json without a registry, is an error.
 func (c Config) rigRegistry() (map[string]json.RawMessage, error) {
 	b, err := os.ReadFile(filepath.Join(c.TownRoot, "mayor", "town.json"))
 	if err == nil {

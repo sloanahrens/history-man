@@ -38,9 +38,9 @@ func (o *Output) warn(line string) {
 }
 
 // interactiveDeadline is how long query and related wait before they degrade
-// to an unreranked answer. loadtest.sh at 6 concurrent callers (2026-10-05):
-// 5 s degraded 6 of 18 answers (p95 5.06 s); 8 s degraded none (p95 7.26 s).
-// At 12 callers 8 s cut degraded answers from 24 of 36 to 16 of 36.
+// to an unreranked answer. It is 8 s so that a rerank queued behind other
+// callers still finishes in time; a shorter deadline degrades answers under
+// concurrent load.
 const interactiveDeadline = 8 * time.Second
 
 func (o *Output) Print(v any) error {

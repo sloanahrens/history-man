@@ -43,12 +43,12 @@ const (
 	// RerankCandidates is how many of the fused pool the reranker scores,
 	// best fused first. Rerank time is linear in passages x length and is
 	// nearly all of a query's GPU time. hm eval (97 query / 11 change cases,
-	// 2026-10-01): top 30 at 800 chars scored 0.887 / 0.636 against 0.876 /
+	// 2026-10-01): top 30 at 800 bytes scored 0.887 / 0.636 against 0.876 /
 	// 0.636 for the whole pool at 2400; top 20 lost two query cases.
 	RerankCandidates = 30
-	// RerankMaxChars caps what the reranker reads per hit (title + child).
+	// RerankMaxBytes caps, in bytes, what the reranker reads per hit (title + child).
 	// 800 held recall in the same sweep and cut median latency 1.67s -> 1.08s.
-	RerankMaxChars = 800
+	RerankMaxBytes = 800
 )
 
 type Deps struct {
@@ -180,7 +180,7 @@ func rerankAndCut(ctx context.Context, d Deps, text string, fused []store.Scored
 			// its first few characters, which no rule can match.
 			passage = red.Redact(passage)
 		}
-		passages = append(passages, capRunes(passage, RerankMaxChars))
+		passages = append(passages, capBytes(passage, RerankMaxBytes))
 		h.Body, h.Truncated = chunk.WindowN(h.Body, h.ChildText(), bodyChars)
 		hits = append(hits, h)
 	}
@@ -345,8 +345,8 @@ func cutAndRank(kept []model.Hit, limit int) []model.Hit {
 	return kept
 }
 
-// capRunes cuts s to at most n bytes without splitting a rune.
-func capRunes(s string, n int) string {
+// capBytes cuts s to at most n bytes without splitting a rune.
+func capBytes(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}

@@ -277,7 +277,7 @@ func TestRefPrefersOriginHEADThenOriginMainThenHEAD(t *testing.T) {
 }
 
 // A rig's clone stops at the last fetch the town ran for it; the shared
-// bare .repo.git is what the refinery keeps current. The listing must be
+// bare .repo.git is what the town keeps current. The listing must be
 // the bare repo's, or hm indexes history days out of date.
 func TestListReadsGitDirNotTheStaleClone(t *testing.T) {
 	r := newRepo(t)

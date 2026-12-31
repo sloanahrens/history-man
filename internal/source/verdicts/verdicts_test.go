@@ -17,7 +17,7 @@ import (
 )
 
 // repo is a scratch git repository whose notes the tests write with the
-// same `git notes --ref=om add` the refinery uses.
+// same `git notes --ref=om add` that wrote the historical om notes.
 type repo struct {
 	t   *testing.T
 	dir string

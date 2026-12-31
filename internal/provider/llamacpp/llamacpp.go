@@ -1,6 +1,7 @@
 // Package llamacpp reranks through llama-server's /v1/rerank endpoint. It is
-// the M1 default reranker: one cross-encoder pass over the whole candidate set,
-// ~40-70 ms for a small batch on Metal (docs/spikes/2026-09-rerank-runtime.md).
+// the local reranker and the default fallback behind jev: one cross-encoder
+// pass over the whole candidate set, ~40-70 ms for a small batch on Metal
+// (docs/spikes/2026-09-rerank-runtime.md).
 package llamacpp
 
 import (

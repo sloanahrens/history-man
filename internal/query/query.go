@@ -89,7 +89,7 @@ type Deps struct {
 // query return an empty (successful) result.
 //
 // The reranker judges the matched passage — document title plus the child
-// that matched — not the whole parent. A parent window runs to 8000 chars,
+// that matched — not the whole parent. A parent window runs to 8000 bytes,
 // past what a small cross-encoder takes in one sequence (llama-server
 // rejects it outright), and the passage is the more precise signal. The
 // returned body is still the parent window around that passage.

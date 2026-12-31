@@ -13,9 +13,9 @@ import (
 )
 
 // Runtime is one model runtime's health. Status is the stable field for
-// machines: ok, unreachable, key-missing (a hosted provider whose API key
-// file is absent or unusable), or skipped (a provider with nothing to reach,
-// such as stub).
+// machines: ok, unreachable, key-missing (jev as a composite provider's
+// primary, with no usable key file), or skipped (a provider with nothing to
+// reach, such as stub).
 type Runtime struct {
 	Status   string `json:"status"`
 	Provider string `json:"provider"`

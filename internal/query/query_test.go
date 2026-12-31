@@ -50,7 +50,7 @@ func TestQueryReturnsRerankedParentsWithProvenance(t *testing.T) {
 }
 
 // The reranker reads the matched passage with its title, never a whole
-// parent, so a cross-encoder with a small window never sees 8000 chars.
+// parent, so a cross-encoder with a small window never sees 8000 bytes.
 func TestRerankerReadsTitledPassages(t *testing.T) {
 	d := deps(t)
 	rec := &recordingReranker{}

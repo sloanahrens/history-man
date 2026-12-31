@@ -11,11 +11,10 @@ import (
 // query happens to carry a secret. It is off unless the rerank block says
 // {"scrub": true}: with the switch off the request bytes are unchanged.
 //
-// The rules, in the order they run, are a copy of gastown's
-// internal/jev/scrub: hm is a separate module and cannot import it, so the two
-// copies are kept in sync by hand. scrub_test.go's scrubCases and mustRedact
-// are the fixture the gastown copy's own test is written against, so a rule
-// that goes missing in either copy turns a row red in that copy.
+// The rules, in the order they run, started as a copy of gastown's
+// internal/jev/scrub (hm is a separate module and cannot import it). The two
+// have since diverged and nothing keeps them in step. scrub_test.go's
+// scrubCases and mustRedact turn red when a rule here goes missing.
 //
 //   - a private key block;
 //   - an Authorization header's value, and any Bearer value;

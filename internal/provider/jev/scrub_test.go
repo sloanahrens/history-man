@@ -10,10 +10,9 @@ import (
 	"testing"
 )
 
-// scrubCases is the shared fixture for the rule list: one positive and one
-// negative row per rule, in the order Scrub applies them. It is plain data so
-// the gastown copy of the scrubber can be compared against it by hand; a rule
-// that goes missing here turns its rows red.
+// scrubCases is the fixture for the rule list: one positive and one negative
+// row per rule, in the order Scrub applies them. A rule that goes missing
+// turns its rows red.
 var scrubCases = []struct {
 	rule, in, want string
 }{
@@ -504,11 +503,8 @@ func TestScrubIsIdempotent(t *testing.T) {
 	}
 }
 
-// mustRedact is the sync fixture between this copy of the rule list and
-// gastown's internal/jev/scrub: both tests carry the same list, so a rule that
-// goes missing from either copy turns a row red in that copy. Keep the two
-// lists identical when either changes. The newline-separator and bracket-depth
-// rows are newer than gastown's copy, which is being ported after this change.
+// mustRedact lists inputs Scrub must change, whatever it writes in their
+// place: a rule that goes missing turns a row red.
 var mustRedact = []string{
 	"-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk=\n-----END OPENSSH PRIVATE KEY-----",
 	"Authorization: Bearer abc123def456ghi",

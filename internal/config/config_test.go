@@ -231,8 +231,8 @@ func TestRerankBlocksLoadOnTheirOwnProvider(t *testing.T) {
 	}
 }
 
-// A rig's git dir is the town's bare .repo.git when it has one (the refinery
-// writes om notes there), else the clone's own .git; an extra repo's is its own.
+// A rig's git dir is the town's bare .repo.git when it has one (it holds the
+// historical om notes), else the clone's own .git; an extra repo's is its own.
 func TestRootsGitDir(t *testing.T) {
 	town := t.TempDir()
 	if err := os.WriteFile(filepath.Join(town, "rigs.json"), []byte(`{"rigs":{"bare":{},"plain":{}}}`), 0o644); err != nil {

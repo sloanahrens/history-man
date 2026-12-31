@@ -140,7 +140,7 @@ func verdictToken(s string) string {
 }
 
 // rejectionStatus reads the om verdict the reason names, in the two wordings
-// the refinery and land use ("om requested changes (score 0.50, 5
+// found in bead notes ("om requested changes (score 0.50, 5
 // finding(s))", "om-editorial APPROVED this head (0.72)"). A reason that
 // names neither is still a rejection, so request_changes is the default.
 func rejectionStatus(reason string) string {

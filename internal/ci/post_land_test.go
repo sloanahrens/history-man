@@ -129,10 +129,9 @@ func TestPostLandWorkflow(t *testing.T) {
 	})
 }
 
-// TestPostLandWorkflowMirrorsLiveCopy: once the operator commits the live
-// workflow file, it must be the same bytes as the copy in ci. The mirror does
-// not exist yet (committing it is the operator's step), so its absence is the
-// expected state; any other read error is a finding.
+// TestPostLandWorkflowMirrorsLiveCopy: the live workflow file, which the
+// operator commits, must be the same bytes as the copy in ci. A missing live
+// file is logged and passes; any other read error is a finding.
 //
 // The rig setting merge_queue.post_land_status_context lives outside the
 // repository, so no test here can read it.

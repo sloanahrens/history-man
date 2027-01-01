@@ -41,7 +41,7 @@ func TestEvalBuiltinRejectsGolden(t *testing.T) {
 // query case is scored here.
 func TestEvalBuiltinScoresEmbeddedCases(t *testing.T) {
 	town := t.TempDir()
-	rigs := `{"rigs":{"beads":{},"claude-beads":{},"devops":{},"gastown":{},"hm":{},"om":{}}}`
+	rigs := `{"rigs":{"beads":{},"claude-beads":{},"devops":{},"gastown":{},"hm":{},"om":{},"mango":{},"fractals":{},"beaver":{},"pe":{}}}`
 	if err := os.WriteFile(filepath.Join(town, "rigs.json"), []byte(rigs), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -63,8 +63,8 @@ func TestEvalBuiltinScoresEmbeddedCases(t *testing.T) {
 	if code := Run([]string{"eval", "--builtin", "--baseline", "bd"}, &out, &errb); code != 0 {
 		t.Fatalf("exit %d\n%s%s", code, out.String(), errb.String())
 	}
-	if !strings.Contains(out.String(), "mean recall@6 = 0.00 (n=101)") {
-		t.Fatalf("stdout = %q, want all 101 embedded query cases scored", out.String())
+	if !strings.Contains(out.String(), "mean recall@6 = 0.00 (n=121)") {
+		t.Fatalf("stdout = %q, want all 121 embedded query cases scored", out.String())
 	}
 	if got := out.String(); !strings.Contains(got, "not searched (no tracker): .claude\n") || strings.Index(got, "not searched") > strings.Index(got, "\nmean recall@6") {
 		t.Fatalf("stdout = %q, want .claude named not searched before the mean", got)

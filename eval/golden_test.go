@@ -76,6 +76,30 @@ func TestBuiltinGoldenNamesReachableRigs(t *testing.T) {
 	}
 }
 
+// TestBuiltinGoldenCoversRigs pins that the embedded golden file expects a
+// record from each rig added from the query log, so a retrieval change that
+// drops their history lowers the score.
+func TestBuiltinGoldenCoversRigs(t *testing.T) {
+	t.Parallel()
+	cases, err := internaleval.Parse(bytes.NewReader(Golden()), "builtin golden.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rig := range []string{"mango", "fractals", "beaver", "pe"} {
+		t.Run(rig, func(t *testing.T) {
+			t.Parallel()
+			for _, c := range cases {
+				for _, id := range c.Expected {
+					if r, _, ok := strings.Cut(id, ":"); ok && r == rig {
+						return
+					}
+				}
+			}
+			t.Errorf("builtin golden.jsonl has no case expecting a %s record", rig)
+		})
+	}
+}
+
 func TestGoldenRigCheckRejectsEmptyParse(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

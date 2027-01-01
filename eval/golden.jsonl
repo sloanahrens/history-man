@@ -2,6 +2,8 @@
 # Authored 2026-09-29 against the first full-town sync (2011 beads, 367 docs). Queries are phrased as a person would
 # ask, not copied from titles. Ids are rig-qualified; ~/.claude's rig name is ".claude". Filters: rig, kind, status,
 # label, path, type, priority. A .claude doc needs the case's rig filter and .claude beads are in claude-beads.
+# Before these cases, mean recall@6 was 0.804 over 112 cases. With them the set is new: the first scored run
+# after hm is installed starts its baseline.
 {"query": "nudge interrupts an agent that is in the middle of a tool call", "expected": ["gastown:gt-cyyg"]}
 {"query": "local ollama polecats run with no hooks or guards at all", "expected": ["gastown:gt-be0z"]}
 {"query": "dog reaper closed a hundred durable agent beads", "expected": ["gastown:gt-2qzr"]}
@@ -118,3 +120,23 @@
 {"query": "what is the standard for keeping go tests fast: unit tier versus integration tier and a policy test", "expected": ["gastown:docs/testing.md", "claude-beads:claude-a3e.2"]}
 {"query": "package test timed out so raise the timeout or split the package or cap parallelism", "expected": [".claude:docs/lessons/slow-tests-recur-across-rigs.md"], "filters": {"rig": [".claude"]}}
 {"query": "why do the host-rehearsal auth broker tests take so long", "expected": [".claude:docs/research/host-load-and-mango-2026-10-21.md", "devops:dv-h30u"], "filters": {"rig": [".claude", "devops"]}}
+{"query": "operator removed mango Cloud Run deploy: why, authentication, cost of Temporal and Postgres in the cloud", "expected": ["mango:ma-zad"]}
+{"query": "bot credential pushes app release tag vX.Y.Z mango, protected tag whitelist bot", "expected": ["devops:dv-tw4i"]}
+{"query": "mango-local bucket publisher credential policy allowed prefixes town.beads town.landings s3 403", "expected": ["devops:dv-ciet9"]}
+{"query": "seat changed nextapp package-lock.json npm install package-lock-only in polecat sandbox --rig mango", "expected": ["gastown:gt-sicisy"]}
+{"query": "town data load into local mango daily job tables mango-load", "expected": ["devops:dv-weaol"]}
+{"query": "Cloud Run user-provided container failed the configured startup probe checks staging deploy fractals", "expected": ["fractals:fr-nnfn", "devops:dv-bkfy"]}
+{"query": "platform rebuild tool borrow quota project deleted gcp-bootstrap billing project fractals", "expected": ["devops:dv-yjhia"]}
+{"query": "artifact registry immutable tags immutableTags dockerConfig repository apps fractals", "expected": ["devops:dv-a81mt"]}
+{"query": "beaver contact form om.json UI element implies it works finding", "expected": ["beaver:bv-uk8"]}
+{"query": "beaver news feed operator wants new items added automatically section home page", "expected": ["beaver:bv-czf"]}
+{"query": "beaver gate runs deploy/k8s go test gt.local registry on ci runner Makefile GOPROXY", "expected": ["beaver:bv-wln"]}
+{"query": "people-eater deny list empty names drafter refuses while empty operator fills", "expected": ["pe:pe-l97"]}
+{"query": "people-eater score sheet empty answer JSON ends early max_tokens reasoning deepseek-flash", "expected": ["pe:pe-0bl"]}
+{"query": "people-eater score sheet invalid JSON or unknown key rate failure classify", "expected": ["pe:pe-li6"]}
+{"query": "weekly people-eater job writes the post drafts", "expected": ["gastown:gt-4m38c8"]}
+{"query": "gt tap guard dangerous-command hook fails when the daemon pod is down, run the guard natively on the Mac", "expected": ["gastown:gt-l0yor4"]}
+{"query": "gt polecat list says working session_running true for an ended sandbox seat whose agent exited", "expected": ["gastown:gt-6o9a9i"]}
+{"query": "alarm when the forgejo dump backup is old or failed; host probe backup age forgejo attention", "expected": ["gastown:gt-q8nbzp"]}
+{"query": "kalloc.1024 kernel leak cause panic sampler alert what leaks", "expected": ["claude-beads:claude-vf6"]}
+{"query": "om follow-up beads: hold, vet, expire, auto-close stale follow-ups; why follow-ups are filed dispatchable", "expected": ["gastown:gt-m6ocj9"]}
